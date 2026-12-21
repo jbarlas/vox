@@ -51,10 +51,34 @@ final class InsightsChartTests: XCTestCase {
         XCTAssertLessThan(all.points.count, 32)
     }
 
+    func testEmptyDaysBreakTheLine() {
+        // Dictations 6, 5, 4 and 1 days ago: days 3 and 2 are empty.
+        let rows = [6.0, 5, 4, 1].map { row(daysAgo: $0) }
+        let week = InsightsAggregator.wpmSeries(rows, range: .week, now: now, calendar: calendar)
+        XCTAssertEqual(week.points.map(\.segment), [0, 0, 0, 1])
+
+        // Weeks: two consecutive, a missing one, then another.
+        let weekly = InsightsAggregator.wpmSeries(
+            [200.0, 193, 179, 100, 1].map { row(daysAgo: $0) }, range: .all, now: now, calendar: calendar
+        )
+        XCTAssertEqual(weekly.bucket, .week)
+        XCTAssertEqual(Set(weekly.points.map(\.segment)).count, weekly.points.count - 1)
+    }
+
+    func testDailyTicksAreWholeDaysApart() {
+        for range in [InsightsRange.week, .month] {
+            let series = InsightsAggregator.wpmSeries([row(daysAgo: 0)], range: range, now: now, calendar: calendar)
+            let ticks = series.axisTicks(count: 4, calendar: calendar)
+            let gaps = zip(ticks, ticks.dropFirst()).map { calendar.dateComponents([.day], from: $0, to: $1).day! }
+            XCTAssertGreaterThanOrEqual(ticks.count, 3, "\(range)")
+            XCTAssertEqual(Set(gaps).count, 1, "\(range): \(gaps)")
+        }
+    }
+
     func testAxisTicksStayClearOfTheTrailingEdge() {
         let series = InsightsAggregator.wpmSeries((0..<30).map { row(daysAgo: Double($0)) }, range: .month, now: now, calendar: calendar)
         let ticks = series.axisTicks(count: 4, calendar: calendar)
-        XCTAssertEqual(ticks.count, 4)
+        XCTAssertTrue((3...4).contains(ticks.count), "\(ticks.count) ticks")
         let span = series.end.timeIntervalSince(series.start)
         for tick in ticks {
             XCTAssertLessThanOrEqual(tick.timeIntervalSince(series.start), span * 0.85)

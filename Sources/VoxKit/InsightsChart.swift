@@ -13,7 +13,17 @@ public struct InsightsChartSeries: Sendable, Equatable {
     public struct Point: Sendable, Equatable, Identifiable {
         public var date: Date
         public var wpm: Double
+        /// Runs of consecutive buckets share a segment; a day (or week) with
+        /// no dictation starts a new one, so the line is broken there instead
+        /// of bridging it.
+        public var segment: Int
         public var id: Date { date }
+
+        public init(date: Date, wpm: Double, segment: Int = 0) {
+            self.date = date
+            self.wpm = wpm
+            self.segment = segment
+        }
     }
 
     public var bucket: Bucket
@@ -41,22 +51,32 @@ public struct InsightsChartSeries: Sendable, Equatable {
         average: nil, caption: ""
     )
 
-    /// Up to `count` tick dates, evenly spread, none in the last 15% of the
-    /// domain (a label there is cut off at the chart's trailing edge).
+    /// Up to `count` evenly spaced tick dates, none in the last 15% of the
+    /// domain (a label there is cut off at the chart's trailing edge). Daily
+    /// and weekly charts step by whole days or weeks, so gaps are equal.
     public func axisTicks(count: Int = 4, calendar: Calendar = .current) -> [Date] {
         let span = end.timeIntervalSince(start)
         guard span > 0, count > 0 else { return [start] }
         let usable = span * 0.85
-        let step = usable / Double(max(1, count - 1))
-        return (0..<count).map { index in
-            let date = start.addingTimeInterval(step * Double(index))
-            switch bucket {
-            case .session: return date
-            case .day, .week: return calendar.startOfDay(for: date)
+        let intervals = Double(max(1, count - 1))
+        switch bucket {
+        case .session:
+            let step = usable / intervals
+            return (0..<count).map { start.addingTimeInterval(step * Double($0)) }
+        case .day, .week:
+            let unit: Calendar.Component = bucket == .day ? .day : .weekOfYear
+            let unitSeconds: Double = bucket == .day ? 86_400 : 7 * 86_400
+            let step = max(1, Int((usable / intervals / unitSeconds).rounded()))
+            var ticks: [Date] = []
+            var index = 0
+            while ticks.count < count,
+                let date = calendar.date(byAdding: unit, value: step * index, to: calendar.startOfDay(for: start)),
+                date.timeIntervalSince(start) <= usable
+            {
+                ticks.append(date)
+                index += 1
             }
-        }
-        .reduce(into: [Date]()) { ticks, date in
-            if ticks.last != date { ticks.append(date) }
+            return ticks
         }
     }
 }
@@ -111,11 +131,16 @@ extension InsightsAggregator {
     ) -> InsightsChartSeries {
         var byDay: [Date: [InsightsRow]] = [:]
         for row in rows { byDay[calendar.startOfDay(for: row.startedAt), default: []].append(row) }
-        let points = (0..<max(0, days)).compactMap { offset -> InsightsChartSeries.Point? in
+        var points: [InsightsChartSeries.Point] = []
+        var segment = 0
+        var previousOffset: Int?
+        for offset in 0..<max(0, days) {
             guard let day = calendar.date(byAdding: .day, value: offset, to: start),
                 let wpm = totals(byDay[day] ?? []).avgWpm
-            else { return nil }
-            return InsightsChartSeries.Point(date: day, wpm: wpm)
+            else { continue }
+            if let previousOffset, offset != previousOffset + 1 { segment += 1 }
+            previousOffset = offset
+            points.append(InsightsChartSeries.Point(date: day, wpm: wpm, segment: segment))
         }
         return InsightsChartSeries(bucket: .day, points: points, start: start, end: end, average: average, caption: caption)
     }
@@ -128,8 +153,16 @@ extension InsightsAggregator {
             let week = calendar.dateInterval(of: .weekOfYear, for: row.startedAt)?.start ?? calendar.startOfDay(for: row.startedAt)
             byWeek[week, default: []].append(row)
         }
-        let points = byWeek.keys.sorted().compactMap { week -> InsightsChartSeries.Point? in
-            totals(byWeek[week] ?? []).avgWpm.map { InsightsChartSeries.Point(date: week, wpm: $0) }
+        var points: [InsightsChartSeries.Point] = []
+        var segment = 0
+        for week in byWeek.keys.sorted() {
+            guard let wpm = totals(byWeek[week] ?? []).avgWpm else { continue }
+            if let last = points.last?.date,
+                calendar.date(byAdding: .weekOfYear, value: 1, to: last) != week
+            {
+                segment += 1
+            }
+            points.append(InsightsChartSeries.Point(date: week, wpm: wpm, segment: segment))
         }
         let first = points.first?.date ?? start
         return InsightsChartSeries(bucket: .week, points: points, start: first, end: end, average: average,

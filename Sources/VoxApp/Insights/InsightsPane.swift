@@ -410,17 +410,22 @@ private struct WPMChart: View {
     var body: some View {
         Chart {
             ForEach(series.points) { point in
-                if series.bucket == .session {
-                    PointMark(x: .value("Time", point.date), y: .value("WPM", point.wpm))
-                        .foregroundStyle(Color.accentColor)
-                        .symbolSize(24)
-                } else {
-                    AreaMark(x: .value("Day", point.date), y: .value("WPM", point.wpm))
+                // One series per run of consecutive days (or weeks): an empty
+                // day breaks the line instead of being bridged.
+                let run = "run \(point.segment)"
+                if series.bucket != .session {
+                    AreaMark(x: .value("Day", point.date), y: .value("WPM", point.wpm), series: .value("Run", run), stacking: .unstacked)
                         .foregroundStyle(Color.accentColor.opacity(0.12))
+                        .interpolationMethod(.monotone)
                 }
-                LineMark(x: .value("Day", point.date), y: .value("WPM", point.wpm))
+                LineMark(x: .value("Day", point.date), y: .value("WPM", point.wpm), series: .value("Run", run))
                     .foregroundStyle(Color.accentColor)
                     .interpolationMethod(.monotone)
+                // Every point is marked, so a day standing alone between gaps
+                // still shows.
+                PointMark(x: .value("Day", point.date), y: .value("WPM", point.wpm))
+                    .foregroundStyle(Color.accentColor)
+                    .symbolSize(series.bucket == .session ? 24 : 14)
             }
             // Average for the selected range; its value is in the header, so
             // no label sits on top of the line.
