@@ -192,6 +192,16 @@ final class HotkeyActivationTests: XCTestCase {
         )
     }
 
+    func testRestoreSkipsLegacyTransientMarkers() {
+        for marker in ["de.petermaurer.TransientPasteboardType", "Pasteboard generator type", "com.typeit4me.clipping"] {
+            XCTAssertNotEqual(
+                ClipboardRestorePolicy.decide(previousTypes: ["public.utf8-plain-text", marker], frontmostBundleID: nil),
+                .restore,
+                marker
+            )
+        }
+    }
+
     func testRestoreSkipsRemoteDesktopTargets() {
         XCTAssertNotEqual(
             ClipboardRestorePolicy.decide(previousTypes: ["public.utf8-plain-text"], frontmostBundleID: "com.apple.ScreenSharing"),

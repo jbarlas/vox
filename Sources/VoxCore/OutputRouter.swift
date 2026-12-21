@@ -142,15 +142,15 @@ public struct OutputRouter {
 /// Every item and type on a pasteboard, so it can be put back after Vox
 /// borrows the clipboard to paste a transcript.
 struct PasteboardSnapshot {
-    private let items: [[NSPasteboard.PasteboardType: Data]]
+    /// Per item, its types in the order the owner declared them — the
+    /// first is its preferred representation, so order matters on restore.
+    private let items: [[(type: NSPasteboard.PasteboardType, data: Data)]]
 
     init(_ pasteboard: NSPasteboard) {
         items = (pasteboard.pasteboardItems ?? []).map { item in
-            var types: [NSPasteboard.PasteboardType: Data] = [:]
-            for type in item.types {
-                if let data = item.data(forType: type) { types[type] = data }
+            item.types.compactMap { type in
+                item.data(forType: type).map { (type: type, data: $0) }
             }
-            return types
         }
     }
 
@@ -163,7 +163,7 @@ struct PasteboardSnapshot {
         guard !items.isEmpty else { return }
         let restored = items.map { types -> NSPasteboardItem in
             let item = NSPasteboardItem()
-            for (type, data) in types { item.setData(data, forType: type) }
+            for entry in types { item.setData(entry.data, forType: entry.type) }
             return item
         }
         pasteboard.writeObjects(restored)

@@ -7,14 +7,18 @@ import VoxKit
 /// Chosen over a `CGEvent` tap because it needs no Accessibility permission and
 /// reports key release, which press-and-hold activation depends on.
 final class HotkeyManager {
-    private let onPress: () -> Void
-    private let onRelease: () -> Void
+    /// Called with the event's own timestamp (`GetEventTime`, seconds since
+    /// boot — the same clock as `ProcessInfo.systemUptime`), not the time it
+    /// was handled: a main thread busy starting a dictation must not turn a
+    /// quick tap into a hold.
+    private let onPress: (TimeInterval) -> Void
+    private let onRelease: (TimeInterval) -> Void
     private var hotKeyRef: EventHotKeyRef?
     private var eventHandler: EventHandlerRef?
     private static let signature = OSType(0x564F_5820)  // 'VOX '
     private static let identifier: UInt32 = 1
 
-    init(onPress: @escaping () -> Void, onRelease: @escaping () -> Void) {
+    init(onPress: @escaping (TimeInterval) -> Void, onRelease: @escaping (TimeInterval) -> Void) {
         self.onPress = onPress
         self.onRelease = onRelease
     }
@@ -53,13 +57,14 @@ final class HotkeyManager {
                 guard let event, let userData else { return OSStatus(eventNotHandledErr) }
                 let manager = Unmanaged<HotkeyManager>.fromOpaque(userData).takeUnretainedValue()
                 let kind = GetEventKind(event)
+                let time = GetEventTime(event)
                 // Carbon delivers on the main thread, but the handlers touch
                 // @MainActor state, so hop explicitly.
                 DispatchQueue.main.async {
                     if kind == UInt32(kEventHotKeyPressed) {
-                        manager.onPress()
+                        manager.onPress(time)
                     } else {
-                        manager.onRelease()
+                        manager.onRelease(time)
                     }
                 }
                 return noErr

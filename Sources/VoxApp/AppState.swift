@@ -132,12 +132,13 @@ final class AppState: ObservableObject {
 
     // MARK: - Hotkey
 
-    func hotkeyPressed() {
-        perform(activation.press(at: ProcessInfo.processInfo.systemUptime))
+    /// `time` is the key event's own timestamp on the `systemUptime` clock.
+    func hotkeyPressed(at time: TimeInterval) {
+        perform(activation.press(at: time))
     }
 
-    func hotkeyReleased() {
-        perform(activation.release(at: ProcessInfo.processInfo.systemUptime))
+    func hotkeyReleased(at time: TimeInterval) {
+        perform(activation.release(at: time))
     }
 
     /// The menu bar button / right-click.

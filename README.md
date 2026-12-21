@@ -114,7 +114,10 @@ double-tapping it within ~300 ms records hands-free (a lock shows in the HUD)
 until the next press; a single quick tap is discarded. Settings → General can
 switch to plain press-and-hold or toggle (`vox config set hotkey.activation
 holdOrDoubleTap|pressAndHold|toggle`); configs written before this mode
-existed keep the activation they already had. Settings → General has a "Record new shortcut…" button that
+existed keep the activation they already had. After upgrading, run
+`make install` (or `vox update`) as well as rebuilding the app: a `vox` CLI
+older than this mode can't read `holdOrDoubleTap` from the shared config.
+Settings → General has a "Record new shortcut…" button that
 captures the next chord you press (must include at least one modifier); the
 same key/modifiers are settable directly with `vox config set hotkey.key_code`
 and `vox config set hotkey.modifiers`. It is registered through Carbon's
@@ -234,7 +237,9 @@ Paste/Copy switch for it), `output.restore_clipboard_after_paste` (default
 `true`: about a second after an auto-paste, the clipboard is put back as it
 was, unless something else was copied in the meantime; skipped when the old
 contents were a password manager's concealed/transient item, or when pasting
-into a remote-desktop/VM viewer, where the transcript is left on the clipboard),
+into a remote-desktop/VM viewer, where the transcript is left on the clipboard;
+`vox record --output autoPaste` therefore waits that extra second before
+exiting while restore is on),
 `output.session_history_limit` (`null`/`off` keeps every entry forever),
 `feedback.*`, `llm.provider`, `llm.base_url`, `llm.model`, `llm.api_key_env_var`,
 `llm.max_output_tokens` (`null` by default, which omits the cap entirely).
