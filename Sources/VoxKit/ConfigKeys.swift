@@ -45,6 +45,10 @@ public enum ConfigKeys {
         "insights.analysis_base_url",
         "insights.analysis_model",
         "insights.analysis_api_key_env_var",
+        "llm.keep_alive",
+        "llm.warm_on_hotkey",
+        "llm.output_token_factor",
+        "llm.disable_thinking",
     ]
 
     public static func get(_ key: String, from config: VoxConfig) throws -> String {
@@ -92,6 +96,10 @@ public enum ConfigKeys {
         case "insights.analysis_model": return nonEmpty(config.insights?.analysisLLM?.model) ?? "default"
         case "insights.analysis_api_key_env_var":
             return nonEmpty(config.insights?.analysisLLM?.apiKeyEnvVar) ?? "default"
+        case "llm.keep_alive": return config.llm.keepAlive ?? "default"
+        case "llm.warm_on_hotkey": return String(config.llm.warmOnHotkey ?? true)
+        case "llm.output_token_factor": return config.llm.outputTokenFactor.map { String($0) } ?? "off"
+        case "llm.disable_thinking": return String(config.llm.disableThinking ?? false)
         default: throw unknownKey(key)
         }
     }
@@ -231,6 +239,25 @@ public enum ConfigKeys {
             config.insights = with(config.insights) {
                 $0.analysisLLM = withOverride($0.analysisLLM) { $0.apiKeyEnvVar = envVar }
             }
+        case "llm.keep_alive":
+            config.llm.keepAlive = isUnset(value) ? nil : value
+        case "llm.warm_on_hotkey":
+            config.llm.warmOnHotkey = try bool(value, key)
+        case "llm.output_token_factor":
+            if isUnset(value) {
+                config.llm.outputTokenFactor = nil
+            } else {
+                let factor = try number(value, key)
+                guard factor >= 1 else {
+                    throw VoxError.config(
+                        "llm.output_token_factor must be at least 1, or off",
+                        detail: "Below 1 the cap would cut off a cleanup that keeps every word."
+                    )
+                }
+                config.llm.outputTokenFactor = factor
+            }
+        case "llm.disable_thinking":
+            config.llm.disableThinking = try bool(value, key)
         default:
             throw unknownKey(key)
         }

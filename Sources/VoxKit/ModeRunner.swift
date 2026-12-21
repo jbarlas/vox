@@ -37,9 +37,14 @@ public struct ModeRunner: Sendable {
     /// request is sent — never for raw/cleanup modes, a blank transcript, or
     /// a client that fails its setup checks — so a UI can show "waiting for
     /// the LLM" only while one actually is.
+    /// With `applyOutputGuard` (the default), an LLM output outside the
+    /// mode's `ModeOutputGuard` throws `LLMFailureMessage.rejectedOutput`, so
+    /// the caller delivers the raw transcript instead. `vox modes eval`
+    /// turns it off to see and score every output.
     public func run(
         transcript: String,
         mode: ModeDefinition,
+        applyOutputGuard: Bool = true,
         onRequest: (@Sendable (String) -> Void)? = nil
     ) async throws -> ModeResult {
         try mode.validate()
@@ -67,19 +72,28 @@ public struct ModeRunner: Sendable {
             let request = ChatCompletionRequest(
                 model: effective.model,
                 systemPrompt: mode.prompt ?? "",
-                userText: "<transcript>\(trimmed)</transcript>",
+                priorTurns: (mode.examples ?? []).map {
+                    ChatCompletionRequest.Turn(user: Self.wrap($0.input), assistant: $0.output)
+                },
+                userText: Self.wrap(trimmed),
                 temperature: effective.temperature,
-                maxOutputTokens: effective.maxOutputTokens
+                maxOutputTokens: effective.outputTokenLimit(forInputWords: ModeOutputCheck.wordCount(trimmed)),
+                disableThinking: effective.disableThinking ?? false
             )
             let client = try clientFactory(effective)
             onRequest?(effective.model)
-            let completion = try await client.complete(request)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let completion = Self.stripArtifacts(try await client.complete(request))
             // A whitespace-only reply would otherwise "succeed" and replace
             // a real transcript with nothing; failing here sends the caller
             // down the raw-transcript fallback instead.
             guard !completion.isEmpty else {
                 throw VoxError.llm(LLMFailureMessage.emptyResponse, detail: "The reply was only whitespace")
+            }
+            if applyOutputGuard, let outputGuard = mode.effectiveOutputGuard {
+                let check = ModeOutputCheck.evaluate(raw: trimmed, output: completion, guard: outputGuard)
+                guard check.isOK else {
+                    throw VoxError.llm(LLMFailureMessage.rejectedOutput, detail: check.summary)
+                }
             }
             return ModeResult(
                 text: completion,
@@ -88,5 +102,26 @@ public struct ModeRunner: Sendable {
                 llmModel: effective.model
             )
         }
+    }
+
+    static func wrap(_ transcript: String) -> String {
+        "<transcript>\(transcript)</transcript>"
+    }
+
+    /// Removes what models wrap an answer in rather than the answer itself:
+    /// a reasoning model's `<think>` block, and echoed `<transcript>` tags
+    /// around the whole reply.
+    static func stripArtifacts(_ completion: String) -> String {
+        var text = completion
+        while let open = text.range(of: "<think>"),
+            let close = text.range(of: "</think>", range: open.upperBound..<text.endIndex)
+        {
+            text.removeSubrange(open.lowerBound..<close.upperBound)
+        }
+        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.hasPrefix("<transcript>"), text.hasSuffix("</transcript>") {
+            text = String(text.dropFirst("<transcript>".count).dropLast("</transcript>".count))
+        }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }

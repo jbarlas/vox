@@ -233,6 +233,8 @@ public struct HUDStateMachine: Sendable {
             return HUDFailure(title: "LLM error · HTTP \(status)", detail: error.message)
         case .invalidResponse:
             return HUDFailure(title: "LLM reply unreadable", detail: error.message)
+        case .rejectedOutput:
+            return HUDFailure(title: "LLM output looked wrong", detail: error.detail)
         case .misconfigured:
             return HUDFailure(title: "LLM not configured", detail: error.message)
         case .other:
@@ -278,12 +280,15 @@ public enum LLMFailureKind: Equatable, Sendable {
     case emptyResponse
     case httpStatus(Int)
     case invalidResponse
+    /// The reply came back but failed the mode's output guard.
+    case rejectedOutput
     case misconfigured
     case other
 
     public static func classify(_ error: VoxError) -> LLMFailureKind {
         let message = error.message
         if error.code == .config { return .misconfigured }
+        if message == LLMFailureMessage.rejectedOutput { return .rejectedOutput }
         if message.contains(LLMFailureMessage.timeoutMarker) { return .timeout }
         if message.hasPrefix(LLMFailureMessage.unreachablePrefix) { return .unreachable }
         if message == LLMFailureMessage.emptyResponse { return .emptyResponse }
@@ -307,6 +312,9 @@ public enum LLMFailureMessage {
     static let httpStatusPrefix = "LLM endpoint returned HTTP "
     public static let emptyResponse = "LLM response contained no message content"
     public static let invalidResponse = "LLM response was not valid chat-completions JSON"
+    /// The mode's output guard rejected the reply (length ratio, or it read
+    /// as an answer rather than a cleanup).
+    public static let rejectedOutput = "LLM output looked wrong"
 
     static func timeout(endpoint: String, seconds: TimeInterval) -> String {
         "LLM endpoint at \(endpoint) \(timeoutMarker) \(Int(seconds))s"

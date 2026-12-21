@@ -237,6 +237,7 @@ final class AppState: ObservableObject {
         inputLevelDB = -160
         feedback.playStart()
         if config.feedback.showOverlay { overlay.begin() }
+        warmLLMIfNeeded(modeName: requestedMode)
 
         dictationLifecycle.start { [weak self] in
             guard let self else { return }
@@ -258,6 +259,20 @@ final class AppState: ObservableObject {
             self.activation.recordingEnded()
         }
         return true
+    }
+
+    /// Loads the mode's model while the user is still talking, so an
+    /// unloaded local model costs nothing extra after they stop. Loopback
+    /// endpoints only; a no-op for anything that isn't Ollama.
+    private func warmLLMIfNeeded(modeName: String) {
+        guard config.llm.warmOnHotkey ?? true,
+            let mode = config.mode(named: modeName), mode.kind == .llm
+        else { return }
+        let effective = config.llm.effective(for: mode)
+        guard effective.isLoopbackEndpoint else { return }
+        Task.detached(priority: .utility) {
+            await OllamaControl.preload(config: effective)
+        }
     }
 
     func stopDictation() {

@@ -327,7 +327,13 @@ itself rather than being search-and-replaced afterwards.
 
 - `raw`: the transcript, untouched
 - `cleanup`: local rule-based filler and stutter removal, no network
-- `prompt`, `email`: built-in LLM modes
+- `prompt`, `email`: built-in LLM modes (`prompt` keeps your wording verbatim
+  apart from filler)
+- `smooth`: LLM mode for thinking out loud. On top of filler removal it
+  resolves self-corrections ("Tuesday, no wait, Wednesday", "actually maybe we
+  don't need the link, just the paragraphs") to your final intent, and formats
+  enumerated steps as a list. It never adds or answers anything. Existing
+  configs get it added once; deleting it sticks.
 - your own: Settings → Modes (`+`), or `vox modes add <name> --prompt "..."`
 
 A mode's prompt is the system message; the transcript arrives as the user
@@ -337,6 +343,32 @@ shape, and tell the model not to echo the tags.
 
 LLM modes talk to an OpenAI-compatible `/v1/chat/completions` endpoint, by
 default a local LiteLLM at `http://127.0.0.1:4000/v1`.
+
+A mode can carry worked `examples` (`[{"input": …, "output": …}]` in
+`config.json`), sent ahead of the transcript as real user/assistant chat turns:
+small local models follow an example much more reliably than a rule. `smooth`
+ships with four.
+
+Every LLM mode has an output guard. If the reply is under 40% or over 120% of
+the raw transcript's word count (`smooth` allows down to 25%, since it deletes
+abandoned clauses), or reads like an answer ("Sure, here's…"), Vox delivers the
+raw transcript instead and the HUD says "LLM output looked wrong". Dictations
+under 8 words skip the ratio check. A custom mode meant to rewrite (translate,
+summarize) can set `"output_guard": {"enabled": false}`, or its own
+`min_word_ratio`/`max_word_ratio`.
+
+To compare prompts and local models on your own dictations:
+
+```bash
+vox modes eval --mode smooth --models phi4-mini:3.8b-q8_0,gemma4:26b --last 30
+vox modes eval --mode smooth --prompt-file my-prompt.txt --ids <session-id>
+```
+
+This re-runs the mode on each dictation's raw transcript and writes a
+side-by-side HTML and JSON report. It includes per-model p50/p95 latency, the
+word ratio, and guard flags. The report goes under
+`~/Library/Application Support/Vox/evals/`. It only runs against a localhost
+endpoint, because requests and reports contain your real transcripts.
 
 ```bash
 vox modes add bullets --prompt "Rewrite the given transcript as terse bullet points. Output only the bullets, no tags or commentary."
@@ -393,6 +425,24 @@ routing uses:
 vox config set llm.base_url http://127.0.0.1:11434/v1
 vox config set llm.model phi4-mini:3.8b-q8_0
 ```
+
+#### Speed
+
+Most of the wait after you stop talking is the LLM. Four settings help:
+
+- `llm.warm_on_hotkey` (default on): when a dictation starts in an LLM mode,
+  Vox asks Ollama to load the model, so a cold load overlaps with your
+  speaking. It only applies to loopback endpoints, and does nothing on a
+  non-Ollama server.
+- `llm.keep_alive` (e.g. `30m`, or `-1` for always): how long Ollama keeps
+  the model loaded after that. A cold first call took 6 s for phi4-mini and
+  15–22 s for 26–35B MoE models, against about 3 s warm.
+- `llm.disable_thinking`: sends `reasoning_effort: "none"`. Reasoning models
+  (gemma4, qwen3.x) otherwise think before cleaning up, which cost 10–50 s
+  per dictation in testing.
+- `llm.output_token_factor` (default off): caps `max_tokens` relative to the
+  input. It only limits a model that runs away; in testing it didn't make
+  normal output any faster.
 
 ### Providers
 

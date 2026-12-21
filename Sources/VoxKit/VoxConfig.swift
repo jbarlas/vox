@@ -24,6 +24,11 @@ public struct VoxConfig: Codable, Sendable, Equatable {
 
     /// The resolved Insights settings.
     public var insightsSettings: InsightsConfig { insights ?? .default }
+    /// Names of the built-in modes this config has already been given. A
+    /// built-in added in a later release is appended once to an existing
+    /// config, and stays deleted if the user then removes it. `nil` (a config
+    /// from before this was tracked) means `originalBuiltInNames`.
+    public var offeredBuiltInModes: [String]?
 
     public init(
         schemaVersion: Int = VoxConfig.currentSchemaVersion,
@@ -37,7 +42,8 @@ public struct VoxConfig: Codable, Sendable, Equatable {
         feedback: FeedbackConfig = .default,
         llm: LLMConfig = .default,
         modes: [ModeDefinition] = ModeDefinition.builtIns,
-        insights: InsightsConfig? = nil
+        insights: InsightsConfig? = nil,
+        offeredBuiltInModes: [String]? = ModeDefinition.builtIns.map(\.name).sorted()
     ) {
         self.schemaVersion = schemaVersion
         self.model = model
@@ -51,6 +57,7 @@ public struct VoxConfig: Codable, Sendable, Equatable {
         self.llm = llm
         self.modes = modes
         self.insights = insights
+        self.offeredBuiltInModes = offeredBuiltInModes
     }
 
     /// Every section is optional on read so a config written by an older build
@@ -77,6 +84,13 @@ public struct VoxConfig: Codable, Sendable, Equatable {
         modes = try container.decodeIfPresent([ModeDefinition].self, forKey: .modes)
             ?? ModeDefinition.builtIns
         insights = try container.decodeIfPresent(InsightsConfig.self, forKey: .insights)
+        let offered = try container.decodeIfPresent([String].self, forKey: .offeredBuiltInModes)
+            ?? ModeDefinition.originalBuiltInNames
+        for builtIn in ModeDefinition.builtIns
+        where !offered.contains(builtIn.name) && mode(named: builtIn.name) == nil {
+            modes.append(builtIn)
+        }
+        offeredBuiltInModes = Array(Set(offered).union(ModeDefinition.builtIns.map(\.name))).sorted()
     }
 
     public func mode(named name: String) -> ModeDefinition? {
@@ -434,6 +448,23 @@ public struct LLMConfig: Codable, Sendable, Equatable {
     /// plain-HTTP LiteLLM on a network the user considers trusted. Optional so
     /// configs written before it existed still decode; `nil` means "off".
     public var allowInsecureHTTP: Bool?
+    /// Ollama `keep_alive` for the warm-up request (e.g. "30m", "-1" for
+    /// forever): how long the model stays loaded after it. `nil` sends
+    /// nothing, leaving Ollama's own default (5 minutes).
+    public var keepAlive: String?
+    /// Preload the mode's model when the hotkey goes down, so a model that
+    /// was unloaded loads while the user is still speaking rather than after
+    /// they stop. Only ever sent to a loopback endpoint. `nil` means on.
+    public var warmOnHotkey: Bool?
+    /// Caps `max_tokens` at roughly this multiple of the transcript's own
+    /// token count (plus a small margin), so a model that starts rambling
+    /// can't hold up the paste. Ignored when `maxOutputTokens` is set.
+    /// `nil` (the default) sends no cap — see `maxOutputTokens` for why.
+    public var outputTokenFactor: Double?
+    /// Ask a reasoning-capable model to answer without thinking first
+    /// (`reasoning_effort: "none"`), which cleanup doesn't need and which can
+    /// cost several seconds. `nil` means off.
+    public var disableThinking: Bool?
 
     public init(
         baseURL: String = "http://127.0.0.1:4000/v1",
@@ -442,7 +473,11 @@ public struct LLMConfig: Codable, Sendable, Equatable {
         temperature: Double = 0.2,
         timeoutSeconds: Double = 60,
         maxOutputTokens: Int? = nil,
-        allowInsecureHTTP: Bool? = nil
+        allowInsecureHTTP: Bool? = nil,
+        keepAlive: String? = nil,
+        warmOnHotkey: Bool? = nil,
+        outputTokenFactor: Double? = nil,
+        disableThinking: Bool? = nil
     ) {
         self.baseURL = baseURL
         self.model = model
@@ -451,9 +486,21 @@ public struct LLMConfig: Codable, Sendable, Equatable {
         self.timeoutSeconds = timeoutSeconds
         self.maxOutputTokens = maxOutputTokens
         self.allowInsecureHTTP = allowInsecureHTTP
+        self.keepAlive = keepAlive
+        self.warmOnHotkey = warmOnHotkey
+        self.outputTokenFactor = outputTokenFactor
+        self.disableThinking = disableThinking
     }
 
     public static let `default` = LLMConfig()
+
+    /// The `max_tokens` to send for a transcript of `inputWords` words.
+    public func outputTokenLimit(forInputWords inputWords: Int) -> Int? {
+        if let maxOutputTokens { return maxOutputTokens }
+        guard let outputTokenFactor, outputTokenFactor > 0 else { return nil }
+        // ~1.4 tokens per English word, plus room for list markup.
+        return Int((Double(inputWords) * 1.4 * outputTokenFactor).rounded(.up)) + 48
+    }
 
     /// See `RecordingConfig.CodingKeys` for why the acronym is spelled out.
     enum CodingKeys: String, CodingKey {
@@ -464,6 +511,10 @@ public struct LLMConfig: Codable, Sendable, Equatable {
         case timeoutSeconds
         case maxOutputTokens
         case allowInsecureHTTP = "allowInsecureHttp"
+        case keepAlive
+        case warmOnHotkey
+        case outputTokenFactor
+        case disableThinking
     }
 
     /// The endpoint settings a single mode actually runs with, after its own

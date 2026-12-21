@@ -6,7 +6,7 @@ struct Modes: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "modes",
         abstract: "List and edit transcript post-processing modes.",
-        subcommands: [List.self, Show.self, Add.self, Remove.self, SetDefault.self, Test.self],
+        subcommands: [List.self, Show.self, Add.self, Remove.self, SetDefault.self, Test.self, Eval.self],
         defaultSubcommand: List.self
     )
 
