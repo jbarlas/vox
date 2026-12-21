@@ -1,0 +1,352 @@
+import AppKit
+import Combine
+import Foundation
+import VoxKit
+
+/// The data object behind every Insights view (Settings pane, Privacy & data,
+/// popover Today card). The views only ever see this, never `AppState`, so
+/// they can move into a standalone window later unchanged.
+///
+/// Owns the background analysis task. Nothing here can affect a dictation:
+/// every file and LLM error ends up in `statusMessage`, and
+/// `dictationWillStart()` cancels any in-flight analysis so Ollama and
+/// whisper.cpp never compete for the GPU.
+@MainActor
+final class InsightsModel: ObservableObject {
+    enum AnalysisActivity: Equatable {
+        case idle
+        case running(done: Int, total: Int)
+    }
+
+    @Published var range: InsightsRange = .week {
+        didSet { if oldValue != range { recompute() } }
+    }
+    @Published var searchQuery = ""
+    @Published private(set) var report: InsightsReport
+    @Published private(set) var todayReport: InsightsReport
+    @Published private(set) var recent: [InsightsSessionItem] = []
+    @Published private(set) var settings: InsightsConfig
+    @Published private(set) var analysisLLM: LLMConfig
+    @Published private(set) var activity: AnalysisActivity = .idle
+    @Published private(set) var statusMessage: String?
+    /// Apps seen in the stats, for the "Add app" menu in Privacy & data.
+    @Published private(set) var knownApps: [AppRef] = []
+
+    private let store: InsightsStore
+    private let paths: VoxPaths
+    private let loadConfig: () -> VoxConfig
+    private let saveConfig: ((inout VoxConfig) throws -> Void) -> String?
+    private let isDictating: () -> Bool
+
+    private var rows: [InsightsRow] = []
+    private var analyses: [UUID: AnalysisRecord] = [:]
+    private var analysisTask: Task<Void, Never>?
+    private var idleTimer: Task<Void, Never>?
+    private var lastCompaction: Date?
+
+    /// Idle delay before the background pass, shortened when a backlog builds
+    /// up so entries are analysed before they could age out of history.
+    static let idleDelay: TimeInterval = 60
+    static let backlogIdleDelay: TimeInterval = 15
+    static let backlogThreshold = 25
+    static let batchSize = 10
+
+    init(
+        paths: VoxPaths,
+        loadConfig: @escaping () -> VoxConfig,
+        saveConfig: @escaping ((inout VoxConfig) throws -> Void) -> String?,
+        isDictating: @escaping () -> Bool
+    ) {
+        self.paths = paths
+        self.store = InsightsStore(paths: paths)
+        self.loadConfig = loadConfig
+        self.saveConfig = saveConfig
+        self.isDictating = isDictating
+        let config = loadConfig()
+        self.settings = config.insightsSettings
+        self.analysisLLM = config.insightsSettings.effectiveLLM(base: config.llm)
+        let empty = InsightsAggregator.report(rows: [], analyses: [:], range: .week)
+        self.report = empty
+        self.todayReport = empty
+    }
+
+    // MARK: Lifecycle hooks (called by AppState)
+
+    /// On launch: one-time backfill from session history, retention
+    /// compaction, then the first load.
+    func launch() {
+        let store = store
+        let paths = paths
+        let config = loadConfig()
+        Task.detached(priority: .utility) {
+            let history = SessionHistory(paths: paths, limit: nil)
+            _ = try? store.backfillIfNeeded(
+                from: { (try? history.entries()) ?? [] },
+                silenceTimeoutSeconds: config.recording.silenceTimeoutSeconds
+            )
+            try? store.compact(retentionDays: config.insightsSettings.retentionDays)
+            await MainActor.run {
+                self.lastCompaction = Date()
+                self.refresh()
+                self.scheduleBackgroundAnalysis()
+            }
+        }
+    }
+
+    /// A hotkey press or popover start: stop any analysis immediately.
+    func dictationWillStart() {
+        idleTimer?.cancel()
+        idleTimer = nil
+        analysisTask?.cancel()
+    }
+
+    func dictationDidFinish() {
+        refresh()
+        scheduleBackgroundAnalysis(justFinished: true)
+    }
+
+    func configDidChange(_ config: VoxConfig) {
+        let retentionChanged = settings.retentionDays != config.insightsSettings.retentionDays
+        settings = config.insightsSettings
+        if retentionChanged, let days = settings.retentionDays {
+            let store = store
+            Task.detached(priority: .utility) {
+                try? store.compact(retentionDays: days)
+                await MainActor.run { self.refresh() }
+            }
+        }
+        analysisLLM = config.insightsSettings.effectiveLLM(base: config.llm)
+        if !settings.analysisEnabled { analysisTask?.cancel() }
+        recompute()
+    }
+
+    // MARK: Data
+
+    func refresh() {
+        let store = store
+        Task.detached(priority: .userInitiated) {
+            let rows = store.rows()
+            let analyses = store.analyses()
+            await MainActor.run {
+                self.rows = rows
+                self.analyses = analyses
+                self.recompute()
+            }
+        }
+    }
+
+    private func recompute() {
+        let calendar = Calendar.current
+        let now = Date()
+        report = InsightsAggregator.report(rows: rows, analyses: analyses, range: range, config: settings, now: now, calendar: calendar)
+        todayReport = InsightsAggregator.report(
+            rows: rows, analyses: analyses, range: .today, config: settings, now: now, calendar: calendar, dailyDays: 7
+        )
+        let inRange = InsightsAggregator.rows(rows, in: range, now: now, calendar: calendar)
+        recent = InsightsAggregator.recent(inRange, analyses: analyses, matching: searchQuery, limit: 200)
+        var seen = Set<String>()
+        knownApps = rows.reversed().compactMap { row in
+            guard let app = row.app, let id = app.bundleID, seen.insert(id.lowercased()).inserted else { return nil }
+            return app
+        }
+    }
+
+    func searchChanged() { recompute() }
+
+    var isEmpty: Bool { rows.isEmpty }
+
+    /// Where analysis text goes, for the privacy copy.
+    var analysisIsRemote: Bool { !analysisLLM.isLoopbackEndpoint }
+
+    // MARK: Settings
+
+    @discardableResult
+    func updateSettings(_ mutate: @escaping (inout InsightsConfig) -> Void) -> String? {
+        let error = saveConfig { config in
+            var insights = config.insights ?? InsightsConfig()
+            mutate(&insights)
+            if let override = insights.analysisLLM, override.isEmpty { insights.analysisLLM = nil }
+            config.insights = insights
+        }
+        if let error { statusMessage = error }
+        return error
+    }
+
+    func setExclusion(_ exclusion: AppExclusion) {
+        updateSettings { insights in
+            var list = insights.excludedApps ?? []
+            if let index = list.firstIndex(where: { $0.bundleID.caseInsensitiveCompare(exclusion.bundleID) == .orderedSame }) {
+                list[index] = exclusion
+            } else {
+                list.append(exclusion)
+            }
+            // A rule with both switches off is no rule.
+            list.removeAll { $0.excludeFromInsights != true && $0.skipSessionHistory != true }
+            insights.excludedApps = list.isEmpty ? nil : list
+        }
+    }
+
+    func removeExclusion(bundleID: String) {
+        updateSettings { insights in
+            insights.excludedApps?.removeAll { $0.bundleID.caseInsensitiveCompare(bundleID) == .orderedSame }
+            if insights.excludedApps?.isEmpty == true { insights.excludedApps = nil }
+        }
+    }
+
+    /// Prompts for an application bundle and returns its id and name.
+    func chooseApp() -> AppRef? {
+        let panel = NSOpenPanel()
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        panel.allowedContentTypes = [.applicationBundle]
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Exclude"
+        guard panel.runModal() == .OK, let url = panel.url, let bundle = Bundle(url: url),
+            let id = bundle.bundleIdentifier
+        else { return nil }
+        let name = (bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
+            ?? (bundle.object(forInfoDictionaryKey: "CFBundleName") as? String)
+            ?? url.deletingPathExtension().lastPathComponent
+        return AppRef(bundleID: id, name: name)
+    }
+
+    // MARK: Analysis
+
+    var isAnalyzing: Bool { activity != .idle }
+
+    /// Runs the pass now over pending rows (the "Analyze now" button).
+    func analyzeNow() {
+        startAnalysis(ids: nil, limit: nil, manual: true)
+    }
+
+    /// Re-runs the pass over the sessions currently listed (respecting the
+    /// search), newest first, so historic entries can be spot-checked.
+    func reanalyzeListed(limit: Int = 25) {
+        let ids = recent.prefix(limit).map(\.id)
+        startAnalysis(ids: Array(ids), limit: nil, manual: true)
+    }
+
+    func cancelAnalysis() {
+        analysisTask?.cancel()
+    }
+
+    private func scheduleBackgroundAnalysis(justFinished: Bool = false) {
+        idleTimer?.cancel()
+        idleTimer = nil
+        guard settings.analysisEnabled else { return }
+        switch settings.schedule {
+        case .manual:
+            return
+        case .afterEach where justFinished:
+            startAnalysis(ids: nil, limit: Self.batchSize, manual: false)
+        case .afterEach, .idle:
+            let pending = report.analysis.pending
+            let delay = pending >= Self.backlogThreshold ? Self.backlogIdleDelay : Self.idleDelay
+            idleTimer = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                guard !Task.isCancelled else { return }
+                self?.startAnalysis(ids: nil, limit: Self.batchSize, manual: false)
+            }
+        }
+    }
+
+    private func startAnalysis(ids: [UUID]?, limit: Int?, manual: Bool) {
+        guard analysisTask == nil, !isDictating() else { return }
+        guard manual || settings.analysisEnabled else { return }
+        let config = loadConfig()
+        let llm = config.insightsSettings.effectiveLLM(base: config.llm)
+        let store = store
+        let paths = paths
+        let analyzer = InsightsAnalyzer(
+            store: store,
+            llm: llm,
+            transcripts: { InsightsAnalyzer.transcripts(from: (try? SessionHistory(paths: paths, limit: nil).entries()) ?? []) }
+        )
+        let total = ids?.count ?? min(limit ?? .max, analyzer.pendingIDs().count)
+        guard total > 0 else {
+            if manual { statusMessage = "Nothing to analyze." }
+            return
+        }
+        activity = .running(done: 0, total: total)
+        statusMessage = nil
+        // The model lives as long as the app, so capturing it strongly here
+        // is fine and keeps the hops simple.
+        let work = Task.detached(priority: .background) { () -> (message: String, continueBacklog: Bool) in
+            do {
+                let outcome = try await analyzer.run(ids: ids, limit: limit) { progress in
+                    let done = progress.analyzed + progress.failed + progress.retrying + progress.skipped
+                    Task { @MainActor in self.activity = .running(done: done, total: total) }
+                }
+                return (Self.describe(outcome), !manual && !outcome.cancelled && outcome.analyzed > 0)
+            } catch {
+                let message = (error as? VoxError).map { [$0.message, $0.detail].compactMap { $0 }.joined(separator: " ") }
+                    ?? error.localizedDescription
+                return (message, false)
+            }
+        }
+        analysisTask = Task {
+            let result = await withTaskCancellationHandler {
+                await work.value
+            } onCancel: {
+                work.cancel()
+            }
+            self.analysisTask = nil
+            self.activity = .idle
+            self.statusMessage = result.message
+            self.refresh()
+            // Keep chipping away at a backlog in idle batches.
+            if result.continueBacklog { self.scheduleBackgroundAnalysis() }
+        }
+    }
+
+    nonisolated static func describe(_ outcome: InsightsAnalyzer.Outcome) -> String {
+        var parts = ["\(outcome.analyzed) analyzed"]
+        if outcome.retrying > 0 { parts.append("\(outcome.retrying) will retry") }
+        if outcome.failed > 0 { parts.append("\(outcome.failed) failed") }
+        if outcome.skipped > 0 { parts.append("\(outcome.skipped) skipped (no transcript)") }
+        if outcome.cancelled { parts.append("paused for dictation") }
+        return parts.joined(separator: " · ")
+    }
+
+    // MARK: Spot-check
+
+    func mark(_ id: UUID, topic: Bool?? = nil, summary: Bool?? = nil) {
+        do {
+            try store.setVerdict(id: id, topic: topic, summary: summary)
+        } catch {
+            statusMessage = error.localizedDescription
+        }
+        refresh()
+    }
+
+    // MARK: Data management
+
+    func deleteAll() {
+        analysisTask?.cancel()
+        do {
+            try store.deleteAll()
+            statusMessage = "Insights data deleted. Session history was not touched."
+        } catch {
+            statusMessage = error.localizedDescription
+        }
+        refresh()
+    }
+
+    func deleteSummaries() {
+        analysisTask?.cancel()
+        try? store.forgetAnalyses()
+        refresh()
+    }
+
+    func exportJSON() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "vox-insights.json"
+        panel.allowedContentTypes = [.json]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let data = try VoxJSON.encoder(pretty: true).encode(report)
+            try data.write(to: url, options: .atomic)
+        } catch {
+            statusMessage = "Export failed: \(error.localizedDescription)"
+        }
+    }
+}

@@ -30,15 +30,30 @@ public enum TextCleanup {
     ]
 
     public static func clean(_ text: String) -> String {
-        var result = text
-        for annotation in noiseAnnotations {
-            result = result.replacingOccurrences(of: annotation, with: " ", options: .caseInsensitive)
-        }
+        var result = stripNoiseAnnotations(text)
         result = removeFillerWords(from: result)
         result = removeContextualFillers(from: result)
         result = collapseRepeatedWords(in: result)
         result = normalizeWhitespaceAndPunctuation(result)
         return capitalizeSentences(result)
+    }
+
+    /// How many filler words `clean` would remove from `text`, using exactly
+    /// the same rules (standalone fillers anywhere, contextual fillers only
+    /// when set off by punctuation). Counted in words, so "you know" is 2.
+    public static func fillerCount(in text: String) -> Int {
+        let stripped = stripNoiseAnnotations(text)
+        let afterFillers = removeFillerWords(from: stripped)
+        let afterContextual = removeContextualFillers(from: afterFillers)
+        return max(0, InsightsText.wordCount(stripped) - InsightsText.wordCount(afterContextual))
+    }
+
+    static func stripNoiseAnnotations(_ text: String) -> String {
+        var result = text
+        for annotation in noiseAnnotations {
+            result = result.replacingOccurrences(of: annotation, with: " ", options: .caseInsensitive)
+        }
+        return result
     }
 
     static func removeFillerWords(from text: String) -> String {

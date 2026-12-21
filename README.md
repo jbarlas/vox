@@ -160,6 +160,23 @@ recording started, recording stopped, dictation finished, and failure. The
 overlay and each sound are configurable in Settings → Feedback, or under
 `feedback.*` via `vox config set`.
 
+**Insights.** Settings → Insights shows words dictated, speaking speed (WPM,
+compared with an average typing speed of 40 WPM, or your own: enter it or take
+the quick typing test), filler words, your daily streak, a 30-day WPM chart,
+the apps you dictate into, and a searchable list of recent sessions. The
+popover has a compact "Today" card with an "Open Insights…" link. Stats rows
+(`insights.jsonl`) hold counts and the frontmost app only, never transcript
+text, and are kept forever unless you pick a retention period. Optional, off by
+default: an LLM pass that gives each dictation a short free-form topic and a
+one-line summary (shown in Recent sessions and searchable), using the same
+endpoint and model as your modes unless you set an analysis override. When
+that endpoint is not on this Mac, Privacy & data says so. Mark each topic and
+summary ✓/✗ to measure accuracy; "Re-analyze listed" reruns the pass over
+historic sessions still in history. Insights → Privacy & data also has
+per-app rules ("Exclude from Insights", "Don't keep in session history"), the
+retention setting, and "Delete all…", which removes the Insights files but
+not session history.
+
 ## CLI
 
 | Command | Purpose |
@@ -172,6 +189,9 @@ overlay and each sound are configurable in Settings → Feedback, or under
 | `vox modes list/add/remove/set-default/test` | Manage post-processing modes |
 | `vox permissions` | Check microphone and Accessibility access |
 | `vox devices` | List microphones and which one the next recording uses |
+| `vox stats [--range today\|week\|month\|year\|all] [--since DATE] [--app ID] [--json]` | Dictation stats (same numbers as Settings → Insights) |
+| `vox stats analyze [--limit N] [--reanalyze] [--dry-run]` | Run the LLM topic/summary pass now |
+| `vox stats forget (--all \| --before DATE \| --app ID) [--summaries-only]` | Delete Insights data (never session history) |
 
 Recording options: `--mode`, `--model`, `--language`, `--output`, `--timeout`,
 `--save-audio`, `--pretty`, `--quiet`, `--verbose` (adds whisper.cpp's own
@@ -424,6 +444,13 @@ vox config set output.session_history_limit 200        # cap it instead of keepi
 
 In the app, Settings → Output → History has the same controls plus "View
 session data" (opens the file) and "Clear history now".
+
+Insights keeps its own files next to it: `insights.jsonl` (one row of counts
+per dictation, no text) and `insights-analysis.jsonl` (LLM topics, summaries
+and your ✓/✗ marks). On first run it backfills stats from `sessions.json`
+(with no app). The LLM pass reads transcripts from session history, so an
+entry already removed from history is skipped. Settings live under
+`insights.*` (`vox config list`).
 
 ## Development
 

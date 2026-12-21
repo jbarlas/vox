@@ -18,6 +18,12 @@ public struct VoxConfig: Codable, Sendable, Equatable {
     public var feedback: FeedbackConfig
     public var llm: LLMConfig
     public var modes: [ModeDefinition]
+    /// `nil` means every Insights default (see `InsightsConfig`). Optional so
+    /// configs written before Insights existed still decode.
+    public var insights: InsightsConfig?
+
+    /// The resolved Insights settings.
+    public var insightsSettings: InsightsConfig { insights ?? .default }
 
     public init(
         schemaVersion: Int = VoxConfig.currentSchemaVersion,
@@ -30,7 +36,8 @@ public struct VoxConfig: Codable, Sendable, Equatable {
         output: OutputConfig = .default,
         feedback: FeedbackConfig = .default,
         llm: LLMConfig = .default,
-        modes: [ModeDefinition] = ModeDefinition.builtIns
+        modes: [ModeDefinition] = ModeDefinition.builtIns,
+        insights: InsightsConfig? = nil
     ) {
         self.schemaVersion = schemaVersion
         self.model = model
@@ -43,6 +50,7 @@ public struct VoxConfig: Codable, Sendable, Equatable {
         self.feedback = feedback
         self.llm = llm
         self.modes = modes
+        self.insights = insights
     }
 
     /// Every section is optional on read so a config written by an older build
@@ -68,6 +76,7 @@ public struct VoxConfig: Codable, Sendable, Equatable {
         llm = try container.decodeIfPresent(LLMConfig.self, forKey: .llm) ?? .default
         modes = try container.decodeIfPresent([ModeDefinition].self, forKey: .modes)
             ?? ModeDefinition.builtIns
+        insights = try container.decodeIfPresent(InsightsConfig.self, forKey: .insights)
     }
 
     public func mode(named name: String) -> ModeDefinition? {
@@ -170,6 +179,12 @@ public struct VoxConfig: Codable, Sendable, Equatable {
         try feedback.validate()
         try hotkey.validate()
         try output.validate()
+        try insights?.validate()
+        // Same cleartext rule as modes: the override must not be a way around it.
+        if let baseURL = insights?.analysisLLM?.baseURL, !baseURL.isEmpty {
+            try insightsSettings.effectiveLLM(base: llm)
+                .validateEndpointSecurity(label: "insights.analysis_llm.base_url")
+        }
     }
 }
 
@@ -523,7 +538,7 @@ public struct LLMConfig: Codable, Sendable, Equatable {
     /// Hosts that cannot leave the machine: `localhost` (and `*.localhost`,
     /// which RFC 6761 reserves for it), the whole `127.0.0.0/8` block, and IPv6
     /// `::1`.
-    static func isLoopback(_ host: String) -> Bool {
+    public static func isLoopback(_ host: String) -> Bool {
         let host = host.lowercased()
         if host == "localhost" || host.hasSuffix(".localhost") { return true }
         if host == "::1" || host == "[::1]" { return true }

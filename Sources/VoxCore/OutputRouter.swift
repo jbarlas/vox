@@ -22,22 +22,34 @@ public struct OutputRouter {
     }
 
     private let history: SessionHistory?
+    private let insights: InsightsRecorder?
 
-    public init(history: SessionHistory? = nil) {
+    public init(history: SessionHistory? = nil, insights: InsightsRecorder? = nil) {
         self.history = history
+        self.insights = insights
     }
 
+    /// - Parameters:
+    ///   - app: the app that was frontmost when the dictation started, for
+    ///     Insights and the per-app "don't keep in session history" rule.
+    ///   - source: where the dictation was started from.
     @discardableResult
     public func deliver(
         result: RecordResult,
         destination: OutputConfig.Destination,
         pretty: Bool = false,
-        restoreClipboard: ClipboardRestore = .never
+        restoreClipboard: ClipboardRestore = .never,
+        app: AppRef? = nil,
+        source: InsightsSource? = nil
     ) throws -> String? {
-        if let history {
+        let entry = SessionEntry(result: result)
+        if let history, insights?.keepsSessionHistory(app: app) ?? true {
             // Best-effort: losing the session log must never fail a dictation.
-            try? history.append(SessionEntry(result: result))
+            try? history.append(entry)
         }
+        // Same id as the history entry, which is how the analysis pass finds
+        // the transcript later. Best-effort, like history.
+        insights?.record(result: result, id: entry.id, app: app, source: source)
 
         switch destination {
         case .clipboard:
