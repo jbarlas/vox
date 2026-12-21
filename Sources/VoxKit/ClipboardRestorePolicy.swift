@@ -46,8 +46,22 @@ public enum ClipboardRestorePolicy {
         case skip(reason: String)
     }
 
-    /// `previousTypes` are the pasteboard types present before the paste
-    /// (cheap to read: no data is rendered).
+    /// Set on Vox's own transcript while a restore is planned, so clipboard
+    /// managers don't record a value that is about to be replaced.
+    public static let transientMarker = "org.nspasteboard.TransientType"
+
+    /// Checked again just before restoring: if the user switched apps, or
+    /// Vox itself was frontmost (there was no paste target), the paste may
+    /// not have landed where expected and the transcript is left in place.
+    public static func decideAtRestore(pastedInto pasted: Int32?, frontmostNow now: Int32?, voxPID: Int32) -> Decision {
+        guard let pasted else { return .skip(reason: "no app was frontmost for the paste") }
+        if pasted == voxPID { return .skip(reason: "Vox itself was frontmost; nothing was pasted") }
+        if now != pasted { return .skip(reason: "the frontmost app changed before the paste settled") }
+        return .restore
+    }
+
+    /// `previousTypes` are the pasteboard types present before the paste,
+    /// across *every* pasteboard item (cheap to read: no data is rendered).
     public static func decide(previousTypes: Set<String>, frontmostBundleID: String?) -> Decision {
         if !previousTypes.isDisjoint(with: sensitiveTypes) {
             return .skip(reason: "previous clipboard was marked concealed/transient")

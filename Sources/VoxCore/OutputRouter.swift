@@ -58,23 +58,33 @@ public struct OutputRouter {
         case .autoPaste:
             // Only read the old contents when they'll be put back: taking a
             // snapshot makes the owning app render every lazy representation.
+            let target = NSWorkspace.shared.frontmostApplication
             let previous = Self.restorableSnapshot(for: restoreClipboard)
-            try copyToClipboard(result.transcript)
+            let text = TerminalPasteSafety.prepare(result.transcript, forBundleID: target?.bundleIdentifier)
+            try copyToClipboard(text, transient: previous != nil)
             let ours = NSPasteboard.general.changeCount
             // On failure the transcript stays on the clipboard, which is the
             // useful fallback, so nothing is restored.
             try OutputRouter.paste()
             guard let previous else { return nil }
+            let pastedInto = target?.processIdentifier
+            let restore = {
+                let decision = ClipboardRestorePolicy.decideAtRestore(
+                    pastedInto: pastedInto,
+                    frontmostNow: NSWorkspace.shared.frontmostApplication?.processIdentifier,
+                    voxPID: ProcessInfo.processInfo.processIdentifier
+                )
+                guard decision == .restore else { return }
+                previous.restore(to: .general, ifChangeCountIs: ours)
+            }
             switch restoreClipboard {
             case .never:
                 break
             case .afterDelay(let delay):
-                DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                    previous.restore(to: .general, ifChangeCountIs: ours)
-                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: restore)
             case .blocking(let delay):
                 Thread.sleep(forTimeInterval: delay)
-                previous.restore(to: .general, ifChangeCountIs: ours)
+                restore()
             }
             return nil
         case .stdout:
@@ -91,7 +101,11 @@ public struct OutputRouter {
     private static func restorableSnapshot(for restore: ClipboardRestore) -> PasteboardSnapshot? {
         if case .never = restore { return nil }
         let pasteboard = NSPasteboard.general
-        let types = Set((pasteboard.types ?? []).map(\.rawValue))
+        // Every item: a password manager may mark only one of several items.
+        var types = Set((pasteboard.types ?? []).map(\.rawValue))
+        for item in pasteboard.pasteboardItems ?? [] {
+            types.formUnion(item.types.map(\.rawValue))
+        }
         let decision = ClipboardRestorePolicy.decide(
             previousTypes: types,
             frontmostBundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier
@@ -100,10 +114,18 @@ public struct OutputRouter {
         return PasteboardSnapshot(pasteboard)
     }
 
-    public func copyToClipboard(_ text: String) throws {
+    /// `transient` marks the transcript with `org.nspasteboard.TransientType`
+    /// so clipboard managers skip it: used when it is about to be replaced
+    /// by the restored clipboard.
+    public func copyToClipboard(_ text: String, transient: Bool = false) throws {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
-        guard pasteboard.setString(text, forType: .string) else {
+        let item = NSPasteboardItem()
+        item.setString(text, forType: .string)
+        if transient {
+            item.setData(Data(), forType: NSPasteboard.PasteboardType(ClipboardRestorePolicy.transientMarker))
+        }
+        guard pasteboard.writeObjects([item]) else {
             throw VoxError(code: .output, message: "Could not write the transcript to the clipboard")
         }
     }

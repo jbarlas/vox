@@ -70,7 +70,18 @@ it. From then on `make app` and `vox update` sign with it automatically, with
 no environment variable. The first build signed with it changes the app's
 identity, so run `vox update --allow-permission-reset` once and grant the
 permissions again. Set `VOX_LOCAL_SIGNING_IDENTITY` to use a different name,
-or to an empty string to force ad-hoc signing.
+or to an empty string to force ad-hoc signing. Set `VOX_LOCAL_SIGNING_SHA1` to
+the identity's SHA-1 (from `security find-identity -p codesigning`) to pin it, so
+a same-named certificate added later can't be used instead. An expired "Vox
+Local Signing" is ignored, and `scripts/create-signing-cert.sh` makes a fresh
+one. The private key is imported as non-exportable.
+
+Every non-ad-hoc build is signed with the hardened runtime. Vox links only
+system frameworks (whisper.cpp is static), so library validation has nothing to
+reject, and `Resources/Vox.entitlements` keeps the `audio-input` entitlement
+the hardened runtime requires for the microphone. `vox update
+--allow-permission-reset` prints the old and new designated requirements when
+the identity changes.
 `make brew-formula` writes a build-from-source formula to `dist/vox.rb` for a tap.
 
 The bundle also carries the CLI at `Vox.app/Contents/MacOS/vox-cli`, so an
@@ -451,6 +462,40 @@ and your ✓/✗ marks). On first run it backfills stats from `sessions.json`
 (with no app). The LLM pass reads transcripts from session history, so an
 entry already removed from history is skipped. Settings live under
 `insights.*` (`vox config list`).
+
+## Security notes
+
+- **The local signing identity proves less than it looks like.**
+  `security import -T /usr/bin/codesign` limits which *program* can use the
+  key without a prompt, not which caller runs that program. Any process
+  running as your user can run `codesign` with "Vox Local Signing" and
+  produce an app macOS treats as Vox, inheriting its Microphone and
+  Accessibility grants. It protects against ad-hoc rebuilds losing
+  permissions, not against malware already running as you. A Developer ID or
+  a separate keychain would raise the bar.
+- **`config.json` is trusted.** Anything that can write it can point
+  `llm.base_url` (or a mode's endpoint) somewhere else and receive your
+  transcripts. Vox rejects cleartext `http://` to non-loopback hosts unless
+  `llm.allow_insecure_http` is set, but it can't tell a legitimate HTTPS
+  endpoint from a hostile one.
+- **Auto-paste and the clipboard.**
+  - Before restoring your previous clipboard, Vox checks every pasteboard
+    item for password-manager concealed/transient markers. While a restore is
+    pending, the transcript itself is marked `org.nspasteboard.TransientType`
+    so clipboard managers don't keep it.
+  - The restore is skipped if the frontmost app changed before the paste
+    settled, or if no other app was in front to receive it.
+  - If the target app silently ignores the ⌘V (focus not in a text field),
+    the restore still happens and the transcript is no longer on the
+    clipboard. Clipboard managers didn't record it either, because it was
+    marked transient. It is still in the popover's "Last transcript" and in
+    session history (if enabled); turn off `output.restore_clipboard_after_paste`
+    if you'd rather it stayed on the clipboard.
+  - When the target is a terminal (Terminal, iTerm2, Warp, kitty, Ghostty,
+    WezTerm, Alacritty, …), trailing newlines are stripped, so the last line
+    of a pasted command doesn't run on its own. Inner newlines still run each
+    earlier line in a shell without bracketed paste (most modern shells and
+    terminals have it on), so check multi-line pastes.
 
 ## Development
 
