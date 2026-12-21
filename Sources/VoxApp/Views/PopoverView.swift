@@ -6,6 +6,9 @@ import VoxKit
 struct PopoverView: View {
     @ObservedObject var state: AppState
     let openSettings: () -> Void
+    /// One-time hint for configs from before hold-or-double-tap existed,
+    /// which keep press-and-hold rather than switching silently.
+    @AppStorage("doubleTapHintDismissed") private var doubleTapHintDismissed = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -62,6 +65,10 @@ struct PopoverView: View {
                 }
             }
 
+            if state.config.hotkey.activation == .pressAndHold, !doubleTapHintDismissed {
+                doubleTapHint
+            }
+
             Divider()
 
             HStack {
@@ -78,6 +85,28 @@ struct PopoverView: View {
         }
         .padding(14)
         .frame(width: 320)
+    }
+
+    private var doubleTapHint: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("New: double-tap the shortcut to record hands-free")
+                .font(.callout.weight(.semibold))
+            Text("Keep holding it for push-to-talk as now; tap it twice to lock recording on until the next press.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Button("Turn it on") {
+                    state.save { $0.hotkey.activation = .holdOrDoubleTap }
+                    doubleTapHintDismissed = true
+                }
+                Button("Not now") { doubleTapHintDismissed = true }
+                    .buttonStyle(.link)
+            }
+            .controlSize(.small)
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.accentColor.opacity(0.08)))
     }
 
     private var header: some View {

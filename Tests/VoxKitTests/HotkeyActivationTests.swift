@@ -39,6 +39,40 @@ final class HotkeyActivationTests: XCTestCase {
         XCTAssertEqual(m.phase, .idle)
     }
 
+    /// Ctrl+Option stay held and only Space is tapped twice: Carbon sends a
+    /// press/release pair per Space tap, fast.
+    func testDoubleTapOfTheKeyWithModifiersHeldLocks() {
+        var m = machine(.holdOrDoubleTap)
+        XCTAssertEqual(m.press(at: 10.000), [.start])
+        XCTAssertEqual(m.release(at: 10.070), [.scheduleTapTimeout(0.3)])
+        XCTAssertEqual(m.press(at: 10.180), [.locked])
+        XCTAssertEqual(m.release(at: 10.250), [])
+        XCTAssertTrue(m.isLocked)
+        // A third tap of Space (modifiers still held) stops it.
+        XCTAssertEqual(m.press(at: 25.0), [.stop])
+        XCTAssertEqual(m.release(at: 25.06), [])
+        XCTAssertEqual(m.phase, .idle)
+    }
+
+    /// The whole chord is released and pressed again: slower, but the same
+    /// press/release pairs from Carbon.
+    func testDoubleTapThatRepressesTheWholeChordLocks() {
+        var m = machine(.holdOrDoubleTap)
+        XCTAssertEqual(m.press(at: 10.000), [.start])
+        XCTAssertEqual(m.release(at: 10.140), [.scheduleTapTimeout(0.3)])
+        XCTAssertEqual(m.press(at: 10.400), [.locked])
+        XCTAssertEqual(m.release(at: 10.520), [])
+        XCTAssertTrue(m.isLocked)
+    }
+
+    /// Holding Space with the modifiers down is plain push-to-talk.
+    func testHoldingTheKeyWithModifiersHeldIsPushToTalk() {
+        var m = machine(.holdOrDoubleTap)
+        XCTAssertEqual(m.press(at: 10.0), [.start])
+        XCTAssertEqual(m.release(at: 14.2), [.stop])
+        XCTAssertFalse(m.isLocked)
+    }
+
     func testSecondTapExactlyAtDeadlineStillLocks() {
         var m = machine(.holdOrDoubleTap)
         _ = m.press(at: 0)
