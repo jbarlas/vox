@@ -1,3 +1,4 @@
+import AppKit
 import ArgumentParser
 import Foundation
 import VoxCore
@@ -106,6 +107,11 @@ struct RecordRunner {
         // whisper.cpp logs from its very first call.
         WhisperLogging.configure(verbose: options.verbose)
         let startedAt = Date()
+        // The terminal (or whatever launched vox), for Insights and the
+        // per-app history rule. Read before recording, like the app does.
+        let app = NSWorkspace.shared.frontmostApplication.map {
+            AppRef(bundleID: $0.bundleIdentifier, name: $0.localizedName)
+        }
         // Resolved before anything can fail so a failure is reported in the
         // shape the caller will parse — which config selects just as much as
         // `--output` does. An unreadable config leaves it nil and the error
@@ -113,13 +119,13 @@ struct RecordRunner {
         let earlyConfig = try? options.configOptions.loadConfig()
         let requestedDestination = options.output ?? earlyConfig?.output.destination
         do {
-            let result = try await execute()
+            let result = try await execute(app: app)
             if let rendered = result {
                 Stdout.write(rendered)
             }
         } catch {
             let voxError = voxError(from: error)
-            logFailure(voxError, startedAt: startedAt, config: earlyConfig)
+            logFailure(voxError, startedAt: startedAt, config: earlyConfig, app: app)
             if requestedDestination == .json {
                 let envelope = RecordEnvelope(error: voxError)
                 Stdout.write((try? VoxJSON.string(envelope, pretty: options.pretty)) ?? #"{"ok":false}"#)
@@ -132,8 +138,10 @@ struct RecordRunner {
 
     /// A hotkey/Ctrl+C tapped before the microphone opened isn't a failure
     /// worth a session entry, same judgment call the app makes.
-    private func logFailure(_ error: VoxError, startedAt: Date, config: VoxConfig?) {
-        guard let config, config.output.keepSessionHistory, error.code != .cancelled else { return }
+    private func logFailure(_ error: VoxError, startedAt: Date, config: VoxConfig?, app: AppRef?) {
+        guard let config, config.output.keepSessionHistory, error.code != .cancelled,
+            config.insightsSettings.keepsSessionHistory(for: app?.bundleID)
+        else { return }
         let history = SessionHistory(
             paths: options.configOptions.paths,
             limit: config.output.sessionHistoryLimit
@@ -148,7 +156,7 @@ struct RecordRunner {
         )
     }
 
-    private func execute() async throws -> String? {
+    private func execute(app: AppRef?) async throws -> String? {
         var config = try options.configOptions.loadConfig()
         if let model = options.model {
             config.model = model
@@ -194,14 +202,21 @@ struct RecordRunner {
         let history = config.output.keepSessionHistory
             ? SessionHistory(paths: paths, limit: config.output.sessionHistoryLimit)
             : nil
-        let router = OutputRouter(history: history)
+        let router = OutputRouter(
+            history: history,
+            // `vox transcribe` of an existing file is not a dictation: no
+            // stats row for it.
+            insights: inputFile == nil ? InsightsRecorder(store: InsightsStore(paths: paths), config: config) : nil
+        )
         let rendered = try router.deliver(
             result: result,
             destination: destination,
             pretty: options.pretty,
             restoreClipboard: config.output.restoresClipboardAfterPaste
                 ? .blocking(OutputRouter.ClipboardRestore.pasteSettleDelay)
-                : .never
+                : .never,
+            app: app,
+            source: .cli
         )
         if !quiet {
             if let modeError = result.modeError {

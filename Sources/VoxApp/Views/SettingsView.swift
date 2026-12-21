@@ -10,10 +10,13 @@ import VoxKit
 /// overflow tabs into a "»" menu, so adding a section is just a new
 /// `SettingsSection` case plus a `detail` arm.
 struct SettingsView: View {
+    /// UserDefaults key for the selected section; written directly by
+    /// `StatusItemController.openSettings(section:)` to open on a pane.
+    static let sectionKey = "settings.section"
     @ObservedObject var state: AppState
     // Persisted by identifier so the window reopens on the last section
     // across launches; `resolve` tolerates a stale value.
-    @AppStorage("settings.section") private var storedSection = SettingsSection.initial.rawValue
+    @AppStorage(SettingsView.sectionKey) private var storedSection = SettingsSection.initial.rawValue
     // `.all` and never anything else: the sidebar is the only way to reach a
     // section, so it must not be collapsible.
     @State private var columnVisibility = NavigationSplitViewVisibility.all
@@ -63,6 +66,7 @@ struct SettingsView: View {
         case .modes: ModesSettings(state: state)
         case .llm: LLMSettings(state: state)
         case .output: OutputSettings(state: state)
+        case .insights: InsightsPane(model: state.insights)
         }
     }
 }

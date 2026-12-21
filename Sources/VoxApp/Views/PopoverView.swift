@@ -6,6 +6,7 @@ import VoxKit
 struct PopoverView: View {
     @ObservedObject var state: AppState
     let openSettings: () -> Void
+    var openInsights: () -> Void = {}
     /// One-time hint for configs from before hold-or-double-tap existed,
     /// which keep press-and-hold rather than switching silently.
     @AppStorage("doubleTapHintDismissed") private var doubleTapHintDismissed = false
@@ -51,6 +52,10 @@ struct PopoverView: View {
                 ForEach(state.config.modes, id: \.name) { mode in
                     Text(mode.name).tag(mode.name)
                 }
+            }
+
+            if state.config.insightsSettings.isEnabled {
+                InsightsTodayCard(model: state.insights, openInsights: openInsights)
             }
 
             if let transcript = state.lastTranscript, !transcript.isEmpty {

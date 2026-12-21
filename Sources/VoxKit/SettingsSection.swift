@@ -10,6 +10,7 @@ public enum SettingsSection: String, CaseIterable, Codable, Hashable, Identifiab
     case modes
     case llm
     case output
+    case insights
 
     public var id: String { rawValue }
 
@@ -20,6 +21,8 @@ public enum SettingsSection: String, CaseIterable, Codable, Hashable, Identifiab
         case dictation
         /// What happens to the transcript afterwards: modes, LLM, delivery.
         case text
+        /// What you have dictated: usage stats and their privacy controls.
+        case activity
 
         public var id: String { rawValue }
 
@@ -27,6 +30,7 @@ public enum SettingsSection: String, CaseIterable, Codable, Hashable, Identifiab
             switch self {
             case .dictation: return "Dictation"
             case .text: return "Text"
+            case .activity: return "Activity"
             }
         }
 
@@ -40,6 +44,7 @@ public enum SettingsSection: String, CaseIterable, Codable, Hashable, Identifiab
         switch self {
         case .general, .vocabulary, .feedback: return .dictation
         case .modes, .llm, .output: return .text
+        case .insights: return .activity
         }
     }
 
@@ -51,6 +56,7 @@ public enum SettingsSection: String, CaseIterable, Codable, Hashable, Identifiab
         case .modes: return "Modes"
         case .llm: return "LLM"
         case .output: return "Output"
+        case .insights: return "Insights"
         }
     }
 
@@ -63,6 +69,7 @@ public enum SettingsSection: String, CaseIterable, Codable, Hashable, Identifiab
         case .modes: return "wand.and.stars"
         case .llm: return "cloud"
         case .output: return "doc.on.clipboard"
+        case .insights: return "chart.bar.xaxis"
         }
     }
 

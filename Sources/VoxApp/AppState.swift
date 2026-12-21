@@ -41,6 +41,9 @@ final class AppState: ObservableObject {
     private let dictationLifecycle = DictationLifecycle()
     private var activation: HotkeyActivationMachine
     private var tapTimeout: DispatchWorkItem?
+    private let insightsStore: InsightsStore
+    /// Everything the Insights views show. Created once in `init`.
+    private(set) var insights: InsightsModel!
 
     init(paths: VoxPaths = VoxPaths()) {
         let store = ConfigStore(paths: paths)
@@ -63,10 +66,18 @@ final class AppState: ObservableObject {
             paths: paths,
             limit: config.output.sessionHistoryLimit
         )
+        self.insightsStore = InsightsStore(paths: paths)
         if let loadError {
             status = .failed(loadError)
         }
         refreshHistory()
+        insights = InsightsModel(
+            paths: paths,
+            loadConfig: { [weak self] in self?.config ?? VoxConfig() },
+            saveConfig: { [weak self] mutate in self?.save(mutate) },
+            isDictating: { [weak self] in self?.status.isBusy ?? false }
+        )
+        insights.launch()
     }
 
     // MARK: - Config
@@ -110,6 +121,7 @@ final class AppState: ObservableObject {
             feedback.config = fresh.feedback
             activation.activation = fresh.hotkey.activation
             onConfigChange?(fresh)
+            insights?.configDidChange(fresh)
             return nil
         } catch {
             let message = voxMessage(for: error)
@@ -125,6 +137,7 @@ final class AppState: ObservableObject {
             feedback.config = loaded.feedback
             activation.activation = loaded.hotkey.activation
             configLoadError = nil
+            insights?.configDidChange(loaded)
         } catch {
             configLoadError = voxMessage(for: error)
         }
@@ -141,12 +154,23 @@ final class AppState: ObservableObject {
         perform(activation.release(at: time))
     }
 
-    /// The menu bar button / right-click.
-    func toggleDictation() {
+    /// The app in front when a dictation starts, or `nil` when that is Vox
+    /// itself (a popover-started dictation).
+    static func frontmostApp() -> AppRef? {
+        guard let app = NSWorkspace.shared.frontmostApplication,
+            app.processIdentifier != ProcessInfo.processInfo.processIdentifier
+        else { return nil }
+        return AppRef(bundleID: app.bundleIdentifier, name: app.localizedName)
+    }
+
+    /// The popover button and the status item's right-click land here with
+    /// the defaults: source `popover`, no app (Vox itself is frontmost).
+    func toggleDictation(source: InsightsSource = .popover, app: AppRef? = nil) {
         if status == .recording {
             stopDictation()
         } else if status == .idle || isFailed {
-            if startDictation() { activation.dictationStartedElsewhere() }
+            insights.dictationWillStart()
+            if startDictation(source: source, app: app) { activation.dictationStartedElsewhere() }
         }
     }
 
@@ -154,9 +178,13 @@ final class AppState: ObservableObject {
         for action in actions {
             switch action {
             case .start:
+                // Before anything else: a background analysis must give the
+                // GPU back to whisper.cpp, and the frontmost app must be read
+                // before Vox's own HUD can appear.
+                insights.dictationWillStart()
                 // Busy transcribing the previous one: the press did nothing,
                 // so its release must not stop anything either.
-                if !startDictation() { activation.recordingEnded() }
+                if !startDictation(source: .hotkey, app: Self.frontmostApp()) { activation.recordingEnded() }
             case .stop:
                 stopDictation()
             case .cancel:
@@ -199,7 +227,7 @@ final class AppState: ObservableObject {
     }
 
     @discardableResult
-    func startDictation(modeName: String? = nil) -> Bool {
+    func startDictation(modeName: String? = nil, source: InsightsSource = .popover, app: AppRef? = nil) -> Bool {
         guard dictationLifecycle.canStart else { return false }
         let startedAt = Date()
         let requestedMode = modeName ?? config.defaultMode
@@ -222,9 +250,9 @@ final class AppState: ObservableObject {
                         Task { @MainActor [weak self] in self?.apply(level: level) }
                     }
                 )
-                self.finish(with: result)
+                self.finish(with: result, source: source, app: app)
             } catch {
-                self.fail(with: error, startedAt: startedAt, mode: requestedMode)
+                self.fail(with: error, startedAt: startedAt, mode: requestedMode, app: app)
             }
             self.pipeline = nil
             self.activation.recordingEnded()
@@ -264,9 +292,10 @@ final class AppState: ObservableObject {
         }
     }
 
-    private func finish(with result: RecordResult) {
+    private func finish(with result: RecordResult, source: InsightsSource, app: AppRef?) {
         let router = OutputRouter(
-            history: config.output.keepSessionHistory ? sessionHistory : nil
+            history: config.output.keepSessionHistory ? sessionHistory : nil,
+            insights: InsightsRecorder(store: insightsStore, config: config)
         )
         do {
             // The app never routes to `json`/`stdout`: there is no stdout to
@@ -281,7 +310,9 @@ final class AppState: ObservableObject {
                 destination: destination,
                 restoreClipboard: config.output.restoresClipboardAfterPaste
                     ? .afterDelay(OutputRouter.ClipboardRestore.pasteSettleDelay)
-                    : .never
+                    : .never,
+                app: app,
+                source: source
             )
             lastTranscript = result.transcript
             overlay.send(.delivered(Delivery(
@@ -310,10 +341,14 @@ final class AppState: ObservableObject {
             feedback.playError()
         }
         inputLevelDB = -160
+        insights.dictationDidFinish()
     }
 
-    private func fail(with error: Error, startedAt: Date, mode: String) {
+    private func fail(with error: Error, startedAt: Date, mode: String, app: AppRef? = nil) {
         inputLevelDB = -160
+        // No stats row for a failed recording, but the idle analysis timer
+        // that the hotkey press cancelled must be rearmed.
+        defer { insights.dictationDidFinish() }
         // A hotkey tapped and released before the microphone opened is not a
         // failure worth chiming about, or logging.
         guard (error as? VoxError)?.code != .cancelled else {
@@ -321,7 +356,7 @@ final class AppState: ObservableObject {
             overlay.send(.cancelled)
             return
         }
-        if config.output.keepSessionHistory {
+        if config.output.keepSessionHistory, config.insightsSettings.keepsSessionHistory(for: app?.bundleID) {
             let voxError = (error as? VoxError) ?? VoxError.wrap(error, code: .internalError, message: voxMessage(for: error))
             try? sessionHistory.append(
                 SessionEntry(startedAt: startedAt, mode: mode, model: config.model, error: voxError)

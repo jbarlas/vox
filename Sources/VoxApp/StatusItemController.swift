@@ -32,7 +32,11 @@ final class StatusItemController: NSObject {
         if #available(macOS 13.3, *) {
             popoverContent.sizingOptions = .preferredContentSize
         }
-        popoverContent.rootView = PopoverView(state: state, openSettings: { [weak self] in self?.openSettings() })
+        popoverContent.rootView = PopoverView(
+            state: state,
+            openSettings: { [weak self] in self?.openSettings() },
+            openInsights: { [weak self] in self?.openSettings(section: .insights) }
+        )
         popover.behavior = .transient
         popover.contentViewController = popoverContent
 
@@ -57,6 +61,7 @@ final class StatusItemController: NSObject {
         if popover.isShown {
             popover.performClose(nil)
         } else if let button = statusItem.button {
+            state.insights.refresh()
             // Belt-and-suspenders alongside sizingOptions above: fits the
             // popover to the content it's about to show, for the very first
             // show() (before sizingOptions has anything to react to) and on
@@ -93,7 +98,13 @@ final class StatusItemController: NSObject {
         button.toolTip = description
     }
 
-    func openSettings() {
+    /// Opens Settings, optionally on a given section (the popover's "Open
+    /// Insights…"). The sidebar selection is persisted in UserDefaults and
+    /// observed by `SettingsView`, so writing it also moves an open window.
+    func openSettings(section: SettingsSection? = nil) {
+        if let section {
+            UserDefaults.standard.set(section.rawValue, forKey: SettingsView.sectionKey)
+        }
         popover.performClose(nil)
         if let settingsWindow {
             settingsWindow.makeKeyAndOrderFront(nil)
