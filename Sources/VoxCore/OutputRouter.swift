@@ -18,9 +18,7 @@ public struct OutputRouter {
         /// exits right after delivering).
         case blocking(TimeInterval)
 
-        /// Long enough for the frontmost app to have read the pasteboard
-        /// for the synthetic ⌘V; restoring sooner can paste the old contents.
-        public static let pasteSettleDelay: TimeInterval = 0.5
+        public static let pasteSettleDelay = ClipboardRestorePolicy.settleDelay
     }
 
     private let history: SessionHistory?
@@ -46,12 +44,15 @@ public struct OutputRouter {
             try copyToClipboard(result.transcript)
             return nil
         case .autoPaste:
-            let previous = PasteboardSnapshot(NSPasteboard.general)
+            // Only read the old contents when they'll be put back: taking a
+            // snapshot makes the owning app render every lazy representation.
+            let previous = Self.restorableSnapshot(for: restoreClipboard)
             try copyToClipboard(result.transcript)
             let ours = NSPasteboard.general.changeCount
             // On failure the transcript stays on the clipboard, which is the
             // useful fallback, so nothing is restored.
             try OutputRouter.paste()
+            guard let previous else { return nil }
             switch restoreClipboard {
             case .never:
                 break
@@ -71,6 +72,20 @@ public struct OutputRouter {
         case .none:
             return nil
         }
+    }
+
+    /// `nil` when restoring is off or `ClipboardRestorePolicy` says not to
+    /// (a password manager's concealed item, a remote-desktop target).
+    private static func restorableSnapshot(for restore: ClipboardRestore) -> PasteboardSnapshot? {
+        if case .never = restore { return nil }
+        let pasteboard = NSPasteboard.general
+        let types = Set((pasteboard.types ?? []).map(\.rawValue))
+        let decision = ClipboardRestorePolicy.decide(
+            previousTypes: types,
+            frontmostBundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        )
+        guard decision == .restore else { return nil }
+        return PasteboardSnapshot(pasteboard)
     }
 
     public func copyToClipboard(_ text: String) throws {

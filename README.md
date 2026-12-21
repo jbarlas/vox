@@ -231,8 +231,10 @@ Notable keys: `model`, `default_mode`, `language`, `vocab`, `hotkey.*`,
 `recording.max_duration_seconds`, `recording.silence_timeout_seconds`,
 `recording.silence_threshold_db`, `output.destination` (the popover has a
 Paste/Copy switch for it), `output.restore_clipboard_after_paste` (default
-`true`: after an auto-paste, the clipboard is put back as it was, unless
-something else was copied in the meantime),
+`true`: about a second after an auto-paste, the clipboard is put back as it
+was, unless something else was copied in the meantime; skipped when the old
+contents were a password manager's concealed/transient item, or when pasting
+into a remote-desktop/VM viewer, where the transcript is left on the clipboard),
 `output.session_history_limit` (`null`/`off` keeps every entry forever),
 `feedback.*`, `llm.provider`, `llm.base_url`, `llm.model`, `llm.api_key_env_var`,
 `llm.max_output_tokens` (`null` by default, which omits the cap entirely).

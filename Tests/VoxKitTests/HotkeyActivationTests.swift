@@ -167,4 +167,43 @@ final class HotkeyActivationTests: XCTestCase {
         try ConfigKeys.set("hotkey.activation", to: "holdOrDoubleTap", in: &config)
         XCTAssertEqual(config.hotkey.activation, .holdOrDoubleTap)
     }
+
+    func testExistingConfigWithoutHotkeySectionKeepsPressAndHold() throws {
+        let data = Data(#"{"schema_version": 1, "model": "base.en"}"#.utf8)
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let config = try decoder.decode(VoxConfig.self, from: data)
+        XCTAssertEqual(config.hotkey.activation, .pressAndHold)
+    }
+
+    // MARK: - Clipboard restore policy
+
+    func testRestoreSkipsConcealedOrTransientClipboard() {
+        XCTAssertNotEqual(
+            ClipboardRestorePolicy.decide(
+                previousTypes: ["public.utf8-plain-text", "org.nspasteboard.ConcealedType"],
+                frontmostBundleID: "com.apple.TextEdit"
+            ),
+            .restore
+        )
+        XCTAssertNotEqual(
+            ClipboardRestorePolicy.decide(previousTypes: ["org.nspasteboard.TransientType"], frontmostBundleID: nil),
+            .restore
+        )
+    }
+
+    func testRestoreSkipsRemoteDesktopTargets() {
+        XCTAssertNotEqual(
+            ClipboardRestorePolicy.decide(previousTypes: ["public.utf8-plain-text"], frontmostBundleID: "com.apple.ScreenSharing"),
+            .restore
+        )
+    }
+
+    func testRestoreProceedsForOrdinaryClipboardAndApp() {
+        XCTAssertEqual(
+            ClipboardRestorePolicy.decide(previousTypes: ["public.utf8-plain-text", "public.png"], frontmostBundleID: "com.apple.TextEdit"),
+            .restore
+        )
+        XCTAssertEqual(ClipboardRestorePolicy.decide(previousTypes: [], frontmostBundleID: nil), .restore)
+    }
 }

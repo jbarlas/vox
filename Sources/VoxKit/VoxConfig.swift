@@ -58,7 +58,10 @@ public struct VoxConfig: Codable, Sendable, Equatable {
             ?? defaults.defaultMode
         language = try container.decodeIfPresent(String.self, forKey: .language)
         vocabulary = try container.decodeIfPresent([String].self, forKey: .vocabulary) ?? []
-        hotkey = try container.decodeIfPresent(HotkeyConfig.self, forKey: .hotkey) ?? .default
+        // An existing file with no `hotkey` section was written when
+        // press-and-hold was the default; keep it rather than switching that
+        // user to the newer hold-or-double-tap default.
+        hotkey = try container.decodeIfPresent(HotkeyConfig.self, forKey: .hotkey) ?? .legacyDefault
         recording = try container.decodeIfPresent(RecordingConfig.self, forKey: .recording) ?? .default
         output = try container.decodeIfPresent(OutputConfig.self, forKey: .output) ?? .default
         feedback = try container.decodeIfPresent(FeedbackConfig.self, forKey: .feedback) ?? .default
@@ -265,12 +268,19 @@ public struct HotkeyConfig: Codable, Sendable, Equatable {
     /// Control+Option+Space, hold or double-tap: not claimed by macOS or
     /// common editors, and holding matches how dictation is actually used
     /// mid-thought. Only new configs get this default — `activation` is
-    /// always written to `config.json`, so an existing file keeps whatever
-    /// it already says.
+    /// always written to `config.json`, and a file with no `hotkey` section
+    /// at all decodes as `legacyDefault`, so an existing file never switches.
     public static let `default` = HotkeyConfig(
         keyCode: 49,
         modifiers: ["control", "option"],
         activation: .holdOrDoubleTap
+    )
+
+    /// The default before `holdOrDoubleTap` existed.
+    public static let legacyDefault = HotkeyConfig(
+        keyCode: 49,
+        modifiers: ["control", "option"],
+        activation: .pressAndHold
     )
 
     public func validate() throws {
