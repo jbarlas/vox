@@ -178,12 +178,25 @@ the apps you dictate into, and a searchable list of recent sessions. The
 popover has a compact "Today" card with an "Open Insights…" link. Stats rows
 (`insights.jsonl`) hold counts and the frontmost app only, never transcript
 text, and are kept forever unless you pick a retention period. Optional, off by
-default: an LLM pass that gives each dictation a short free-form topic and a
-one-line summary (shown in Recent sessions and searchable), using the same
-endpoint and model as your modes unless you set an analysis override. When
-that endpoint is not on this Mac, Privacy & data says so. Mark each topic and
-summary ✓/✗ to measure accuracy; "Re-analyze listed" reruns the pass over
-historic sessions still in history. Insights → Privacy & data also has
+default: an LLM pass that puts each dictation in a **category** from a short
+list (Coding & tools, Email & messages, Planning & tasks, Docs & writing,
+Meetings & notes, Research, Property & business, Personal, Other) and keeps a
+specific free-form **topic** under it, plus a one-line summary (shown in Recent
+sessions and searchable). It uses the same endpoint and model as your modes
+unless you set an analysis override. When that endpoint is not on this Mac,
+Privacy & data says so. Top categories expands each category into its topics,
+and "Show these sessions" filters the list to it. Edit the list with "Edit…"
+there, in Privacy & data, or with `vox config set insights.categories "A, B, C"`
+(`default` restores it). "Other" is always kept, and a model's answer outside
+the list never creates a category. Sessions analysed before categories existed,
+or in a category you removed, are sorted by keyword rules over their stored
+topic and summary. "Re-categorise with the LLM" (`vox stats analyze
+--recategorize`) asks the model using only that topic and summary, never the
+transcript. The ✓ on each row opens a check: mark the category, topic and
+summary right or wrong, or move the session to another category. `vox stats`
+reports these marks and how often the keyword rules agree with the LLM's
+category. "Re-analyze listed" reruns the full pass over historic sessions still
+in history. Insights → Privacy & data also has
 per-app rules ("Exclude from Insights", "Don't keep in session history"), the
 retention setting, and "Delete all…", which removes the Insights files but
 not session history.
@@ -201,7 +214,7 @@ not session history.
 | `vox permissions` | Check microphone and Accessibility access |
 | `vox devices` | List microphones and which one the next recording uses |
 | `vox stats [--range today\|week\|month\|year\|all] [--since DATE] [--app ID] [--json]` | Dictation stats (same numbers as Settings → Insights) |
-| `vox stats analyze [--limit N] [--reanalyze] [--dry-run]` | Run the LLM topic/summary pass now |
+| `vox stats analyze [--limit N] [--reanalyze] [--recategorize] [--dry-run]` | Run the LLM category/topic/summary pass now; `--recategorize` sorts already-analysed sessions from their stored topic and summary only |
 | `vox stats forget (--all \| --before DATE \| --app ID) [--summaries-only]` | Delete Insights data (never session history) |
 
 Recording options: `--mode`, `--model`, `--language`, `--output`, `--timeout`,

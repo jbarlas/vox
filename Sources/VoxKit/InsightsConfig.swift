@@ -34,6 +34,9 @@ public struct InsightsConfig: Codable, Sendable, Equatable {
     /// The user's own typing speed, for the "× typing" comparison. `nil` →
     /// compare against `averageTypingWPM`.
     public var typingWPM: Int?
+    /// High-level categories for the analysis pass, in display order.
+    /// `nil` → `InsightsCategories.defaultList`. "Other" is always added.
+    public var categories: [String]?
 
     public init(
         enabled: Bool? = nil,
@@ -43,7 +46,8 @@ public struct InsightsConfig: Codable, Sendable, Equatable {
         analysisLLM: AnalysisLLMOverride? = nil,
         excludedApps: [AppExclusion]? = nil,
         retentionDays: Int? = nil,
-        typingWPM: Int? = nil
+        typingWPM: Int? = nil,
+        categories: [String]? = nil
     ) {
         self.enabled = enabled
         self.recordApp = recordApp
@@ -53,6 +57,7 @@ public struct InsightsConfig: Codable, Sendable, Equatable {
         self.excludedApps = excludedApps
         self.retentionDays = retentionDays
         self.typingWPM = typingWPM
+        self.categories = categories
     }
 
     public static let `default` = InsightsConfig()
@@ -67,6 +72,7 @@ public struct InsightsConfig: Codable, Sendable, Equatable {
         case excludedApps
         case retentionDays
         case typingWPM = "typingWpm"
+        case categories
     }
 
     /// A commonly quoted average adult typing speed. Labelled as an average
@@ -81,6 +87,10 @@ public struct InsightsConfig: Codable, Sendable, Equatable {
     public var exclusions: [AppExclusion] { excludedApps ?? [] }
     public var comparisonTypingWPM: Int { typingWPM.flatMap { $0 > 0 ? $0 : nil } ?? Self.averageTypingWPM }
     public var usesOwnTypingWPM: Bool { (typingWPM ?? 0) > 0 }
+    /// The resolved category list, always ending in "Other".
+    public var categoryList: [String] {
+        InsightsCategories.normalize(categories ?? InsightsCategories.defaultList)
+    }
 
     public func exclusion(for bundleID: String?) -> AppExclusion? {
         guard let bundleID, !bundleID.isEmpty else { return nil }

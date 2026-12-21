@@ -42,6 +42,7 @@ public enum ConfigKeys {
         "insights.llm_schedule",
         "insights.retention_days",
         "insights.typing_wpm",
+        "insights.categories",
         "insights.analysis_base_url",
         "insights.analysis_model",
         "insights.analysis_api_key_env_var",
@@ -92,6 +93,7 @@ public enum ConfigKeys {
         case "insights.llm_schedule": return config.insightsSettings.schedule.rawValue
         case "insights.retention_days": return config.insights?.retentionDays.map { String($0) } ?? "off"
         case "insights.typing_wpm": return config.insights?.typingWPM.map { String($0) } ?? "default"
+        case "insights.categories": return config.insightsSettings.categoryList.joined(separator: ", ")
         case "insights.analysis_base_url": return nonEmpty(config.insights?.analysisLLM?.baseURL) ?? "default"
         case "insights.analysis_model": return nonEmpty(config.insights?.analysisLLM?.model) ?? "default"
         case "insights.analysis_api_key_env_var":
@@ -219,6 +221,12 @@ public enum ConfigKeys {
         case "insights.retention_days":
             let days = isUnset(value) ? nil : try integer(value, key, in: 1...36_500)
             config.insights = with(config.insights) { $0.retentionDays = days }
+        case "insights.categories":
+            // Comma-separated; "default" restores the built-in list.
+            let names: [String]? = isUnset(value) || value.lowercased() == "default"
+                ? nil
+                : InsightsCategories.normalize(value.split(separator: ",").map(String.init))
+            config.insights = with(config.insights) { $0.categories = names }
         case "insights.typing_wpm":
             let wpm = isUnset(value) ? nil : try integer(value, key, in: 1...300)
             config.insights = with(config.insights) { $0.typingWPM = wpm }

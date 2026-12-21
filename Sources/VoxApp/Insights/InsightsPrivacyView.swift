@@ -15,6 +15,7 @@ struct InsightsPrivacyView: View {
     /// Set when an app was just excluded from Insights, to offer deleting
     /// what was already recorded for it.
     @State private var forgetCandidate: AppExclusion?
+    @State private var showingCategories = false
 
     private var settings: InsightsConfig { model.settings }
 
@@ -34,6 +35,9 @@ struct InsightsPrivacyView: View {
             .formStyle(.grouped)
         }
         .onAppear(perform: loadOverrideFields)
+        .sheet(isPresented: $showingCategories) {
+            CategoriesSheet(model: model, isPresented: $showingCategories)
+        }
         .confirmationDialog(
             "Delete all Insights data?",
             isPresented: $confirmingDeleteAll
@@ -81,7 +85,16 @@ struct InsightsPrivacyView: View {
         Section("LLM analysis") {
             Toggle(isOn: binding(\.llmAnalysis, default: false)) {
                 Text("Analyze transcripts with an LLM")
-                Text("Adds a short topic and a one-line summary per dictation. The summary is what the Recent sessions list shows and what search looks through.")
+                Text("Puts each dictation in a category from your list, with a short specific topic and a one-line summary. These are what Top categories, the Recent sessions list and search show.")
+            }
+            LabeledContent("Categories") {
+                HStack {
+                    Text(settings.categoryList.joined(separator: ", "))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .truncationMode(.tail)
+                    Button("Edit…") { showingCategories = true }
+                }
             }
             destinationNote
             LabeledContent("Endpoint override") {

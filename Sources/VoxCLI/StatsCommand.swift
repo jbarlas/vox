@@ -110,6 +110,9 @@ extension Stats {
         @Flag(help: "Only print what would be analyzed.")
         var dryRun = false
 
+        @Flag(help: "Give a category to analysed sessions that have none from the current list, from their stored topic and summary only (no transcript is sent).")
+        var recategorize = false
+
         func run() async throws {
             let paths = configOptions.paths
             let config: VoxConfig
@@ -127,6 +130,27 @@ extension Stats {
                 config: config.insightsSettings,
                 transcripts: { InsightsAnalyzer.transcripts(from: (try? SessionHistory(paths: paths, limit: nil).entries()) ?? []) }
             )
+            if recategorize {
+                let list = config.insightsSettings.categoryList
+                let count = store.analyses().values.filter {
+                    $0.status == .analyzed && $0.categorySource != .user
+                        && $0.category.flatMap { InsightsCategories.match($0, in: list) } == nil
+                }.count
+                let destination = llm.isLoopbackEndpoint ? "" : " (topics and summaries are sent to \(llm.endpointHost))"
+                if dryRun || count == 0 {
+                    Stdout.write("\(count) session(s) to re-categorise with \(llm.model) @ \(llm.baseURL)\(destination)")
+                    return
+                }
+                Stderr.write("Re-categorising \(count) session(s) from stored topics and summaries with \(llm.model)\(destination) …")
+                do {
+                    let outcome = try await analyzer.recategorize(limit: limit)
+                    Stdout.write("\(outcome.analyzed) re-categorised, \(outcome.failed) left on keyword rules")
+                } catch {
+                    voxError(from: error).printToStderr()
+                    throw voxExitCode(for: error)
+                }
+                return
+            }
             let ids: [UUID]?
             if reanalyze {
                 ids = Array(
@@ -288,17 +312,34 @@ enum StatsText {
                 + "  " + bar.padding(toLength: 17, withPad: " ", startingAt: 0) + pad("\(Int((app.share * 100).rounded()))%", 4))
         }
         lines.append("")
-        lines.append("Top topics (\(rangeLabel), LLM)")
-        if report.topTopics.isEmpty {
+        lines.append("Top categories (\(rangeLabel), LLM)")
+        if report.topCategories.isEmpty {
             lines.append("  none yet (LLM analysis is opt-in: Settings → Insights → Privacy & data, or `vox stats analyze`)")
         }
-        for topic in report.topTopics {
-            lines.append("  " + topic.topic.padding(toLength: 22, withPad: " ", startingAt: 0) + pad(number(topic.sessions), 5))
+        for category in report.topCategories {
+            let topics = category.topics.prefix(3).map(\.topic).joined(separator: ", ")
+            lines.append("  " + category.category.padding(toLength: 22, withPad: " ", startingAt: 0) + pad(number(category.sessions), 5)
+                + (topics.isEmpty ? "" : "  " + topics))
         }
         let analysis = report.analysis
         if analysis.pending > 0 { lines.append("  \(analysis.pending) not yet analyzed") }
+        if analysis.categoryFromRules > 0 {
+            lines.append("  \(analysis.categoryFromRules) sorted by keyword rules (`vox stats analyze --recategorize` asks the LLM)")
+        }
+        func percent(_ value: Double) -> String { "\(Int((value * 100).rounded()))%" }
+        var checks: [String] = []
+        if let accuracy = analysis.categoryAccuracy {
+            checks.append("categories \(analysis.categoryCorrect)/\(analysis.categoryMarked) (\(percent(accuracy)))")
+        }
         if let accuracy = analysis.topicAccuracy {
-            lines.append("  spot-check: topics \(analysis.topicCorrect)/\(analysis.topicMarked) correct (\(Int((accuracy * 100).rounded()))%)")
+            checks.append("topics \(analysis.topicCorrect)/\(analysis.topicMarked) (\(percent(accuracy)))")
+        }
+        if let accuracy = analysis.summaryAccuracy {
+            checks.append("summaries \(analysis.summaryCorrect)/\(analysis.summaryMarked) (\(percent(accuracy)))")
+        }
+        if !checks.isEmpty { lines.append("  spot-check: " + checks.joined(separator: ", ") + " marked correct") }
+        if let agreement = analysis.categoryAgreement {
+            lines.append("  category agreement: keyword rules match the LLM on \(analysis.categoryAgreed)/\(analysis.categoryCompared) (\(percent(agreement)))")
         }
         return lines.joined(separator: "\n")
     }

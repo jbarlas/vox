@@ -22,6 +22,12 @@ final class InsightsModel: ObservableObject {
         didSet { if oldValue != range { recompute() } }
     }
     @Published var searchQuery = ""
+    /// The category opened in Top categories to show its topics.
+    @Published var expandedCategory: String?
+    /// Recent sessions narrowed to one category (from Top categories).
+    @Published var categoryFilter: String? {
+        didSet { if oldValue != categoryFilter { recompute() } }
+    }
     @Published private(set) var report: InsightsReport
     @Published private(set) var todayReport: InsightsReport
     @Published private(set) var recent: [InsightsSessionItem] = []
@@ -173,8 +179,11 @@ final class InsightsModel: ObservableObject {
         let range = range
         let settings = settings
         let query = searchQuery
+        let category = categoryFilter
         Task.detached(priority: .userInitiated) {
-            let computed = Self.compute(rows: rows, analyses: analyses, range: range, settings: settings, query: query)
+            let computed = Self.compute(
+                rows: rows, analyses: analyses, range: range, settings: settings, query: query, category: category
+            )
             await MainActor.run {
                 guard generation == self.computeGeneration else { return }
                 self.report = computed.report
@@ -202,6 +211,7 @@ final class InsightsModel: ObservableObject {
         range: InsightsRange,
         settings: InsightsConfig,
         query: String,
+        category: String? = nil,
         now: Date = Date(),
         calendar: Calendar = .current
     ) -> Computed {
@@ -210,7 +220,9 @@ final class InsightsModel: ObservableObject {
             rows: rows, analyses: analyses, range: .today, config: settings, now: now, calendar: calendar, dailyDays: 7
         )
         let inRange = InsightsAggregator.rows(rows, in: range, now: now, calendar: calendar)
-        let recent = InsightsAggregator.recent(inRange, analyses: analyses, matching: query, limit: 200)
+        let recent = InsightsAggregator.recent(
+            inRange, analyses: analyses, matching: query, categories: settings.categoryList, inCategory: category, limit: 200
+        )
         var seen = Set<String>()
         let apps = rows.reversed().compactMap { row -> AppRef? in
             guard let app = row.app, let id = app.bundleID, seen.insert(id.lowercased()).inserted else { return nil }
@@ -330,7 +342,17 @@ final class InsightsModel: ObservableObject {
         }
     }
 
-    private func startAnalysis(ids: [UUID]?, limit: Int?, manual: Bool) {
+    /// Analysed sessions without a category from the current list.
+    var uncategorized: Int { report.analysis.categoryFromRules }
+
+    /// Asks the LLM for a category from each session's stored topic and
+    /// summary (no transcript is read), for sessions analysed before
+    /// categories existed or whose category was removed from the list.
+    func recategorize() {
+        startAnalysis(ids: nil, limit: nil, manual: true, categoriesOnly: true)
+    }
+
+    private func startAnalysis(ids: [UUID]?, limit: Int?, manual: Bool, categoriesOnly: Bool = false) {
         guard analysisTask == nil, !isDictating() else { return }
         guard manual || settings.analysisEnabled else { return }
         let config = loadConfig()
@@ -347,14 +369,20 @@ final class InsightsModel: ObservableObject {
         // From the rows already in memory: no file I/O on the main actor.
         // The analyzer re-reads the files itself, off the main actor.
         let total: Int
-        if let ids {
+        if categoriesOnly {
+            let list = insightsConfig.categoryList
+            total = analyses.values.filter {
+                $0.status == .analyzed && $0.categorySource != .user
+                    && $0.category.flatMap { InsightsCategories.match($0, in: list) } == nil
+            }.count
+        } else if let ids {
             let allowed = Set(rows.filter { InsightsAggregator.isAnalyzable($0, config: insightsConfig) }.map(\.id))
             total = ids.filter { allowed.contains($0) }.count
         } else {
             total = InsightsAggregator.pendingIDs(rows, analyses: analyses, config: insightsConfig, limit: limit).count
         }
         guard total > 0 else {
-            if manual { statusMessage = "Nothing to analyze." }
+            if manual { statusMessage = categoriesOnly ? "Every analysed session already has a category." : "Nothing to analyze." }
             return
         }
         activity = .running(done: 0, total: total)
@@ -363,10 +391,18 @@ final class InsightsModel: ObservableObject {
         // is fine and keeps the hops simple.
         let work = Task.detached(priority: .background) { () -> (message: String, continueBacklog: Bool) in
             do {
-                let outcome = try await analyzer.run(ids: ids, limit: limit) { progress in
+                let onProgress: @Sendable (InsightsAnalyzer.Outcome) -> Void = { progress in
                     let done = progress.analyzed + progress.failed + progress.retrying + progress.skipped + progress.keptPrevious
                     Task { @MainActor in self.activity = .running(done: done, total: total) }
                 }
+                if categoriesOnly {
+                    let outcome = try await analyzer.recategorize(onProgress: onProgress)
+                    var parts = ["\(outcome.analyzed) re-categorised from stored topics and summaries"]
+                    if outcome.failed > 0 { parts.append("\(outcome.failed) left on keyword rules") }
+                    if outcome.cancelled { parts.append("paused for dictation") }
+                    return (parts.joined(separator: " · "), false)
+                }
+                let outcome = try await analyzer.run(ids: ids, limit: limit, onProgress: onProgress)
                 return (Self.describe(outcome), !manual && !outcome.cancelled && outcome.analyzed > 0)
             } catch {
                 let message = (error as? VoxError).map { [$0.message, $0.detail].compactMap { $0 }.joined(separator: " ") }
@@ -404,10 +440,44 @@ final class InsightsModel: ObservableObject {
 
     /// Records a ✓/✗ mark. Updates the in-memory copy at once and appends
     /// the record off the main actor (append-only, latest line wins).
-    func mark(_ id: UUID, topic: Bool?? = nil, summary: Bool?? = nil) {
+    func mark(_ id: UUID, topic: Bool?? = nil, summary: Bool?? = nil, category: Bool?? = nil) {
         guard var record = analyses[id], record.status == .analyzed else { return }
         if let topic { record.topicVerdict = topic }
         if let summary { record.summaryVerdict = summary }
+        if let category {
+            record.categoryVerdict = category
+            record.categoryJudged = category == nil ? nil : InsightsCategories.effective(record, in: settings.categoryList)
+        }
+        save(record)
+    }
+
+    /// Moves a session to another category by hand. If the previous category
+    /// was the model's and unmarked, that counts as a ✗ for it.
+    func setCategory(_ id: UUID, to category: String) {
+        guard var record = analyses[id], record.status == .analyzed else { return }
+        let previous = InsightsCategories.effective(record, in: settings.categoryList)
+        guard previous != category else { return }
+        if record.categorySource != .user, record.categoryVerdict == nil {
+            record.categoryVerdict = false
+            record.categoryJudged = previous
+        }
+        record.category = category
+        record.categorySource = .user
+        save(record)
+    }
+
+    /// Saves the category list (`nil` restores the defaults). Sessions in a
+    /// removed category fall back to keyword rules at once.
+    func setCategories(_ names: [String]?) {
+        let normalized = names.map(InsightsCategories.normalize)
+        updateSettings { $0.categories = normalized == InsightsCategories.defaultList ? nil : normalized }
+        if let filter = categoryFilter, !(normalized ?? InsightsCategories.defaultList).contains(filter) {
+            categoryFilter = nil
+        }
+    }
+
+    private func save(_ record: AnalysisRecord) {
+        let id = record.id
         analyses[id] = record
         recompute()
         let store = store

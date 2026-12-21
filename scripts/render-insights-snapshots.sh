@@ -17,9 +17,10 @@ swift build --package-path "$ROOT" --product VoxApp >/dev/null
 BIN="$(swift build --package-path "$ROOT" --show-bin-path)/VoxApp"
 
 mkdir -p "$SCRATCH/demo" "$SCRATCH/upgrade" "$OUT"
-VOX_HOME="$SCRATCH/demo" "$BIN" --render-insights-snapshots "$OUT" --seed-demo
+VOX_HOME="$SCRATCH/demo" "$BIN" --render-insights-snapshots "$OUT" --seed-demo --analysis
 for range in today month all; do
-  VOX_HOME="$SCRATCH/demo" "$BIN" --render-insights-snapshots "$OUT" --range "$range"
+  VOX_HOME="$SCRATCH/demo" "$BIN" --render-insights-snapshots "$OUT" --range "$range" --analysis
 done
+VOX_HOME="$SCRATCH/demo" "$BIN" --render-insights-snapshots "$OUT" --range month --analysis --expand "Coding & tools"
 # Just upgraded: every session backfilled from history, none with an app.
 VOX_HOME="$SCRATCH/upgrade" "$BIN" --render-insights-snapshots "$OUT/upgrade" --seed-legacy

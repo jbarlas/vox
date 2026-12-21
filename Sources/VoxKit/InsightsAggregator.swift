@@ -89,6 +89,15 @@ public struct InsightsTopicCount: Codable, Sendable, Equatable, Identifiable {
     public var id: String { topic }
 }
 
+/// One high-level category and the specific topics under it.
+public struct InsightsCategoryCount: Codable, Sendable, Equatable, Identifiable {
+    public var category: String
+    public var sessions: Int
+    /// Most common first, for the drill-down.
+    public var topics: [InsightsTopicCount]
+    public var id: String { category }
+}
+
 public struct InsightsAnalysisStatus: Codable, Sendable, Equatable {
     public var analyzed: Int = 0
     public var pending: Int = 0
@@ -100,8 +109,23 @@ public struct InsightsAnalysisStatus: Codable, Sendable, Equatable {
     public var topicCorrect: Int = 0
     public var summaryMarked: Int = 0
     public var summaryCorrect: Int = 0
+    /// Category marks that still apply (given to the session's current
+    /// category), and how many said "correct".
+    public var categoryMarked: Int = 0
+    public var categoryCorrect: Int = 0
+    /// Sessions whose category came from the LLM, and how many of those the
+    /// keyword rules over topic and summary put in the same category: a
+    /// cheap, automatic agreement signal next to the hand marks.
+    public var categoryCompared: Int = 0
+    public var categoryAgreed: Int = 0
+    /// Analysed sessions on the keyword fallback (no category from the LLM
+    /// in the current list), which "Re-categorise" can fill in.
+    public var categoryFromRules: Int = 0
 
     public init() {}
+
+    public var categoryAccuracy: Double? { categoryMarked > 0 ? Double(categoryCorrect) / Double(categoryMarked) : nil }
+    public var categoryAgreement: Double? { categoryCompared > 0 ? Double(categoryAgreed) / Double(categoryCompared) : nil }
 
     public var topicAccuracy: Double? { topicMarked > 0 ? Double(topicCorrect) / Double(topicMarked) : nil }
     public var summaryAccuracy: Double? { summaryMarked > 0 ? Double(summaryCorrect) / Double(summaryMarked) : nil }
@@ -133,6 +157,8 @@ public struct InsightsReport: Codable, Sendable, Equatable {
     public var streak: InsightsStreak
     public var topApps: [InsightsAppShare]
     public var topTopics: [InsightsTopicCount]
+    /// Every category with at least one session, most sessions first.
+    public var topCategories: [InsightsCategoryCount]
     public var analysis: InsightsAnalysisStatus
     public var typing: InsightsTypingComparison
 }
@@ -141,6 +167,8 @@ public struct InsightsReport: Codable, Sendable, Equatable {
 public struct InsightsSessionItem: Sendable, Equatable, Identifiable {
     public var row: InsightsRow
     public var analysis: AnalysisRecord?
+    /// The category it counts under with the current list.
+    public var category: String?
     public var id: UUID { row.id }
     public var wpm: Double? { InsightsAggregator.wpm(of: row) }
 }
@@ -355,12 +383,66 @@ public enum InsightsAggregator {
         return !record.isTerminal
     }
 
-    public static func analysisStatus(_ rows: [InsightsRow], analyses: [UUID: AnalysisRecord]) -> InsightsAnalysisStatus {
+    /// Categories in the range, each with its topics.
+    public static func topCategories(
+        _ rows: [InsightsRow],
+        analyses: [UUID: AnalysisRecord],
+        categories list: [String],
+        topicsPerCategory: Int = 8
+    ) -> [InsightsCategoryCount] {
+        var sessions: [String: Int] = [:]
+        var topics: [String: [String: Int]] = [:]
+        for row in rows {
+            guard let record = analyses[row.id], let category = InsightsCategories.effective(record, in: list) else { continue }
+            sessions[category, default: 0] += 1
+            if let topic = record.topic.map(InsightsText.normalizeTopic), !topic.isEmpty {
+                topics[category, default: [:]][topic, default: 0] += 1
+            }
+        }
+        let order = Dictionary(uniqueKeysWithValues: list.enumerated().map { ($1, $0) })
+        return sessions.map { category, count in
+            InsightsCategoryCount(
+                category: category,
+                sessions: count,
+                topics: (topics[category] ?? [:])
+                    .map { InsightsTopicCount(topic: $0.key, sessions: $0.value) }
+                    .sorted { $0.sessions != $1.sessions ? $0.sessions > $1.sessions : $0.topic < $1.topic }
+                    .prefix(topicsPerCategory)
+                    .map { $0 }
+            )
+        }
+        .sorted {
+            $0.sessions != $1.sessions ? $0.sessions > $1.sessions : (order[$0.category] ?? 99) < (order[$1.category] ?? 99)
+        }
+    }
+
+    public static func analysisStatus(
+        _ rows: [InsightsRow],
+        analyses: [UUID: AnalysisRecord],
+        categories list: [String] = InsightsCategories.defaultList
+    ) -> InsightsAnalysisStatus {
         var status = InsightsAnalysisStatus()
         for row in rows {
             switch analyses[row.id]?.status {
             case .analyzed?:
                 status.analyzed += 1
+                if let record = analyses[row.id] {
+                    let effective = InsightsCategories.effective(record, in: list)
+                    let stored = record.category.flatMap { InsightsCategories.match($0, in: list) }
+                    if let verdict = record.categoryVerdict,
+                        record.categoryJudged.map({ $0 == effective }) ?? true
+                    {
+                        status.categoryMarked += 1
+                        if verdict { status.categoryCorrect += 1 }
+                    }
+                    if let stored, record.categorySource == .llm || record.categorySource == .llmFromSummary {
+                        status.categoryCompared += 1
+                        if InsightsCategories.classify(topic: record.topic, summary: record.summary, in: list) == stored {
+                            status.categoryAgreed += 1
+                        }
+                    }
+                    if stored == nil { status.categoryFromRules += 1 }
+                }
                 if let verdict = analyses[row.id]?.topicVerdict {
                     status.topicMarked += 1
                     if verdict { status.topicCorrect += 1 }
@@ -420,7 +502,8 @@ public enum InsightsAggregator {
             streak: streak(scoped, now: now, calendar: calendar),
             topApps: topApps(inRange),
             topTopics: topTopics(inRange, analyses: analyses),
-            analysis: analysisStatus(inRange, analyses: analyses),
+            topCategories: topCategories(inRange, analyses: analyses, categories: config.categoryList),
+            analysis: analysisStatus(inRange, analyses: analyses, categories: config.categoryList),
             typing: typing(avgWpm: totals.avgWpm, config: config)
         )
     }
@@ -431,14 +514,20 @@ public enum InsightsAggregator {
         _ rows: [InsightsRow],
         analyses: [UUID: AnalysisRecord],
         matching query: String = "",
+        categories list: [String] = InsightsCategories.defaultList,
+        inCategory: String? = nil,
         limit: Int? = nil
     ) -> [InsightsSessionItem] {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let items = rows.sorted { $0.startedAt > $1.startedAt }
-            .map { InsightsSessionItem(row: $0, analysis: analyses[$0.id]) }
+            .map { row -> InsightsSessionItem in
+                let analysis = analyses[row.id]
+                return InsightsSessionItem(row: row, analysis: analysis, category: analysis.flatMap { InsightsCategories.effective($0, in: list) })
+            }
+            .filter { item in inCategory.map { $0 == item.category } ?? true }
             .filter { item in
                 guard !needle.isEmpty else { return true }
-                let haystack = [item.analysis?.topic, item.analysis?.summary, item.row.app?.name, item.row.mode]
+                let haystack = [item.category, item.analysis?.topic, item.analysis?.summary, item.row.app?.name, item.row.mode]
                     .compactMap { $0?.lowercased() }
                 return haystack.contains { $0.contains(needle) }
             }

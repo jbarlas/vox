@@ -150,10 +150,25 @@ public struct AnalysisRecord: Codable, Sendable, Equatable, Identifiable {
         case skipped
     }
 
+    /// Where `category` came from.
+    public enum CategorySource: String, Codable, Sendable {
+        /// The analysis pass, reading the transcript.
+        case llm
+        /// A later LLM pass over the stored topic and summary only.
+        case llmFromSummary
+        /// Set by hand in Insights.
+        case user
+    }
+
     public var v: Int?
     public var id: UUID
     public var status: Status
-    /// Free-form, lowercase, 1–3 words.
+    /// High-level category from `insights.categories` (see
+    /// `InsightsCategories`). Optional: records written before categories
+    /// existed have none and fall back to keyword rules.
+    public var category: String?
+    public var categorySource: CategorySource?
+    /// Free-form, lowercase, 1–3 words: the detail under the category.
     public var topic: String?
     /// One line, for the scannable Recent sessions list and search.
     public var summary: String?
@@ -164,6 +179,10 @@ public struct AnalysisRecord: Codable, Sendable, Equatable, Identifiable {
     /// Spot-check marks: `true` correct, `false` wrong, `nil` unmarked.
     public var topicVerdict: Bool?
     public var summaryVerdict: Bool?
+    public var categoryVerdict: Bool?
+    /// The category `categoryVerdict` was given to; the mark only counts
+    /// while the session is still in that category.
+    public var categoryJudged: String?
 
     public init(
         id: UUID,
@@ -175,7 +194,9 @@ public struct AnalysisRecord: Codable, Sendable, Equatable, Identifiable {
         attempts: Int? = nil,
         error: String? = nil,
         topicVerdict: Bool? = nil,
-        summaryVerdict: Bool? = nil
+        summaryVerdict: Bool? = nil,
+        category: String? = nil,
+        categorySource: CategorySource? = nil
     ) {
         self.v = 1
         self.id = id
@@ -188,6 +209,8 @@ public struct AnalysisRecord: Codable, Sendable, Equatable, Identifiable {
         self.error = error
         self.topicVerdict = topicVerdict
         self.summaryVerdict = summaryVerdict
+        self.category = category
+        self.categorySource = categorySource
     }
 
     /// Settled: nothing more for the analyzer to do with this id.
