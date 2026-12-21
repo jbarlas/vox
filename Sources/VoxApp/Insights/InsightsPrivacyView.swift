@@ -12,6 +12,9 @@ struct InsightsPrivacyView: View {
     @State private var overrideError: String?
     @State private var confirmingDeleteAll = false
     @State private var confirmingDeleteSummaries = false
+    /// Set when an app was just excluded from Insights, to offer deleting
+    /// what was already recorded for it.
+    @State private var forgetCandidate: AppExclusion?
 
     private var settings: InsightsConfig { model.settings }
 
@@ -38,6 +41,16 @@ struct InsightsPrivacyView: View {
             Button("Delete Insights data", role: .destructive) { model.deleteAll() }
         } message: {
             Text("Removes insights.jsonl and insights-analysis.jsonl (stats, topics, summaries and spot-check marks). Session history is not touched; clear it separately from the menu bar.")
+        }
+        .confirmationDialog(
+            "Also delete existing Insights data for \(forgetCandidate?.name ?? forgetCandidate?.bundleID ?? "this app")?",
+            isPresented: Binding(get: { forgetCandidate != nil }, set: { if !$0 { forgetCandidate = nil } }),
+            presenting: forgetCandidate
+        ) { exclusion in
+            Button("Delete existing data", role: .destructive) { model.forgetApp(bundleID: exclusion.bundleID) }
+            Button("Keep it", role: .cancel) {}
+        } message: { _ in
+            Text("New dictations in this app are no longer recorded, and existing ones are never sent for analysis. Their stats, topics and summaries stay until you delete them here.")
         }
         .confirmationDialog("Delete all topics and summaries?", isPresented: $confirmingDeleteSummaries) {
             Button("Delete summaries", role: .destructive) { model.deleteSummaries() }
@@ -173,12 +186,12 @@ struct InsightsPrivacyView: View {
                 Text("No app rules.").foregroundStyle(.secondary)
             }
             ForEach(settings.exclusions) { exclusion in
-                ExclusionRow(exclusion: exclusion, model: model)
+                ExclusionRow(exclusion: exclusion, model: model, onExcluded: { forgetCandidate = $0 })
             }
             HStack {
                 Button("Add app…") {
                     if let app = model.chooseApp(), let id = app.bundleID {
-                        model.setExclusion(AppExclusion(bundleID: id, name: app.name))
+                        excludeApp(AppExclusion(bundleID: id, name: app.name))
                     }
                 }
                 let recentApps = model.knownApps.filter { app in
@@ -189,7 +202,7 @@ struct InsightsPrivacyView: View {
                         ForEach(recentApps, id: \.bundleID) { app in
                             Button(app.name ?? app.bundleID ?? "") {
                                 if let id = app.bundleID {
-                                    model.setExclusion(AppExclusion(bundleID: id, name: app.name))
+                                    excludeApp(AppExclusion(bundleID: id, name: app.name))
                                 }
                             }
                         }
@@ -200,7 +213,7 @@ struct InsightsPrivacyView: View {
         } header: {
             Text("Per-app rules")
         } footer: {
-            Text("Matched on the app in front when the hotkey was pressed. \"Exclude from Insights\" writes no stats row and never sends the transcript for analysis. \"Don't keep in session history\" keeps the transcript out of sessions.json.")
+            Text("Matched on the app in front when the hotkey was pressed. Dictations started from the menu bar popover have no app, so these rules don't apply to them. \"Exclude from Insights\" writes no stats row and never sends the transcript for analysis (including dictations recorded before the rule). \"Don't keep in session history\" keeps the transcript out of sessions.json.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -217,7 +230,7 @@ struct InsightsPrivacyView: View {
                 Text("1 year").tag(365)
             } label: {
                 Text("Keep Insights data for")
-                Text("Stats rows carry no transcript text. Topics and summaries are removed with their row. Session history has its own limit.")
+                Text("Stats rows carry no transcript text. LLM topics and summaries do describe what you said: they stay, even after the transcript leaves session history, until this period ends or you delete them. Session history has its own limit.")
             }
             LabeledContent {
                 Button("Delete all…", role: .destructive) { confirmingDeleteAll = true }
@@ -225,6 +238,15 @@ struct InsightsPrivacyView: View {
                 Text("Delete Insights data")
                 Text("Removes insights.jsonl and insights-analysis.jsonl. Session history is cleared separately from the menu bar.")
             }
+        }
+    }
+
+    private func excludeApp(_ exclusion: AppExclusion) {
+        model.setExclusion(exclusion)
+        if exclusion.excludeFromInsights == true, model.knownApps.contains(where: {
+            $0.bundleID?.caseInsensitiveCompare(exclusion.bundleID) == .orderedSame
+        }) {
+            forgetCandidate = exclusion
         }
     }
 
@@ -255,6 +277,8 @@ struct InsightsPrivacyView: View {
 private struct ExclusionRow: View {
     let exclusion: AppExclusion
     @ObservedObject var model: InsightsModel
+    /// Called when "Exclude from Insights" is switched on.
+    let onExcluded: (AppExclusion) -> Void
 
     var body: some View {
         HStack(spacing: 12) {
@@ -269,6 +293,7 @@ private struct ExclusionRow: View {
                     var updated = exclusion
                     updated.excludeFromInsights = newValue
                     model.setExclusion(updated)
+                    if newValue { onExcluded(updated) }
                 }
             ))
             Toggle("Don't keep in session history", isOn: Binding(

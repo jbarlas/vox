@@ -77,6 +77,40 @@ final class InsightsAggregatorTests: XCTestCase {
         XCTAssertEqual(totals.avgWpm!, 100, accuracy: 0.001)
     }
 
+    func testWPMUsesSpokenRawWordsNotModeOutput() {
+        // An LLM mode tripled the text; speaking speed is whisper's count.
+        var expanded = row(0, words: 300, audioMs: 60_000)
+        expanded.rawWords = 100
+        XCTAssertEqual(InsightsAggregator.wpm(of: expanded)!, 100, accuracy: 0.001)
+        XCTAssertEqual(InsightsAggregator.totals([expanded]).avgWpm!, 100, accuracy: 0.001)
+        XCTAssertEqual(InsightsAggregator.totals([expanded]).words, 300)
+        // Rows without a raw count fall back to the delivered count.
+        expanded.rawWords = nil
+        XCTAssertEqual(InsightsAggregator.wpm(of: expanded)!, 300, accuracy: 0.001)
+    }
+
+    func testShortSessionGateUsesSpeakingTimeAfterSilence() {
+        // 2.3 s of audio ending on a 2 s silence is 0.3 s of speech: excluded,
+        // not scored at 800 WPM.
+        let blip = row(0, words: 4, audioMs: 2_300, stop: .silence, silenceMs: 2_000)
+        XCTAssertFalse(InsightsAggregator.isWPMEligible(blip))
+        XCTAssertNil(InsightsAggregator.wpm(of: blip))
+        XCTAssertNil(InsightsAggregator.totals([blip]).avgWpm)
+        // Same audio stopped by hand is 2.3 s of speech: counted.
+        XCTAssertNotNil(InsightsAggregator.wpm(of: row(0, words: 4, audioMs: 2_300, stop: .manual)))
+    }
+
+    func testPendingIDsSkipExcludedAppsRetroactively() {
+        let slack = row(0, app: "Slack")
+        let vault = row(-1, app: "Vault")
+        let none = row(-2)
+        let config = InsightsConfig(excludedApps: [AppExclusion(bundleID: "com.example.vault", excludeFromInsights: true)])
+        XCTAssertEqual(InsightsAggregator.pendingIDs([slack, vault, none], analyses: [:], config: config), [slack.id, none.id])
+        // "Don't keep in session history" alone does not stop analysis.
+        let historyOnly = InsightsConfig(excludedApps: [AppExclusion(bundleID: "com.example.vault", excludeFromInsights: false, skipSessionHistory: true)])
+        XCTAssertEqual(InsightsAggregator.pendingIDs([vault], analyses: [:], config: historyOnly), [vault.id])
+    }
+
     func testRangesUseLocalDays() {
         let rows = [row(0), row(-1), row(-6), row(-7), row(-40)]
         func count(_ range: InsightsRange) -> Int {
@@ -224,6 +258,59 @@ final class InsightsStoreTests: XCTestCase {
         XCTAssertEqual(rows[0], row)
         let text = try String(contentsOf: paths.insightsFile, encoding: .utf8)
         XCTAssertTrue(text.contains("\"bundle_id\":\"com.example.app\""))
+    }
+
+    func testNewRowsUseEpochDatesAndOldISORowsStillRead() throws {
+        let old = #"{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","started_at":"2026-12-01T10:00:00Z","words":5,"app":{"bundle_id":"com.a","name":"A"}}"# + "\n"
+        try paths.createSupportDirectories()
+        try Data(old.utf8).write(to: paths.insightsFile)
+        try store.append(InsightsRow(startedAt: Date(timeIntervalSince1970: 1_800_000_000.5), words: 3))
+        let rows = store.rows()
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertEqual(rows[0].startedAt, ISO8601.date(from: "2026-12-01T10:00:00Z"))
+        XCTAssertEqual(rows[0].app?.bundleID, "com.a")
+        XCTAssertEqual(rows[1].startedAt.timeIntervalSince1970, 1_800_000_000.5, accuracy: 0.001)
+        let text = try String(contentsOf: paths.insightsFile, encoding: .utf8)
+        XCTAssertTrue(text.contains("\"started_at\":1800000000.5"))
+    }
+
+    /// Not a benchmark: guards against the stats path regressing to
+    /// seconds on a long history (the pane recomputes on every refresh).
+    func testTwentyThousandRowsReadAndAggregateQuickly() throws {
+        let start = Date(timeIntervalSince1970: 1_780_000_000)
+        var data = Data()
+        let encoder = InsightsStore.makeEncoder()
+        var rows: [InsightsRow] = []
+        for index in 0..<20_000 {
+            let row = InsightsRow(
+                startedAt: start.addingTimeInterval(Double(index) * 1_500), audioMs: 12_000, stopReason: .silence,
+                silenceTimeoutMs: 2_000, words: 30, rawWords: 32, fillers: 1,
+                app: AppRef(bundleID: "com.example.app\(index % 12)", name: "App \(index % 12)"), source: .hotkey,
+                mode: "raw", modeKind: .raw
+            )
+            rows.append(row)
+            data.append(try encoder.encode(row))
+            data.append(0x0A)
+        }
+        try paths.createSupportDirectories()
+        try data.write(to: paths.insightsFile)
+        for row in rows.prefix(10_000) {
+            try store.appendAnalysis(AnalysisRecord(id: row.id, status: .analyzed, topic: "topic \(row.startedAt.timeIntervalSince1970.truncatingRemainder(dividingBy: 7))", summary: "Synthetic."))
+        }
+
+        let clock = Date()
+        let loaded = store.rows()
+        let analyses = store.analyses()
+        let report = InsightsAggregator.report(rows: loaded, analyses: analyses, range: .all, now: start.addingTimeInterval(30_000_000))
+        let pending = InsightsAggregator.pendingIDs(loaded, analyses: analyses, config: .default)
+        let elapsed = Date().timeIntervalSince(clock)
+
+        XCTAssertEqual(loaded.count, 20_000)
+        XCTAssertEqual(report.totals.sessions, 20_000)
+        XCTAssertEqual(pending.count, 10_000)
+        // Generous for a debug build on CI; the release build is far faster.
+        XCTAssertLessThan(elapsed, 10, "read + aggregate took \(elapsed) s")
+        print("InsightsPerf: 20k rows + 10k analyses read and aggregated in \(String(format: "%.2f", elapsed)) s")
     }
 
     func testStatsRowsCarryNoTranscriptText() throws {
@@ -482,8 +569,71 @@ final class InsightsAnalyzerTests: XCTestCase {
         try store.appendAnalysis(AnalysisRecord(id: row.id, status: .analyzed, topic: "old", topicVerdict: false))
         let outcome = try await analyzer(texts: [row.id: "hello there"]) { _ in #"{"topic":"new"}"# }.run(ids: [row.id])
         XCTAssertEqual(outcome.analyzed, 1)
+        XCTAssertEqual(outcome.marksReset, 1)
         XCTAssertEqual(store.analyses()[row.id]?.topic, "new")
         XCTAssertNil(store.analyses()[row.id]?.topicVerdict)
+    }
+
+    func testReanalyzeWithSameResultKeepsMarks() async throws {
+        let row = InsightsRow(startedAt: Date(), words: 5)
+        try store.append(row)
+        try store.appendAnalysis(AnalysisRecord(id: row.id, status: .analyzed, topic: "same", summary: "Same.", topicVerdict: true, summaryVerdict: false))
+        let outcome = try await analyzer(texts: [row.id: "hello there"]) { _ in #"{"topic":"same","summary":"Same."}"# }.run(ids: [row.id])
+        XCTAssertEqual(outcome.marksReset, 0)
+        XCTAssertEqual(store.analyses()[row.id]?.topicVerdict, true)
+        XCTAssertEqual(store.analyses()[row.id]?.summaryVerdict, false)
+    }
+
+    func testFailedReanalyzeKeepsPreviousGoodResult() async throws {
+        let row = InsightsRow(startedAt: Date(), words: 5)
+        try store.append(row)
+        let good = AnalysisRecord(id: row.id, status: .analyzed, topic: "planning", summary: "Moves a meeting.", topicVerdict: true)
+        try store.appendAnalysis(good)
+        let outcome = try await analyzer(texts: [row.id: "hello there"]) { _ in "not json" }.run(ids: [row.id])
+        XCTAssertEqual(outcome.keptPrevious, 1)
+        XCTAssertEqual(store.analyses()[row.id]?.topic, "planning")
+        XCTAssertEqual(store.analyses()[row.id]?.topicVerdict, true)
+        // Transcript gone from history: the good result is kept too.
+        let gone = try await analyzer(texts: [:]) { _ in "{}" }.run(ids: [row.id])
+        XCTAssertEqual(gone.skipped, 1)
+        XCTAssertEqual(store.analyses()[row.id]?.status, .analyzed)
+    }
+
+    func testExcludedAppsAreNeverSentEvenWhenExplicitlyRequested() async throws {
+        let vault = InsightsRow(startedAt: Date(), words: 5, app: AppRef(bundleID: "com.example.vault", name: "Vault"))
+        let notes = InsightsRow(startedAt: Date().addingTimeInterval(-60), words: 5, app: AppRef(bundleID: "com.example.notes", name: "Notes"))
+        try store.append(vault)
+        try store.append(notes)
+        let sent = Box<[String]>([])
+        let analyzer = InsightsAnalyzer(
+            store: store,
+            llm: LLMConfig(baseURL: "http://127.0.0.1:11434/v1", model: "phi4-mini"),
+            config: InsightsConfig(excludedApps: [AppExclusion(bundleID: "COM.EXAMPLE.VAULT", excludeFromInsights: true)]),
+            transcripts: { [vault.id: "vault secret", notes.id: "grocery list"] },
+            clientFactory: { _ in FakeClient { request in sent.value.append(request.userText); return #"{"topic":"x"}"# } }
+        )
+        XCTAssertEqual(analyzer.pendingIDs(), [notes.id])
+        _ = try await analyzer.run()
+        _ = try await analyzer.run(ids: [vault.id, notes.id])
+        XCTAssertFalse(sent.value.contains { $0.contains("vault secret") })
+        XCTAssertEqual(sent.value.count, 2)
+        XCTAssertNil(store.analyses()[vault.id])
+    }
+
+    func testReplyArrivingAfterCancellationIsNotWritten() async throws {
+        let row = InsightsRow(startedAt: Date(), words: 5)
+        try store.append(row)
+        // A client that ignores cancellation and answers anyway.
+        let analyzer = analyzer(texts: [row.id: "hello there"]) { _ in
+            while !Task.isCancelled { await Task.yield() }
+            return #"{"topic":"late"}"#
+        }
+        let task = Task { try await analyzer.run() }
+        try await Task.sleep(nanoseconds: 50_000_000)
+        task.cancel()
+        let outcome = try await task.value
+        XCTAssertTrue(outcome.cancelled)
+        XCTAssertNil(store.analyses()[row.id])
     }
 
     func testUnusableEndpointThrowsBeforeAnyRequest() async {

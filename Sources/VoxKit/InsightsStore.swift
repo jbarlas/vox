@@ -332,7 +332,7 @@ public final class InsightsStore: @unchecked Sendable {
 
     private func appendLine<T: Encodable>(_ value: T, to url: URL) throws {
         try paths.createSupportDirectories()
-        var data = try VoxJSON.encoder().encode(value)
+        var data = try Self.makeEncoder().encode(value)
         data.append(0x0A)
         if !FileManager.default.fileExists(atPath: url.path) {
             try data.write(to: url, options: .atomic)
@@ -344,17 +344,60 @@ public final class InsightsStore: @unchecked Sendable {
         try handle.write(contentsOf: data)
     }
 
+    /// Reads every decodable line. The whole file is first decoded as one
+    /// JSON array (one decoder pass, much faster than a decoder per line);
+    /// only if some line is corrupt does it fall back to line by line,
+    /// skipping the bad ones.
     private func readLines<T: Decodable>(_ type: T.Type, from url: URL) -> [T] {
         guard let data = try? Data(contentsOf: url), !data.isEmpty else { return [] }
-        let decoder = VoxJSON.decoder()
-        return data.split(separator: 0x0A).compactMap { line in
-            try? decoder.decode(T.self, from: Data(line))
+        let lines = data.split(separator: 0x0A)
+        guard !lines.isEmpty else { return [] }
+        let decoder = Self.makeDecoder()
+        var array = Data(capacity: data.count + lines.count + 2)
+        array.append(0x5B)  // [
+        for (index, line) in lines.enumerated() {
+            if index > 0 { array.append(0x2C) }  // ,
+            array.append(contentsOf: line)
         }
+        array.append(0x5D)  // ]
+        if let all = try? decoder.decode([T].self, from: array) { return all }
+        return lines.compactMap { line in try? decoder.decode(T.self, from: Data(line)) }
+    }
+
+    /// Dates are written as epoch seconds (a plain number decodes far faster
+    /// than an ISO-8601 string); ISO-8601 strings written by earlier builds
+    /// still read.
+    static func makeEncoder() -> JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        encoder.outputFormatting = [.sortedKeys]
+        encoder.dateEncodingStrategy = .custom { date, encoder in
+            var container = encoder.singleValueContainer()
+            try container.encode((date.timeIntervalSince1970 * 1000).rounded() / 1000)
+        }
+        return encoder
+    }
+
+    static func makeDecoder() -> JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        decoder.dateDecodingStrategy = .custom { decoder in
+            let container = try decoder.singleValueContainer()
+            if let seconds = try? container.decode(Double.self) {
+                return Date(timeIntervalSince1970: seconds)
+            }
+            let text = try container.decode(String.self)
+            guard let date = ISO8601.date(from: text) else {
+                throw DecodingError.dataCorruptedError(in: container, debugDescription: "Bad date \(text)")
+            }
+            return date
+        }
+        return decoder
     }
 
     private func writeLines<T: Encodable>(_ values: [T], to url: URL) throws {
         try paths.createSupportDirectories()
-        let encoder = VoxJSON.encoder()
+        let encoder = Self.makeEncoder()
         var data = Data()
         for value in values {
             data.append(try encoder.encode(value))

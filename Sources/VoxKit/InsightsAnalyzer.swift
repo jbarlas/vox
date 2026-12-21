@@ -101,26 +101,36 @@ public struct InsightsAnalyzer: Sendable {
         public var failed = 0
         public var retrying = 0
         public var skipped = 0
+        /// Re-analyzed sessions whose topic or summary changed, so their
+        /// spot-check marks no longer apply and were cleared.
+        public var marksReset = 0
+        /// Re-analyze attempts that failed; the previous result was kept.
+        public var keptPrevious = 0
         public var cancelled = false
         public init() {}
     }
 
     private let store: InsightsStore
     private let llm: LLMConfig
+    private let config: InsightsConfig
     private let transcripts: @Sendable () -> [UUID: String]
     private let clientFactory: @Sendable (LLMConfig) throws -> ChatCompletionClient
 
     /// - Parameters:
     ///   - llm: the effective endpoint (`InsightsConfig.effectiveLLM(base:)`).
+    ///   - config: Insights settings; sessions from apps excluded from
+    ///     Insights are never sent, even if their rows predate the rule.
     ///   - transcripts: session-history transcripts by id, read once per run.
     public init(
         store: InsightsStore,
         llm: LLMConfig,
+        config: InsightsConfig = .default,
         transcripts: @escaping @Sendable () -> [UUID: String],
         clientFactory: @escaping @Sendable (LLMConfig) throws -> ChatCompletionClient = { try LiteLLMClient(config: $0) }
     ) {
         self.store = store
         self.llm = llm
+        self.config = config
         self.transcripts = transcripts
         self.clientFactory = clientFactory
     }
@@ -136,19 +146,20 @@ public struct InsightsAnalyzer: Sendable {
         return byID
     }
 
-    /// Ids still waiting for analysis, newest first.
+    /// Ids still waiting for analysis, newest first. Reads both files, so
+    /// call it off the main thread.
     public func pendingIDs(limit: Int? = nil) -> [UUID] {
-        let analyses = store.analyses()
-        let ids = store.rows()
-            .filter { InsightsAggregator.isPending($0, analyses: analyses) }
-            .sorted { $0.startedAt > $1.startedAt }
-            .map(\.id)
-        return limit.map { Array(ids.prefix($0)) } ?? ids
+        InsightsAggregator.pendingIDs(store.rows(), analyses: store.analyses(), config: config, limit: limit)
     }
 
     /// Analyzes `ids` (default: pending rows, newest first, up to `limit`).
     /// Passing ids re-analyzes them even if already analyzed, which is how
-    /// historic entries are re-run for spot-checking.
+    /// historic entries are re-run for spot-checking. Rows from excluded
+    /// apps are dropped either way.
+    ///
+    /// A re-analysis that fails keeps the earlier good result. One that
+    /// succeeds keeps the spot-check marks only if topic and summary came
+    /// back unchanged.
     ///
     /// Throws only when the endpoint itself is unusable (bad URL, cleartext
     /// to a remote host, missing API key) — before any request is sent.
@@ -158,29 +169,36 @@ public struct InsightsAnalyzer: Sendable {
         onProgress: (@Sendable (Outcome) -> Void)? = nil
     ) async throws -> Outcome {
         let client = try clientFactory(llm)
+        let rows = store.rows()
+        let previous = store.analyses()
         let ids: [UUID]
         if let explicitIDs {
-            ids = limit.map { Array(explicitIDs.prefix($0)) } ?? explicitIDs
+            let analyzable = Set(rows.filter { InsightsAggregator.isAnalyzable($0, config: config) }.map(\.id))
+            let allowed = explicitIDs.filter { analyzable.contains($0) }
+            ids = limit.map { Array(allowed.prefix($0)) } ?? allowed
         } else {
-            ids = pendingIDs(limit: limit)
+            ids = InsightsAggregator.pendingIDs(rows, analyses: previous, config: config, limit: limit)
         }
         var outcome = Outcome()
         guard !ids.isEmpty else { return outcome }
         let texts = transcripts()
-        let previous = store.analyses()
 
         for id in ids {
             if Task.isCancelled {
                 outcome.cancelled = true
                 break
             }
+            let prior = previous[id]
+            let priorGood = prior?.status == .analyzed ? prior : nil
             guard let transcript = texts[id] else {
-                try? store.appendAnalysis(AnalysisRecord(id: id, status: .skipped, error: "Transcript is no longer in session history"))
+                if priorGood == nil {
+                    try? store.appendAnalysis(AnalysisRecord(id: id, status: .skipped, error: "Transcript is no longer in session history"))
+                }
                 outcome.skipped += 1
                 onProgress?(outcome)
                 continue
             }
-            let priorAttempts = previous[id]?.status == .retry ? (previous[id]?.attempts ?? 0) : 0
+            let priorAttempts = prior?.status == .retry ? (prior?.attempts ?? 0) : 0
             let request = ChatCompletionRequest(
                 model: llm.model,
                 systemPrompt: InsightsPrompt.system,
@@ -193,11 +211,26 @@ public struct InsightsAnalyzer: Sendable {
             var failure: String
             do {
                 let reply = try await client.complete(request)
+                // A delete or a hotkey press while the request was in flight:
+                // write nothing.
+                if Task.isCancelled {
+                    outcome.cancelled = true
+                    break
+                }
                 if let parsed = InsightsPrompt.parse(reply) {
-                    try? store.appendAnalysis(AnalysisRecord(
+                    var record = AnalysisRecord(
                         id: id, status: .analyzed, topic: parsed.topic, summary: parsed.summary,
                         llmModel: llm.model, attempts: priorAttempts + 1
-                    ))
+                    )
+                    if let priorGood {
+                        if priorGood.topic == record.topic && priorGood.summary == record.summary {
+                            record.topicVerdict = priorGood.topicVerdict
+                            record.summaryVerdict = priorGood.summaryVerdict
+                        } else if priorGood.topicVerdict != nil || priorGood.summaryVerdict != nil {
+                            outcome.marksReset += 1
+                        }
+                    }
+                    try? store.appendAnalysis(record)
                     outcome.analyzed += 1
                     onProgress?(outcome)
                     continue
@@ -209,6 +242,16 @@ public struct InsightsAnalyzer: Sendable {
                     break
                 }
                 failure = (error as? VoxError)?.message ?? error.localizedDescription
+            }
+            if Task.isCancelled {
+                outcome.cancelled = true
+                break
+            }
+            if priorGood != nil {
+                // Re-analysis failed: keep the earlier good result.
+                outcome.keptPrevious += 1
+                onProgress?(outcome)
+                continue
             }
             let attempts = priorAttempts + 1
             let gaveUp = attempts >= Self.maxAttempts

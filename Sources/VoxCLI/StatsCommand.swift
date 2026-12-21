@@ -50,10 +50,12 @@ extension Stats {
             let store = InsightsStore(paths: paths)
             // Same one-time backfill the app does on launch, so stats are
             // there even if the new app has not run yet.
-            _ = try? store.backfillIfNeeded(
-                from: { (try? SessionHistory(paths: paths, limit: nil).entries()) ?? [] },
-                silenceTimeoutSeconds: config.recording.silenceTimeoutSeconds
-            )
+            if config.insightsSettings.isEnabled {
+                _ = try? store.backfillIfNeeded(
+                    from: { (try? SessionHistory(paths: paths, limit: nil).entries()) ?? [] },
+                    silenceTimeoutSeconds: config.recording.silenceTimeoutSeconds
+                )
+            }
             var sinceDate: Date?
             if let since {
                 guard let parsed = Self.parseDay(since) else {
@@ -122,11 +124,18 @@ extension Stats {
             let analyzer = InsightsAnalyzer(
                 store: store,
                 llm: llm,
+                config: config.insightsSettings,
                 transcripts: { InsightsAnalyzer.transcripts(from: (try? SessionHistory(paths: paths, limit: nil).entries()) ?? []) }
             )
             let ids: [UUID]?
             if reanalyze {
-                ids = Array(store.rows().sorted { $0.startedAt > $1.startedAt }.prefix(limit ?? 25).map(\.id))
+                ids = Array(
+                    store.rows()
+                        .filter { InsightsAggregator.isAnalyzable($0, config: config.insightsSettings) }
+                        .sorted { $0.startedAt > $1.startedAt }
+                        .prefix(limit ?? 25)
+                        .map(\.id)
+                )
             } else {
                 ids = nil
             }
@@ -142,6 +151,8 @@ extension Stats {
                 var line = "\(outcome.analyzed) done, \(outcome.failed) failed"
                 if outcome.retrying > 0 { line += ", \(outcome.retrying) will retry" }
                 if outcome.skipped > 0 { line += ", \(outcome.skipped) skipped (transcript not in history)" }
+                if outcome.keptPrevious > 0 { line += ", \(outcome.keptPrevious) re-analysis failed (previous result kept)" }
+                if outcome.marksReset > 0 { line += ", \(outcome.marksReset) spot-check marks cleared (result changed)" }
                 Stdout.write(line)
             } catch {
                 voxError(from: error).printToStderr()

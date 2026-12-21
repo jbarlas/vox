@@ -148,9 +148,12 @@ public struct InsightsSessionItem: Sendable, Equatable, Identifiable {
 /// Pure functions over stats rows. All "day" logic uses the passed calendar
 /// (local time in the app), so tests can pin a time zone.
 public enum InsightsAggregator {
-    /// Sessions shorter than this, or with fewer words, are left out of WPM:
-    /// a two-word "okay thanks" in 0.8 s says nothing about speaking speed.
-    public static let minWPMAudioMs = 2_000
+    /// Sessions with less speaking time than this (after the trailing
+    /// silence is taken off), or fewer spoken words, are left out of WPM: a
+    /// two-word "okay thanks" in 0.8 s says nothing about speaking speed, and
+    /// 4 words in 2.3 s of audio that ended on a 2 s silence would otherwise
+    /// score 800 WPM.
+    public static let minWPMSpeakingMs = 2_000
     public static let minWPMWords = 3
 
     /// Audio length minus the trailing silence that ended it.
@@ -160,13 +163,19 @@ public enum InsightsAggregator {
         return max(0, audio - trailing)
     }
 
+    /// Words actually spoken: whisper's output, before a mode expanded or
+    /// condensed it. Rows without a raw count fall back to the delivered one.
+    public static func spokenWords(of row: InsightsRow) -> Int {
+        row.rawWords ?? row.words ?? 0
+    }
+
     public static func isWPMEligible(_ row: InsightsRow) -> Bool {
-        (row.audioMs ?? 0) >= minWPMAudioMs && (row.words ?? 0) >= minWPMWords && speakingMs(of: row) > 0
+        speakingMs(of: row) >= minWPMSpeakingMs && spokenWords(of: row) >= minWPMWords
     }
 
     public static func wpm(of row: InsightsRow) -> Double? {
         guard isWPMEligible(row) else { return nil }
-        return Double(row.words ?? 0) / (Double(speakingMs(of: row)) / 60_000)
+        return Double(spokenWords(of: row)) / (Double(speakingMs(of: row)) / 60_000)
     }
 
     public static func totals(_ rows: [InsightsRow]) -> InsightsTotals {
@@ -180,7 +189,7 @@ public enum InsightsAggregator {
             totals.fillers += row.fillers ?? 0
             totals.speakingMs += speakingMs(of: row)
             if isWPMEligible(row) {
-                wpmWords += row.words ?? 0
+                wpmWords += spokenWords(of: row)
                 wpmMs += speakingMs(of: row)
             }
         }
@@ -317,6 +326,26 @@ public enum InsightsAggregator {
             .sorted { $0.sessions != $1.sessions ? $0.sessions > $1.sessions : $0.topic < $1.topic }
             .prefix(limit)
             .map { $0 }
+    }
+
+    /// Rows the analyzer may send to the LLM: not from an app that is now
+    /// excluded from Insights (the rule applies retroactively).
+    public static func isAnalyzable(_ row: InsightsRow, config: InsightsConfig) -> Bool {
+        config.exclusion(for: row.app?.bundleID)?.excludeFromInsights != true
+    }
+
+    /// Ids still waiting for analysis, newest first.
+    public static func pendingIDs(
+        _ rows: [InsightsRow],
+        analyses: [UUID: AnalysisRecord],
+        config: InsightsConfig,
+        limit: Int? = nil
+    ) -> [UUID] {
+        let ids = rows
+            .filter { isPending($0, analyses: analyses) && isAnalyzable($0, config: config) }
+            .sorted { $0.startedAt > $1.startedAt }
+            .map(\.id)
+        return limit.map { Array(ids.prefix($0)) } ?? ids
     }
 
     /// Whether the analyzer still has work to do for `row`.
