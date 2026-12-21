@@ -9,6 +9,18 @@ import VoxKit
 /// The `json` destination is the agent-facing one and is deliberately the only
 /// destination that requires no permissions and no GUI.
 public struct OutputRouter {
+    /// What to do with the clipboard contents an `autoPaste` replaced.
+    public enum ClipboardRestore: Sendable {
+        case never
+        /// Put them back after `delay` on the main queue (the app).
+        case afterDelay(TimeInterval)
+        /// Wait `delay`, then put them back before returning (the CLI, which
+        /// exits right after delivering).
+        case blocking(TimeInterval)
+
+        public static let pasteSettleDelay = ClipboardRestorePolicy.settleDelay
+    }
+
     private let history: SessionHistory?
 
     public init(history: SessionHistory? = nil) {
@@ -19,7 +31,8 @@ public struct OutputRouter {
     public func deliver(
         result: RecordResult,
         destination: OutputConfig.Destination,
-        pretty: Bool = false
+        pretty: Bool = false,
+        restoreClipboard: ClipboardRestore = .never
     ) throws -> String? {
         if let history {
             // Best-effort: losing the session log must never fail a dictation.
@@ -31,8 +44,26 @@ public struct OutputRouter {
             try copyToClipboard(result.transcript)
             return nil
         case .autoPaste:
+            // Only read the old contents when they'll be put back: taking a
+            // snapshot makes the owning app render every lazy representation.
+            let previous = Self.restorableSnapshot(for: restoreClipboard)
             try copyToClipboard(result.transcript)
+            let ours = NSPasteboard.general.changeCount
+            // On failure the transcript stays on the clipboard, which is the
+            // useful fallback, so nothing is restored.
             try OutputRouter.paste()
+            guard let previous else { return nil }
+            switch restoreClipboard {
+            case .never:
+                break
+            case .afterDelay(let delay):
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                    previous.restore(to: .general, ifChangeCountIs: ours)
+                }
+            case .blocking(let delay):
+                Thread.sleep(forTimeInterval: delay)
+                previous.restore(to: .general, ifChangeCountIs: ours)
+            }
             return nil
         case .stdout:
             return result.transcript
@@ -41,6 +72,20 @@ public struct OutputRouter {
         case .none:
             return nil
         }
+    }
+
+    /// `nil` when restoring is off or `ClipboardRestorePolicy` says not to
+    /// (a password manager's concealed item, a remote-desktop target).
+    private static func restorableSnapshot(for restore: ClipboardRestore) -> PasteboardSnapshot? {
+        if case .never = restore { return nil }
+        let pasteboard = NSPasteboard.general
+        let types = Set((pasteboard.types ?? []).map(\.rawValue))
+        let decision = ClipboardRestorePolicy.decide(
+            previousTypes: types,
+            frontmostBundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        )
+        guard decision == .restore else { return nil }
+        return PasteboardSnapshot(pasteboard)
     }
 
     public func copyToClipboard(_ text: String) throws {
@@ -91,5 +136,36 @@ public struct OutputRouter {
     public static func promptForAccessibilityPermission() {
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true]
         _ = AXIsProcessTrustedWithOptions(options as CFDictionary)
+    }
+}
+
+/// Every item and type on a pasteboard, so it can be put back after Vox
+/// borrows the clipboard to paste a transcript.
+struct PasteboardSnapshot {
+    /// Per item, its types in the order the owner declared them — the
+    /// first is its preferred representation, so order matters on restore.
+    private let items: [[(type: NSPasteboard.PasteboardType, data: Data)]]
+
+    init(_ pasteboard: NSPasteboard) {
+        items = (pasteboard.pasteboardItems ?? []).map { item in
+            item.types.compactMap { type in
+                item.data(forType: type).map { (type: type, data: $0) }
+            }
+        }
+    }
+
+    /// Only if nothing else has written to the pasteboard since Vox did
+    /// (`changeCount` still matches): never clobber something the user
+    /// copied in the meantime.
+    func restore(to pasteboard: NSPasteboard, ifChangeCountIs expected: Int) {
+        guard pasteboard.changeCount == expected else { return }
+        pasteboard.clearContents()
+        guard !items.isEmpty else { return }
+        let restored = items.map { types -> NSPasteboardItem in
+            let item = NSPasteboardItem()
+            for entry in types { item.setData(entry.data, forType: entry.type) }
+            return item
+        }
+        pasteboard.writeObjects(restored)
     }
 }

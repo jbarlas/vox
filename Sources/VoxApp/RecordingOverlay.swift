@@ -12,6 +12,8 @@ import VoxKit
 final class HUDModel: ObservableObject {
     @Published fileprivate(set) var phase: HUDPhase = .hidden
     @Published fileprivate(set) var edge: HUDPlacement.Edge = .top
+    /// Recording is hands-free (double-tapped or toggle activation).
+    @Published fileprivate(set) var locked = false
     let meter = MeterBox()
 }
 
@@ -66,6 +68,7 @@ final class RecordingOverlayController {
         let previous = machine.phase
         let effect = machine.send(event)
         let phase = machine.phase
+        if model.locked != machine.isLocked { model.locked = machine.isLocked }
         guard phase != previous || effect != .none else { return }
 
         if case .recording = phase { model.meter.meter.reset() }
@@ -228,25 +231,25 @@ struct HUDView: View {
     var body: some View {
         VStack {
             if model.edge == .bottom { Spacer(minLength: 0) }
-            HUDCapsule(phase: model.phase, meter: model.meter)
+            HUDCapsule(phase: model.phase, meter: model.meter, locked: model.locked)
                 .padding(.vertical, 18)
             if model.edge == .top { Spacer(minLength: 0) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(response: 0.38, dampingFraction: 0.82), value: PhaseKey(model.phase))
+        .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(response: 0.38, dampingFraction: 0.82), value: PhaseKey(model.phase, locked: model.locked))
     }
 }
 
 /// Animation key: which phase is showing, ignoring the payload that only
 /// changes text (elapsed-time origins, detail strings).
 private enum PhaseKey: Hashable {
-    case hidden, starting, recording, transcribing, refining, succeeded, failed
+    case hidden, starting, recording, lockedRecording, transcribing, refining, succeeded, failed
 
-    init(_ phase: HUDPhase) {
+    init(_ phase: HUDPhase, locked: Bool = false) {
         switch phase {
         case .hidden: self = .hidden
         case .starting: self = .starting
-        case .recording: self = .recording
+        case .recording: self = locked ? .lockedRecording : .recording
         case .transcribing: self = .transcribing
         case .refining: self = .refining
         case .succeeded: self = .succeeded
@@ -258,12 +261,13 @@ private enum PhaseKey: Hashable {
 struct HUDCapsule: View {
     let phase: HUDPhase
     let meter: MeterBox
+    var locked = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         content
-            .id(PhaseKey(phase))
+            .id(PhaseKey(phase, locked: locked))
             .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96)))
             .padding(.leading, 12)
             .padding(.trailing, 16)
@@ -296,11 +300,21 @@ struct HUDCapsule: View {
             HStack(spacing: 10) {
                 RecordingDot()
                 Waveform(meter: meter)
-                    .frame(width: 170, height: 24)
+                    .frame(width: locked ? 130 : 170, height: 24)
                 ElapsedText(since: since, style: .clock)
                     .foregroundStyle(.secondary)
+                if locked {
+                    // Hands-free: the user let go of the hotkey and recording
+                    // carries on until the next press.
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 22, height: 22)
+                        .background(Circle().fill(Color.accentColor))
+                        .help("Hands-free — press the hotkey to stop")
+                }
             }
-            .accessibilityLabel("Recording")
+            .accessibilityLabel(locked ? "Recording hands-free" : "Recording")
         case .transcribing:
             HStack(spacing: 10) {
                 Spinner()

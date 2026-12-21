@@ -70,6 +70,9 @@ public struct HUDFailure: Equatable, Sendable {
 public enum HUDEvent: Equatable, Sendable {
     case began
     case recordingStarted(at: Date)
+    /// Recording is now hands-free (double-tap or toggle activation): it
+    /// keeps going after the hotkey is released.
+    case recordingLocked
     case transcriptionStarted
     /// An LLM request is actually on the wire. Raw/cleanup modes, a blank
     /// transcript, and a client that fails setup never send one, so they
@@ -115,6 +118,8 @@ public struct HUDStateMachine: Sendable {
     /// Bumped on every `.began`, so an auto-dismiss scheduled for one
     /// dictation can never hide the next one.
     public private(set) var generation = 0
+    /// The current dictation's recording is hands-free. Reset by `.began`.
+    public private(set) var isLocked = false
 
     public init() {}
 
@@ -141,9 +146,15 @@ public struct HUDStateMachine: Sendable {
         switch event {
         case .began:
             generation += 1
+            isLocked = false
             phase = .starting
         case .recordingStarted(let at):
             advance(to: .recording(since: at))
+        case .recordingLocked:
+            // Only meaningful before the recording ends; a late lock must not
+            // decorate "Transcribing…".
+            guard phase.progressRank == 1 || phase.progressRank == 2 else { return }
+            isLocked = true
         case .transcriptionStarted:
             advance(to: .transcribing)
         case .llmRequestStarted(let name, let model, let at):

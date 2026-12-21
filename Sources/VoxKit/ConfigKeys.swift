@@ -21,6 +21,7 @@ public enum ConfigKeys {
         "output.destination",
         "output.keep_session_history",
         "output.session_history_limit",
+        "output.restore_clipboard_after_paste",
         "feedback.sounds_enabled",
         "feedback.start_sound",
         "feedback.stop_sound",
@@ -57,6 +58,7 @@ public enum ConfigKeys {
         case "output.keep_session_history": return String(config.output.keepSessionHistory)
         case "output.session_history_limit":
             return config.output.sessionHistoryLimit.map { String($0) } ?? "off"
+        case "output.restore_clipboard_after_paste": return String(config.output.restoresClipboardAfterPaste)
         case "feedback.sounds_enabled": return String(config.feedback.soundsEnabled)
         case "feedback.start_sound": return config.feedback.startSound ?? "off"
         case "feedback.stop_sound": return config.feedback.stopSound ?? "off"
@@ -100,7 +102,7 @@ public enum ConfigKeys {
             guard let activation = HotkeyConfig.Activation(rawValue: value) else {
                 throw VoxError.config(
                     "Invalid hotkey.activation '\(value)'",
-                    detail: "Expected pressAndHold or toggle"
+                    detail: "Expected one of: \(HotkeyConfig.Activation.allCases.map(\.rawValue).joined(separator: ", "))"
                 )
             }
             config.hotkey.activation = activation
@@ -126,6 +128,8 @@ public enum ConfigKeys {
             config.output.keepSessionHistory = try bool(value, key)
         case "output.session_history_limit":
             config.output.sessionHistoryLimit = isUnset(value) ? nil : try integer(value, key, in: 1...10_000)
+        case "output.restore_clipboard_after_paste":
+            config.output.restoreClipboardAfterPaste = try bool(value, key)
         case "feedback.sounds_enabled":
             config.feedback.soundsEnabled = try bool(value, key)
         case "feedback.start_sound":

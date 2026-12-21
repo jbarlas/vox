@@ -1,10 +1,14 @@
 import AppKit
 import SwiftUI
+import VoxCore
 import VoxKit
 
 struct PopoverView: View {
     @ObservedObject var state: AppState
     let openSettings: () -> Void
+    /// One-time hint for configs from before hold-or-double-tap existed,
+    /// which keep press-and-hold rather than switching silently.
+    @AppStorage("doubleTapHintDismissed") private var doubleTapHintDismissed = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -26,6 +30,23 @@ struct PopoverView: View {
                 LevelMeter(levelDB: state.inputLevelDB)
             }
 
+            Picker("Output", selection: outputBinding) {
+                Text("Paste").tag(OutputConfig.Destination.autoPaste)
+                Text("Copy").tag(OutputConfig.Destination.clipboard)
+            }
+            .pickerStyle(.segmented)
+            .help("Paste into the frontmost app, or only copy to the clipboard")
+            if state.config.output.destination == .autoPaste, !OutputRouter.hasAccessibilityPermission {
+                HStack {
+                    Text("Pasting needs Accessibility access.")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                    Button("Grant…") { OutputRouter.promptForAccessibilityPermission() }
+                        .buttonStyle(.link)
+                        .font(.caption)
+                }
+            }
+
             Picker("Mode", selection: modeBinding) {
                 ForEach(state.config.modes, id: \.name) { mode in
                     Text(mode.name).tag(mode.name)
@@ -44,6 +65,10 @@ struct PopoverView: View {
                 }
             }
 
+            if state.config.hotkey.activation == .pressAndHold, !doubleTapHintDismissed {
+                doubleTapHint
+            }
+
             Divider()
 
             HStack {
@@ -60,6 +85,28 @@ struct PopoverView: View {
         }
         .padding(14)
         .frame(width: 320)
+    }
+
+    private var doubleTapHint: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("New: double-tap the shortcut to record hands-free")
+                .font(.callout.weight(.semibold))
+            Text("Keep holding it for push-to-talk as now; tap it twice to lock recording on until the next press.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Button("Turn it on") {
+                    state.save { $0.hotkey.activation = .holdOrDoubleTap }
+                    doubleTapHintDismissed = true
+                }
+                Button("Not now") { doubleTapHintDismissed = true }
+                    .buttonStyle(.link)
+            }
+            .controlSize(.small)
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.accentColor.opacity(0.08)))
     }
 
     private var header: some View {
@@ -81,6 +128,24 @@ struct PopoverView: View {
         case .processing: return "Transcribing…"
         case .failed(let message): return message
         }
+    }
+
+    /// Quick switch between the two everyday destinations. "Keep in
+    /// history" (and the CLI-only ones) show as neither selected; picking
+    /// one here replaces it.
+    private var outputBinding: Binding<OutputConfig.Destination> {
+        Binding(
+            get: {
+                switch state.config.output.destination {
+                case .autoPaste: return .autoPaste
+                case .clipboard, .json, .stdout: return .clipboard
+                case .none: return .none
+                }
+            },
+            set: { newValue in
+                state.save { $0.output.destination = newValue }
+            }
+        )
     }
 
     private var modeBinding: Binding<String> {

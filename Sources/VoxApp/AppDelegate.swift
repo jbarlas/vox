@@ -44,8 +44,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func installHotkey() {
         let manager = HotkeyManager(
-            onPress: { [weak self] in self?.state.hotkeyPressed() },
-            onRelease: { [weak self] in self?.state.hotkeyReleased() }
+            onPress: { [weak self] time in self?.state.hotkeyPressed(at: time) },
+            onRelease: { [weak self] time in self?.state.hotkeyReleased(at: time) }
         )
         manager.update(with: state.config.hotkey)
         hotkeyManager = manager

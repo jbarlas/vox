@@ -39,6 +39,8 @@ final class AppState: ObservableObject {
     private let overlay = RecordingOverlayController()
     private var pipeline: DictationPipeline?
     private let dictationLifecycle = DictationLifecycle()
+    private var activation: HotkeyActivationMachine
+    private var tapTimeout: DispatchWorkItem?
 
     init(paths: VoxPaths = VoxPaths()) {
         let store = ConfigStore(paths: paths)
@@ -56,6 +58,7 @@ final class AppState: ObservableObject {
         self.config = config
         self.configLoadError = loadError
         self.feedback = FeedbackPlayer(config: config.feedback)
+        self.activation = HotkeyActivationMachine(activation: config.hotkey.activation)
         self.sessionHistory = SessionHistory(
             paths: paths,
             limit: config.output.sessionHistoryLimit
@@ -105,6 +108,7 @@ final class AppState: ObservableObject {
             }
             config = fresh
             feedback.config = fresh.feedback
+            activation.activation = fresh.hotkey.activation
             onConfigChange?(fresh)
             return nil
         } catch {
@@ -119,6 +123,7 @@ final class AppState: ObservableObject {
             let loaded = try store.load()
             config = loaded
             feedback.config = loaded.feedback
+            activation.activation = loaded.hotkey.activation
             configLoadError = nil
         } catch {
             configLoadError = voxMessage(for: error)
@@ -127,25 +132,50 @@ final class AppState: ObservableObject {
 
     // MARK: - Hotkey
 
-    func hotkeyPressed() {
-        switch config.hotkey.activation {
-        case .pressAndHold:
-            startDictation()
-        case .toggle:
-            toggleDictation()
-        }
+    /// `time` is the key event's own timestamp on the `systemUptime` clock.
+    func hotkeyPressed(at time: TimeInterval) {
+        perform(activation.press(at: time))
     }
 
-    func hotkeyReleased() {
-        guard config.hotkey.activation == .pressAndHold else { return }
-        stopDictation()
+    func hotkeyReleased(at time: TimeInterval) {
+        perform(activation.release(at: time))
     }
 
+    /// The menu bar button / right-click.
     func toggleDictation() {
         if status == .recording {
             stopDictation()
         } else if status == .idle || isFailed {
-            startDictation()
+            if startDictation() { activation.dictationStartedElsewhere() }
+        }
+    }
+
+    private func perform(_ actions: [HotkeyActivationMachine.Action]) {
+        for action in actions {
+            switch action {
+            case .start:
+                // Busy transcribing the previous one: the press did nothing,
+                // so its release must not stop anything either.
+                if !startDictation() { activation.recordingEnded() }
+            case .stop:
+                stopDictation()
+            case .cancel:
+                tapTimeout?.cancel()
+                pipeline?.cancelRecording()
+            case .locked:
+                tapTimeout?.cancel()
+                overlay.send(.recordingLocked)
+            case .scheduleTapTimeout(let delay):
+                tapTimeout?.cancel()
+                let work = DispatchWorkItem { [weak self] in
+                    guard let self else { return }
+                    self.perform(self.activation.tapWindowElapsed(at: ProcessInfo.processInfo.systemUptime))
+                }
+                tapTimeout = work
+                // A hair late, so the elapsed check never lands just short of
+                // the deadline.
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay + 0.01, execute: work)
+            }
         }
     }
 
@@ -168,8 +198,9 @@ final class AppState: ObservableObject {
         dictationLifecycle.requestTermination(whenReady: whenReady)
     }
 
-    func startDictation(modeName: String? = nil) {
-        guard dictationLifecycle.canStart else { return }
+    @discardableResult
+    func startDictation(modeName: String? = nil) -> Bool {
+        guard dictationLifecycle.canStart else { return false }
         let startedAt = Date()
         let requestedMode = modeName ?? config.defaultMode
         let pipeline = DictationPipeline(config: config, paths: paths, engine: engine)
@@ -196,7 +227,9 @@ final class AppState: ObservableObject {
                 self.fail(with: error, startedAt: startedAt, mode: requestedMode)
             }
             self.pipeline = nil
+            self.activation.recordingEnded()
         }
+        return true
     }
 
     func stopDictation() {
@@ -213,11 +246,14 @@ final class AppState: ObservableObject {
         case .recording:
             status = .recording
             overlay.send(.recordingStarted(at: Date()))
+            if activation.isLocked { overlay.send(.recordingLocked) }
         case .transcribing, .processingMode:
             // The stop chime belongs here, not in `stopDictation()`: a
             // recording also ends on silence or the duration cap.
             if status != .processing {
                 feedback.playStop()
+                tapTimeout?.cancel()
+                activation.recordingEnded()
             }
             status = .processing
             overlay.send(.transcriptionStarted)
@@ -240,7 +276,13 @@ final class AppState: ObservableObject {
             case .json, .stdout: destination = .clipboard
             default: destination = config.output.destination
             }
-            _ = try router.deliver(result: result, destination: destination)
+            _ = try router.deliver(
+                result: result,
+                destination: destination,
+                restoreClipboard: config.output.restoresClipboardAfterPaste
+                    ? .afterDelay(OutputRouter.ClipboardRestore.pasteSettleDelay)
+                    : .never
+            )
             lastTranscript = result.transcript
             overlay.send(.delivered(Delivery(
                 destination: destination,
