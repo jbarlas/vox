@@ -15,6 +15,10 @@ make install  # rebuilds + installs vox to $(brew --prefix)/bin
 
 `VoxCore`/`VoxCLI`/`VoxApp` are macOS-only/GUI and have no automated test
 coverage — verify changes there by actually running the CLI or the app.
+For the Settings → Insights pane, `scripts/render-insights-snapshots.sh [DIR]`
+renders it offscreen from synthetic data in a throwaway `VOX_HOME` (default and
+minimum window size, light and dark, every range) without showing a window or
+starting the hotkey/microphone.
 
 ## Things that will bite you
 

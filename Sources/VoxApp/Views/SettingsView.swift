@@ -38,12 +38,13 @@ struct SettingsView: View {
         } detail: {
             detail(for: selection.wrappedValue)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .padding(16)
+                // Insights scrolls edge to edge and pads its own content.
+                .padding(selection.wrappedValue == .insights ? 0 : 16)
         }
         .onChange(of: columnVisibility) { visibility in
             if visibility != .all { columnVisibility = .all }
         }
-        .frame(minWidth: 720, minHeight: 480)
+        .frame(minWidth: SettingsWindow.minimumSize.width, minHeight: SettingsWindow.minimumSize.height)
     }
 
     /// `List(selection:)` wants an optional and clears it on some deselect

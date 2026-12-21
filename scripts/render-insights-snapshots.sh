@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Renders the Settings → Insights pane offscreen (no window is shown, the
+# hotkey and microphone are never started) from synthetic demo data, at the
+# default and minimum Settings window sizes, light and dark, for each range.
+#
+#   scripts/render-insights-snapshots.sh [OUT_DIR]
+#
+# Uses a throwaway VOX_HOME, so your own sessions and stats are never read.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+OUT="${1:-$ROOT/.build/insights-snapshots}"
+SCRATCH="$(mktemp -d)"
+trap 'rm -rf "$SCRATCH"' EXIT
+
+swift build --package-path "$ROOT" --product VoxApp >/dev/null
+BIN="$(swift build --package-path "$ROOT" --show-bin-path)/VoxApp"
+
+mkdir -p "$SCRATCH/demo" "$SCRATCH/upgrade" "$OUT"
+VOX_HOME="$SCRATCH/demo" "$BIN" --render-insights-snapshots "$OUT" --seed-demo
+for range in today month all; do
+  VOX_HOME="$SCRATCH/demo" "$BIN" --render-insights-snapshots "$OUT" --range "$range"
+done
+# Just upgraded: every session backfilled from history, none with an app.
+VOX_HOME="$SCRATCH/upgrade" "$BIN" --render-insights-snapshots "$OUT/upgrade" --seed-legacy

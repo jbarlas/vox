@@ -25,6 +25,11 @@ final class InsightsModel: ObservableObject {
     @Published private(set) var report: InsightsReport
     @Published private(set) var todayReport: InsightsReport
     @Published private(set) var recent: [InsightsSessionItem] = []
+    /// The WPM chart for the selected range.
+    @Published private(set) var chart = InsightsChartSeries.empty
+    /// Sessions in the range with no app: recorded before app tracking
+    /// existed (backfilled), or started from the popover or CLI.
+    @Published private(set) var appless = InsightsAppCoverage()
     @Published private(set) var settings: InsightsConfig
     @Published private(set) var analysisLLM: LLMConfig
     @Published private(set) var activity: AnalysisActivity = .idle
@@ -175,6 +180,8 @@ final class InsightsModel: ObservableObject {
                 self.report = computed.report
                 self.todayReport = computed.today
                 self.recent = computed.recent
+                self.chart = computed.chart
+                self.appless = computed.appless
                 self.knownApps = computed.apps
             }
         }
@@ -184,6 +191,8 @@ final class InsightsModel: ObservableObject {
         var report: InsightsReport
         var today: InsightsReport
         var recent: [InsightsSessionItem]
+        var chart: InsightsChartSeries
+        var appless: InsightsAppCoverage
         var apps: [AppRef]
     }
 
@@ -207,7 +216,12 @@ final class InsightsModel: ObservableObject {
             guard let app = row.app, let id = app.bundleID, seen.insert(id.lowercased()).inserted else { return nil }
             return app
         }
-        return Computed(report: report, today: today, recent: recent, apps: apps)
+        return Computed(
+            report: report, today: today, recent: recent,
+            chart: InsightsAggregator.wpmSeries(rows, range: range, now: now, calendar: calendar),
+            appless: InsightsAppCoverage(inRange),
+            apps: apps
+        )
     }
 
     /// Search runs 250 ms after the last keystroke.
