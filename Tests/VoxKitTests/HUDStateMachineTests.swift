@@ -32,6 +32,28 @@ final class HUDStateMachineTests: XCTestCase {
         XCTAssertEqual(machine.phase, .hidden)
     }
 
+    func testLockedRecordingIsShownUntilTheNextDictation() {
+        var machine = HUDStateMachine()
+        machine.send(.began)
+        machine.send(.recordingStarted(at: t0))
+        XCTAssertFalse(machine.isLocked)
+        machine.send(.recordingLocked)
+        XCTAssertTrue(machine.isLocked)
+        XCTAssertEqual(machine.phase, .recording(since: t0), "locking doesn't restart the clock")
+        machine.send(.transcriptionStarted)
+        machine.send(.began)
+        XCTAssertFalse(machine.isLocked, "a new dictation starts unlocked")
+    }
+
+    func testLateLockAfterRecordingEndedIsIgnored() {
+        var machine = HUDStateMachine()
+        machine.send(.began)
+        machine.send(.recordingStarted(at: t0))
+        machine.send(.transcriptionStarted)
+        machine.send(.recordingLocked)
+        XCTAssertFalse(machine.isLocked)
+    }
+
     func testNonLLMModeSkipsTheRefiningPhase() {
         var machine = HUDStateMachine()
         machine.send(.began)

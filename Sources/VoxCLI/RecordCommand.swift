@@ -198,7 +198,10 @@ struct RecordRunner {
         let rendered = try router.deliver(
             result: result,
             destination: destination,
-            pretty: options.pretty
+            pretty: options.pretty,
+            restoreClipboard: config.output.restoresClipboardAfterPaste
+                ? .blocking(OutputRouter.ClipboardRestore.pasteSettleDelay)
+                : .never
         )
         if !quiet {
             if let modeError = result.modeError {

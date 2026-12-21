@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import VoxCore
 import VoxKit
 
 struct PopoverView: View {
@@ -24,6 +25,23 @@ struct PopoverView: View {
 
             if state.status == .recording {
                 LevelMeter(levelDB: state.inputLevelDB)
+            }
+
+            Picker("Output", selection: outputBinding) {
+                Text("Paste").tag(OutputConfig.Destination.autoPaste)
+                Text("Copy").tag(OutputConfig.Destination.clipboard)
+            }
+            .pickerStyle(.segmented)
+            .help("Paste into the frontmost app, or only copy to the clipboard")
+            if state.config.output.destination == .autoPaste, !OutputRouter.hasAccessibilityPermission {
+                HStack {
+                    Text("Pasting needs Accessibility access.")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                    Button("Grant…") { OutputRouter.promptForAccessibilityPermission() }
+                        .buttonStyle(.link)
+                        .font(.caption)
+                }
             }
 
             Picker("Mode", selection: modeBinding) {
@@ -81,6 +99,24 @@ struct PopoverView: View {
         case .processing: return "Transcribing…"
         case .failed(let message): return message
         }
+    }
+
+    /// Quick switch between the two everyday destinations. "Keep in
+    /// history" (and the CLI-only ones) show as neither selected; picking
+    /// one here replaces it.
+    private var outputBinding: Binding<OutputConfig.Destination> {
+        Binding(
+            get: {
+                switch state.config.output.destination {
+                case .autoPaste: return .autoPaste
+                case .clipboard, .json, .stdout: return .clipboard
+                case .none: return .none
+                }
+            },
+            set: { newValue in
+                state.save { $0.output.destination = newValue }
+            }
+        )
     }
 
     private var modeBinding: Binding<String> {

@@ -9,6 +9,20 @@ import VoxKit
 /// The `json` destination is the agent-facing one and is deliberately the only
 /// destination that requires no permissions and no GUI.
 public struct OutputRouter {
+    /// What to do with the clipboard contents an `autoPaste` replaced.
+    public enum ClipboardRestore: Sendable {
+        case never
+        /// Put them back after `delay` on the main queue (the app).
+        case afterDelay(TimeInterval)
+        /// Wait `delay`, then put them back before returning (the CLI, which
+        /// exits right after delivering).
+        case blocking(TimeInterval)
+
+        /// Long enough for the frontmost app to have read the pasteboard
+        /// for the synthetic ⌘V; restoring sooner can paste the old contents.
+        public static let pasteSettleDelay: TimeInterval = 0.5
+    }
+
     private let history: SessionHistory?
 
     public init(history: SessionHistory? = nil) {
@@ -19,7 +33,8 @@ public struct OutputRouter {
     public func deliver(
         result: RecordResult,
         destination: OutputConfig.Destination,
-        pretty: Bool = false
+        pretty: Bool = false,
+        restoreClipboard: ClipboardRestore = .never
     ) throws -> String? {
         if let history {
             // Best-effort: losing the session log must never fail a dictation.
@@ -31,8 +46,23 @@ public struct OutputRouter {
             try copyToClipboard(result.transcript)
             return nil
         case .autoPaste:
+            let previous = PasteboardSnapshot(NSPasteboard.general)
             try copyToClipboard(result.transcript)
+            let ours = NSPasteboard.general.changeCount
+            // On failure the transcript stays on the clipboard, which is the
+            // useful fallback, so nothing is restored.
             try OutputRouter.paste()
+            switch restoreClipboard {
+            case .never:
+                break
+            case .afterDelay(let delay):
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                    previous.restore(to: .general, ifChangeCountIs: ours)
+                }
+            case .blocking(let delay):
+                Thread.sleep(forTimeInterval: delay)
+                previous.restore(to: .general, ifChangeCountIs: ours)
+            }
             return nil
         case .stdout:
             return result.transcript
@@ -91,5 +121,36 @@ public struct OutputRouter {
     public static func promptForAccessibilityPermission() {
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true]
         _ = AXIsProcessTrustedWithOptions(options as CFDictionary)
+    }
+}
+
+/// Every item and type on a pasteboard, so it can be put back after Vox
+/// borrows the clipboard to paste a transcript.
+struct PasteboardSnapshot {
+    private let items: [[NSPasteboard.PasteboardType: Data]]
+
+    init(_ pasteboard: NSPasteboard) {
+        items = (pasteboard.pasteboardItems ?? []).map { item in
+            var types: [NSPasteboard.PasteboardType: Data] = [:]
+            for type in item.types {
+                if let data = item.data(forType: type) { types[type] = data }
+            }
+            return types
+        }
+    }
+
+    /// Only if nothing else has written to the pasteboard since Vox did
+    /// (`changeCount` still matches): never clobber something the user
+    /// copied in the meantime.
+    func restore(to pasteboard: NSPasteboard, ifChangeCountIs expected: Int) {
+        guard pasteboard.changeCount == expected else { return }
+        pasteboard.clearContents()
+        guard !items.isEmpty else { return }
+        let restored = items.map { types -> NSPasteboardItem in
+            let item = NSPasteboardItem()
+            for (type, data) in types { item.setData(data, forType: type) }
+            return item
+        }
+        pasteboard.writeObjects(restored)
     }
 }

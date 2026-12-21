@@ -105,9 +105,13 @@ private struct GeneralSettings: View {
                     HotkeyRecorderButton(state: state)
                 }
                 Picker("Activation", selection: activationBinding) {
+                    Text("Hold, or double-tap to lock").tag(HotkeyConfig.Activation.holdOrDoubleTap)
                     Text("Press and hold").tag(HotkeyConfig.Activation.pressAndHold)
                     Text("Toggle").tag(HotkeyConfig.Activation.toggle)
                 }
+                Text(activationHelp)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
 
             MicrophoneSection(state: state)
@@ -201,6 +205,19 @@ private struct GeneralSettings: View {
 
     private var activationBinding: Binding<HotkeyConfig.Activation> {
         binding(\.hotkey.activation)
+    }
+
+    private var activationHelp: String {
+        switch state.config.hotkey.activation {
+        case .holdOrDoubleTap:
+            return "Hold the shortcut while you talk and let go to transcribe. "
+                + "Double-tap it to keep recording hands-free (a lock shows in the HUD); "
+                + "press it again to stop."
+        case .pressAndHold:
+            return "Records only while the shortcut is held."
+        case .toggle:
+            return "Press once to start, again to stop."
+        }
     }
 
     private var silenceEnabledBinding: Binding<Bool> {
@@ -896,10 +913,17 @@ private struct OutputSettings: View {
     var body: some View {
         Form {
             Section("Destination") {
-                Picker("Deliver transcript to", selection: destinationBinding) {
-                    Text("Clipboard").tag(OutputConfig.Destination.clipboard)
-                    Text("Paste into frontmost app").tag(OutputConfig.Destination.autoPaste)
-                    Text("Nowhere (history only)").tag(OutputConfig.Destination.none)
+                Picker("After dictating", selection: destinationBinding) {
+                    Text("Paste").tag(OutputConfig.Destination.autoPaste)
+                    Text("Copy").tag(OutputConfig.Destination.clipboard)
+                    Text("Keep in history").tag(OutputConfig.Destination.none)
+                }
+                .pickerStyle(.segmented)
+                Text(destinationHelp)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if state.config.output.destination == .autoPaste {
+                    Toggle("Restore my previous clipboard after pasting", isOn: restoreClipboardBinding)
                 }
                 if state.config.output.destination == .autoPaste,
                     !OutputRouter.hasAccessibilityPermission
@@ -951,6 +975,23 @@ private struct OutputSettings: View {
             },
             set: { newValue in
                 state.save { $0.output.destination = newValue }
+            }
+        )
+    }
+
+    private var destinationHelp: String {
+        switch destinationBinding.wrappedValue {
+        case .autoPaste: return "Types the transcript into the app you're in (⌘V). Needs Accessibility access."
+        case .none: return "Saved to the session history only; the clipboard isn't touched."
+        default: return "Copies the transcript to the clipboard for you to paste."
+        }
+    }
+
+    private var restoreClipboardBinding: Binding<Bool> {
+        Binding(
+            get: { state.config.output.restoresClipboardAfterPaste },
+            set: { newValue in
+                state.save { $0.output.restoreClipboardAfterPaste = newValue }
             }
         )
     }

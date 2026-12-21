@@ -225,11 +225,21 @@ public struct FeedbackConfig: Codable, Sendable, Equatable {
 }
 
 public struct HotkeyConfig: Codable, Sendable, Equatable {
-    public enum Activation: String, Codable, Sendable {
+    public enum Activation: String, Codable, Sendable, CaseIterable {
         /// Records while the chord is held, transcribes on release.
         case pressAndHold
         /// First press starts, second press stops.
         case toggle
+        /// Hold to talk, or double-tap to record hands-free until the next
+        /// press (see `HotkeyActivationMachine`).
+        case holdOrDoubleTap
+
+        /// An activation this build doesn't know (written by a newer Vox)
+        /// decodes as `.pressAndHold` instead of failing the whole config.
+        public init(from decoder: Decoder) throws {
+            let raw = try decoder.singleValueContainer().decode(String.self)
+            self = Activation(rawValue: raw) ?? .pressAndHold
+        }
     }
 
     /// Carbon/`CGKeyCode` virtual key code. 49 is Space.
@@ -252,13 +262,15 @@ public struct HotkeyConfig: Codable, Sendable, Equatable {
         self.enabled = enabled
     }
 
-    /// Control+Option+Space, press-and-hold: not claimed by macOS or common
-    /// editors, and holding matches how dictation is actually used
-    /// mid-thought.
+    /// Control+Option+Space, hold or double-tap: not claimed by macOS or
+    /// common editors, and holding matches how dictation is actually used
+    /// mid-thought. Only new configs get this default — `activation` is
+    /// always written to `config.json`, so an existing file keeps whatever
+    /// it already says.
     public static let `default` = HotkeyConfig(
         keyCode: 49,
         modifiers: ["control", "option"],
-        activation: .pressAndHold
+        activation: .holdOrDoubleTap
     )
 
     public func validate() throws {
@@ -351,15 +363,22 @@ public struct OutputConfig: Codable, Sendable, Equatable {
     /// Oldest entries are dropped past this count. `nil` keeps every entry
     /// forever (useful for building a correction/training dataset later).
     public var sessionHistoryLimit: Int?
+    /// With `autoPaste`, put back whatever was on the clipboard before the
+    /// transcript was pasted. `nil` means on.
+    public var restoreClipboardAfterPaste: Bool?
+
+    public var restoresClipboardAfterPaste: Bool { restoreClipboardAfterPaste ?? true }
 
     public init(
         destination: Destination = .clipboard,
         keepSessionHistory: Bool = true,
-        sessionHistoryLimit: Int? = 50
+        sessionHistoryLimit: Int? = 50,
+        restoreClipboardAfterPaste: Bool? = nil
     ) {
         self.destination = destination
         self.keepSessionHistory = keepSessionHistory
         self.sessionHistoryLimit = sessionHistoryLimit
+        self.restoreClipboardAfterPaste = restoreClipboardAfterPaste
     }
 
     public static let `default` = OutputConfig()

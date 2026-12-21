@@ -47,6 +47,8 @@ public final class DictationPipeline {
     /// Set by a stop that arrives before the microphone is open — a
     /// press-and-hold release during model loading, typically.
     private let stopRequested = Flag()
+    /// Set by `cancelRecording()`: whatever was captured is thrown away.
+    private let cancelRequested = Flag()
 
     public init(
         config: VoxConfig,
@@ -68,6 +70,14 @@ public final class DictationPipeline {
     public func stopRecording() {
         stopRequested.set()
         capture.stop()
+    }
+
+    /// Stops an in-flight recording and discards it: `run` throws
+    /// `.cancelled` instead of transcribing. An accidental single tap of a
+    /// hold-or-double-tap hotkey ends up here.
+    public func cancelRecording() {
+        cancelRequested.set()
+        stopRecording()
     }
 
     public var isRecording: Bool { capture.isRecording }
@@ -119,6 +129,9 @@ public final class DictationPipeline {
                 }
             }
             timings.recordingMs = Self.elapsedMs(since: clock)
+            guard !cancelRequested.isSet else {
+                throw VoxError(code: .cancelled, message: "Recording was cancelled")
+            }
             audio = output.audio
             stopReason = output.stopReason
         }

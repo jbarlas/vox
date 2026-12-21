@@ -108,8 +108,13 @@ recording limits, vocabulary, modes, output, and feedback. Settings → Modes
 creates, renames, edits, and deletes modes; a new mode starts from a prompt
 skeleton that already has the `<transcript>` framing described under [Modes](#modes).
 
-Default hotkey is **⌃⌥Space**, press-and-hold (switchable to toggle in
-Settings). Settings → General has a "Record new shortcut…" button that
+Default hotkey is **⌃⌥Space**. In the default activation, *Hold, or
+double-tap to lock*, holding it is push-to-talk (release to transcribe), and
+double-tapping it within ~300 ms records hands-free (a lock shows in the HUD)
+until the next press; a single quick tap is discarded. Settings → General can
+switch to plain press-and-hold or toggle (`vox config set hotkey.activation
+holdOrDoubleTap|pressAndHold|toggle`); configs written before this mode
+existed keep the activation they already had. Settings → General has a "Record new shortcut…" button that
 captures the next chord you press (must include at least one modifier); the
 same key/modifiers are settable directly with `vox config set hotkey.key_code`
 and `vox config set hotkey.modifiers`. It is registered through Carbon's
@@ -224,7 +229,10 @@ every key.
 
 Notable keys: `model`, `default_mode`, `language`, `vocab`, `hotkey.*`,
 `recording.max_duration_seconds`, `recording.silence_timeout_seconds`,
-`recording.silence_threshold_db`, `output.destination`,
+`recording.silence_threshold_db`, `output.destination` (the popover has a
+Paste/Copy switch for it), `output.restore_clipboard_after_paste` (default
+`true`: after an auto-paste, the clipboard is put back as it was, unless
+something else was copied in the meantime),
 `output.session_history_limit` (`null`/`off` keeps every entry forever),
 `feedback.*`, `llm.provider`, `llm.base_url`, `llm.model`, `llm.api_key_env_var`,
 `llm.max_output_tokens` (`null` by default, which omits the cap entirely).
