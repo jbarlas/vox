@@ -1,15 +1,37 @@
 #!/usr/bin/env bash
 # Signs dist/Vox.app (or $VOX_APP_BUNDLE) (and the CLI, if built).
 #
-# Ad-hoc signs by default; changed ad-hoc builds can lose privacy grants.
-# Use CODE_SIGN_IDENTITY for a reusable local signing certificate, or
-# DEVELOPER_ID for a distributable, notarizable build.
+# Identity, in order: DEVELOPER_ID (distributable, notarizable),
+# CODE_SIGN_IDENTITY, the "Vox Local Signing" identity if it is in the
+# keychain (scripts/create-signing-cert.sh), otherwise ad-hoc. Changed ad-hoc
+# builds can lose privacy grants.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP="${VOX_APP_BUNDLE:-$ROOT/dist/Vox.app}"
 ENTITLEMENTS="$ROOT/Resources/Vox.entitlements"
-IDENTITY="${DEVELOPER_ID:-${CODE_SIGN_IDENTITY:--}}"
+# The self-signed identity scripts/create-signing-cert.sh makes. Overridable
+# (e.g. set to an empty string to force ad-hoc signing).
+LOCAL_IDENTITY="${VOX_LOCAL_SIGNING_IDENTITY-Vox Local Signing}"
+
+# Without DEVELOPER_ID or CODE_SIGN_IDENTITY, prefer the local signing
+# identity when the keychain has one: a stable identity keeps Microphone and
+# Accessibility grants across rebuilds and `vox update`, where ad-hoc
+# signing loses them. `find-identity` without -v, because a self-signed
+# certificate is listed as untrusted yet codesign can still use it.
+has_identity() {
+  [[ -n "$1" ]] && security find-identity -p codesigning 2>/dev/null | grep -Fq "\"$1\""
+}
+
+if [[ -n "${DEVELOPER_ID:-}" ]]; then
+  IDENTITY="$DEVELOPER_ID"
+elif [[ -n "${CODE_SIGN_IDENTITY:-}" ]]; then
+  IDENTITY="$CODE_SIGN_IDENTITY"
+elif has_identity "$LOCAL_IDENTITY"; then
+  IDENTITY="$LOCAL_IDENTITY"
+else
+  IDENTITY="-"
+fi
 
 if [[ ! -d "$APP" ]]; then
   echo "error: $APP not found. Run: make app" >&2

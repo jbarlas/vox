@@ -45,10 +45,32 @@ vox models download large-v3-turbo     # fetch another one
 vox models set large-v3-turbo          # and use it (also in Settings → General)
 ```
 
-`make sign` ad-hoc signs the app by default. For repeated local builds, set
-`CODE_SIGN_IDENTITY` to a reusable code-signing certificate in your keychain;
-for a distributable build, set `DEVELOPER_ID` and use `make notarize` to submit
-it to Apple. All three targets accept `APP_BUNDLE=/path/to/Vox.app`.
+`make sign` (run by `make app` and `vox update`) chooses a signing identity in
+this order: `DEVELOPER_ID` for a distributable build (then `make notarize` to
+submit it to Apple), then `CODE_SIGN_IDENTITY`, then a keychain identity named
+**Vox Local Signing** if one exists, and otherwise ad-hoc. All three targets
+accept `APP_BUNDLE=/path/to/Vox.app`.
+
+#### A local signing identity (recommended)
+
+Ad-hoc signatures change with every build, and macOS ties Microphone and
+Accessibility grants to the signature, so each rebuild or update can drop
+them. A self-signed certificate gives every build the same identity:
+
+```bash
+scripts/create-signing-cert.sh     # creates "Vox Local Signing" in the login keychain
+```
+
+The script uses `openssl` to make a self-signed certificate with the
+code-signing extended key usage. It imports it with `security import … -T
+/usr/bin/codesign`, so `codesign` can use the key without a prompt. Everything
+is local. `security find-identity` lists it as `CSSMERR_TP_NOT_TRUSTED`; that's
+expected for a self-signed certificate and doesn't stop `codesign` from using
+it. From then on `make app` and `vox update` sign with it automatically, with
+no environment variable. The first build signed with it changes the app's
+identity, so run `vox update --allow-permission-reset` once and grant the
+permissions again. Set `VOX_LOCAL_SIGNING_IDENTITY` to use a different name,
+or to an empty string to force ad-hoc signing.
 `make brew-formula` writes a build-from-source formula to `dist/vox.rb` for a tap.
 
 The bundle also carries the CLI at `Vox.app/Contents/MacOS/vox-cli`, so an
@@ -93,7 +115,9 @@ ID, set `DEVELOPER_ID` to that identity so the update signs with it too.
 App permissions depend on code-signing identity. Changed ad-hoc builds can
 lose Microphone and Accessibility grants, so the updater refuses to replace
 an app unless the old and new signing requirements are compatible. Reuse the
-same `CODE_SIGN_IDENTITY` or `DEVELOPER_ID` on every update. To migrate from
+same identity on every update: the "Vox Local Signing" identity from
+`scripts/create-signing-cert.sh` (used automatically), `CODE_SIGN_IDENTITY`, or
+`DEVELOPER_ID`. To migrate from
 ad-hoc signing to a certificate, or intentionally keep using ad-hoc builds,
 run `vox update --allow-permission-reset`, then grant Microphone and
 Accessibility access again in System Settings → Privacy & Security (remove
