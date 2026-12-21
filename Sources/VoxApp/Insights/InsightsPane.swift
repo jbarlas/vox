@@ -11,6 +11,7 @@ struct InsightsPane: View {
     var body: some View {
         if showingPrivacy {
             InsightsPrivacyView(model: model, onBack: { showingPrivacy = false })
+                .padding(16)
         } else {
             InsightsDashboard(model: model, onPrivacy: { showingPrivacy = true })
         }
@@ -21,12 +22,22 @@ struct InsightsDashboard: View {
     @ObservedObject var model: InsightsModel
     let onPrivacy: () -> Void
     @State private var showingTypingSheet = false
+    /// Width of the content column, measured, to pick a layout.
+    @State private var contentWidth: CGFloat = 640
 
     private var report: InsightsReport { model.report }
+    static let spacing: CGFloat = 12
+    /// Four stat cards in one row from here; two by two below.
+    static let fourAcrossWidth: CGFloat = 560
+    /// Apps and Topics side by side from here; stacked below.
+    static let twoColumnWidth: CGFloat = 500
 
     var body: some View {
+        // The scroll view runs edge to edge (Settings adds no padding around
+        // this pane), so content scrolls under the window edge instead of
+        // being clipped 16 pt short of it, and ends with real bottom padding.
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: Self.spacing) {
                 header
                 if !model.settings.isEnabled {
                     InsightsCard {
@@ -35,17 +46,27 @@ struct InsightsDashboard: View {
                     }
                 }
                 statCards
-                HStack(alignment: .top, spacing: 14) {
-                    wpmChart.frame(maxWidth: .infinity)
-                    appsCard.frame(width: 240)
+                wpmChart
+                if contentWidth >= Self.twoColumnWidth {
+                    EqualHeightRow {
+                        appsCard
+                        topicsCard
+                    }
+                } else {
+                    appsCard
+                    topicsCard
                 }
-                HStack(alignment: .top, spacing: 14) {
-                    topicsCard.frame(width: 240)
-                    recentCard.frame(maxWidth: .infinity)
-                }
+                recentCard
                 footer
             }
-            .padding(.bottom, 8)
+            .background(GeometryReader { geometry in
+                Color.clear
+                    .onAppear { contentWidth = geometry.size.width }
+                    .onChange(of: geometry.size.width) { contentWidth = $0 }
+            })
+            .padding(.horizontal, 16)
+            .padding(.top, 16)
+            .padding(.bottom, 28)
         }
         .sheet(isPresented: $showingTypingSheet) {
             TypingSpeedSheet(model: model, isPresented: $showingTypingSheet)
@@ -53,9 +74,9 @@ struct InsightsDashboard: View {
     }
 
     private var header: some View {
-        HStack {
+        HStack(alignment: .center) {
             Text("Insights").font(.title2.bold())
-            Spacer()
+            Spacer(minLength: 12)
             Picker("Range", selection: $model.range) {
                 ForEach([InsightsRange.today, .week, .month, .all]) { range in
                     Text(range.title).tag(range)
@@ -63,60 +84,103 @@ struct InsightsDashboard: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .frame(width: 300)
+            .fixedSize()
         }
     }
 
     // MARK: Stat cards
 
+    /// Four in a row when they fit at a readable width, otherwise two by two.
+    /// Every card has the same height (the tallest one's) and top edge.
+    @ViewBuilder
     private var statCards: some View {
-        HStack(spacing: 14) {
-            StatCard(
-                title: "Words dictated",
-                value: InsightsFormat.number(report.totals.words),
-                unit: nil,
-                caption: wordsCaption
-            )
-            StatCard(
-                title: "Average speed",
-                value: report.totals.avgWpm.map { InsightsFormat.number(Int($0.rounded())) } ?? "–",
-                unit: "WPM",
-                caption: typingCaption,
-                action: ("Typing speed…", { showingTypingSheet = true })
-            )
-            StatCard(
-                title: "Filler words",
-                value: InsightsFormat.number(report.totals.fillers),
-                unit: nil,
-                caption: fillerCaption
-            )
-            StatCard(
-                title: "Streak",
-                value: "\(report.streak.current)",
-                unit: report.streak.current == 1 ? "day" : "days",
-                caption: "Best: \(report.streak.best) \(report.streak.best == 1 ? "day" : "days")"
-            )
+        if contentWidth >= Self.fourAcrossWidth {
+            EqualHeightRow {
+                wordsCard
+                speedCard
+                fillerCard
+                streakCard
+            }
+        } else {
+            VStack(spacing: Self.spacing) {
+                EqualHeightRow {
+                    wordsCard
+                    speedCard
+                }
+                EqualHeightRow {
+                    fillerCard
+                    streakCard
+                }
+            }
         }
     }
 
-    private var wordsCaption: String {
-        var caption = "\(InsightsFormat.number(report.totals.sessions)) sessions"
-        if let previous = report.previousTotals, previous.words > 0 {
-            let change = Double(report.totals.words - previous.words) / Double(previous.words) * 100
-            caption += String(format: " · %@%.0f%% vs previous", change >= 0 ? "▲ " : "▼ ", abs(change))
+    private var wordsCard: some View {
+        StatCard(title: "Words dictated", value: InsightsFormat.number(report.totals.words), unit: nil) {
+            Text(InsightsFormat.count(report.totals.sessions, "session"))
+            if let change = changeLine { Text(change) }
         }
-        return caption
+    }
+
+    private var speedCard: some View {
+        StatCard(
+            title: "Average speed",
+            value: report.totals.avgWpm.map { InsightsFormat.number(Int($0.rounded())) } ?? "–",
+            unit: "WPM"
+        ) {
+            Text(typingCaption)
+            Button(typingLink) { showingTypingSheet = true }
+                .buttonStyle(.link)
+                .foregroundStyle(Color.accentColor)
+                .help("Set your own typing speed, or take a quick typing test")
+        }
+    }
+
+    private var fillerCard: some View {
+        StatCard(title: "Filler words", value: InsightsFormat.number(report.totals.fillers), unit: nil) {
+            Text(fillerCaption)
+        }
+    }
+
+    private var streakCard: some View {
+        StatCard(
+            title: "Streak",
+            value: "\(report.streak.current)",
+            unit: report.streak.current == 1 ? "day" : "days"
+        ) {
+            Text("Best: \(InsightsFormat.count(report.streak.best, "day"))")
+        }
+    }
+
+    private var changeLine: String? {
+        guard report.totals.sessions > 0, let previous = report.previousTotals, previous.words > 0 else { return nil }
+        let change = Double(report.totals.words - previous.words) / Double(previous.words) * 100
+        return String(format: "%@%.0f%% vs previous %@", change >= 0 ? "▲ " : "▼ ", abs(change), previousLabel)
+    }
+
+    private var previousLabel: String {
+        switch report.range {
+        case .today: return "day"
+        case .week: return "week"
+        case .month: return "30 days"
+        case .year: return "year"
+        case .all: return "period"
+        }
     }
 
     private var typingCaption: String {
         let typing = report.typing
-        let label = typing.isAverage ? "average typing (\(typing.typingWpm) WPM)" : "your typing (\(typing.typingWpm) WPM)"
-        guard let ratio = typing.ratio else { return "vs \(label)" }
-        return String(format: "≈ %.1f× %@", ratio, label)
+        guard let ratio = typing.ratio else { return typing.isAverage ? "vs average typing" : "vs your typing" }
+        return String(format: "≈ %.1f× %@", ratio, typing.isAverage ? "average typing" : "your typing")
+    }
+
+    private var typingLink: String {
+        let typing = report.typing
+        return typing.isAverage ? "Typing: \(typing.typingWpm) WPM avg…" : "Typing: \(typing.typingWpm) WPM…"
     }
 
     private var fillerCaption: String {
-        guard report.totals.rawWords > 0 else { return "found in raw transcripts" }
+        guard report.totals.rawWords > 0 else { return "in raw transcripts" }
         let share = Double(report.totals.fillers) / Double(report.totals.rawWords) * 100
         return String(format: "%.1f%% of raw words", share)
     }
@@ -124,75 +188,74 @@ struct InsightsDashboard: View {
     // MARK: Chart
 
     private var wpmChart: some View {
-        InsightsCard {
-            HStack {
+        let series = model.chart
+        return InsightsCard {
+            HStack(alignment: .firstTextBaseline) {
                 Text("Words per minute").font(.headline)
                 Spacer()
-                Text("last 30 days").font(.caption).foregroundStyle(.secondary)
+                Text(chartCaption(series)).font(.caption).foregroundStyle(.secondary)
             }
-            let points = report.daily.compactMap { point -> (Date, Double)? in
-                guard let wpm = point.wpm, let date = InsightsFormat.day(point.date) else { return nil }
-                return (date, wpm)
-            }
-            if points.isEmpty {
-                Text("No dictations long enough to measure yet.")
+            if series.points.isEmpty {
+                Text("No dictations long enough to measure in this range.")
                     .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, minHeight: 160)
+                    .frame(maxWidth: .infinity, minHeight: 150)
             } else {
-                Chart {
-                    ForEach(points, id: \.0) { point in
-                        AreaMark(x: .value("Day", point.0, unit: .day), y: .value("WPM", point.1))
-                            .foregroundStyle(Color.accentColor.opacity(0.12))
-                        LineMark(x: .value("Day", point.0, unit: .day), y: .value("WPM", point.1))
-                            .foregroundStyle(Color.accentColor)
-                    }
-                    if let average = report.allTime.avgWpm {
-                        RuleMark(y: .value("Average", average))
-                            .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                            .foregroundStyle(.secondary)
-                            .annotation(position: .top, alignment: .trailing) {
-                                Text("avg \(Int(average.rounded()))").font(.caption2).foregroundStyle(.secondary)
-                            }
-                    }
-                }
-                .frame(height: 170)
+                WPMChart(series: series).frame(height: 160)
             }
         }
+    }
+
+    private func chartCaption(_ series: InsightsChartSeries) -> String {
+        guard let average = series.average else { return series.caption }
+        return "avg \(Int(average.rounded())) · \(series.caption)"
     }
 
     // MARK: Apps
 
     private var appsCard: some View {
         InsightsCard {
-            HStack {
-                Text("Where you dictate").font(.headline)
-                Spacer()
-                Text("sessions").font(.caption).foregroundStyle(.secondary)
-            }
-            if report.topApps.isEmpty {
-                Text(model.settings.recordsApp ? "No app recorded yet. Popover dictations have no app." : "App recording is off.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+            CardHeader(title: "Where you dictate", trailing: "share of sessions")
+            if !model.settings.recordsApp {
+                Text("App recording is off (Privacy & data).")
+                    .font(.callout).foregroundStyle(.secondary)
+            } else if report.topApps.isEmpty {
+                Text(noAppsText).font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             ForEach(report.topApps) { app in
                 ShareRow(label: app.name, fraction: app.share, trailing: InsightsFormat.percent(app.share))
             }
+            if !report.topApps.isEmpty, model.appless.backfilled > 0 {
+                Text("\(InsightsFormat.count(model.appless.backfilled, "earlier session")) from before app tracking not counted")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
+    }
+
+    private var noAppsText: String {
+        if model.appless.onlyPredatesTracking {
+            return "App tracking starts with this version. Sessions recorded before it have no app; "
+                + "the next hotkey dictation will show here."
+        }
+        if model.appless.otherwise > 0 {
+            return "No app for these sessions. Popover and command-line dictations aren't tied to an app."
+        }
+        return "No dictations in this range."
     }
 
     // MARK: Topics
 
     private var topicsCard: some View {
         InsightsCard {
-            HStack {
-                Text("Top topics").font(.headline)
-                Spacer()
-                Text("LLM").font(.caption).foregroundStyle(.secondary)
-            }
+            CardHeader(title: "Top topics", trailing: "LLM")
             if !model.settings.analysisEnabled && report.topTopics.isEmpty {
                 Text("Topics come from the optional LLM analysis, which is off. Turn it on in Privacy & data.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if report.topTopics.isEmpty {
+                Text("No topics yet in this range.").font(.callout).foregroundStyle(.secondary)
             }
             let maxCount = report.topTopics.map(\.sessions).max() ?? 1
             ForEach(report.topTopics) { topic in
@@ -202,9 +265,11 @@ struct InsightsDashboard: View {
                     trailing: "\(topic.sessions)"
                 )
             }
+            Spacer(minLength: 0)
             Text(analysisLine).font(.caption).foregroundStyle(.secondary)
             if let accuracy = accuracyLine {
                 Text(accuracy).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -231,55 +296,158 @@ struct InsightsDashboard: View {
 
     // MARK: Recent sessions
 
+    /// Topic/summary column and ✓/✗ only matter once there is analysis.
+    private var showsAnalysis: Bool {
+        model.settings.analysisEnabled || model.recent.contains { $0.analysis?.status == .analyzed }
+    }
+
     private var recentCard: some View {
         InsightsCard {
-            HStack {
-                Text("Recent sessions").font(.headline)
-                Spacer()
-                TextField("Search topics and summaries", text: $model.searchQuery)
+            HStack(spacing: 12) {
+                Text("Recent sessions").font(.headline).lineLimit(1).fixedSize()
+                Spacer(minLength: 0)
+                TextField(showsAnalysis ? "Search apps, topics, summaries" : "Search apps", text: $model.searchQuery)
                     .textFieldStyle(.roundedBorder)
-                    .frame(width: 200)
+                    .frame(minWidth: 120, maxWidth: 220)
                     .onChange(of: model.searchQuery) { _ in model.searchChanged() }
             }
-            Text("Summaries are one-line LLM descriptions, so you can scan and search past dictations without storing the transcript here. Mark ✓/✗ to check how well the model does.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            if showsAnalysis {
+                Text("Each summary is a one-line LLM description, so past dictations can be scanned and searched without keeping the transcript here. Mark ✓ or ✗ to check how well the model does.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if model.recent.isEmpty {
                 Text(model.searchQuery.isEmpty ? "No dictations in this range." : "No matches.")
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 8)
-            }
-            LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(model.recent.prefix(50)) { item in
-                    RecentSessionRow(item: item, model: model)
-                    Divider()
+            } else {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(model.recent.prefix(50)) { item in
+                        RecentSessionRow(item: item, model: model, showsAnalysis: showsAnalysis)
+                        Divider()
+                    }
                 }
             }
-            HStack {
-                if model.isAnalyzing {
-                    ProgressView().controlSize(.small)
-                    Button("Stop") { model.cancelAnalysis() }
-                } else {
-                    Button("Re-analyze listed") { model.reanalyzeListed() }
-                        .help("Runs the LLM pass again over up to 25 of the sessions listed, so you can spot-check the results.")
+            if showsAnalysis {
+                HStack {
+                    if model.isAnalyzing {
+                        ProgressView().controlSize(.small)
+                        Button("Stop") { model.cancelAnalysis() }
+                    } else {
+                        Button("Re-analyze listed") { model.reanalyzeListed() }
+                            .help("Runs the LLM pass again over up to 25 of the sessions listed, so you can spot-check the results.")
+                    }
+                    Spacer()
                 }
-                Spacer()
+                .font(.caption)
             }
-            .font(.caption)
         }
     }
 
     private var footer: some View {
-        HStack {
-            Label("Stored only on this Mac · no transcript text in stats", systemImage: "lock.fill")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Spacer()
+        ViewThatFits(in: .horizontal) {
+            HStack {
+                footerNote
+                Spacer()
+                footerLinks
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                footerNote
+                footerLinks
+            }
+        }
+    }
+
+    private var footerNote: some View {
+        Label("Stored only on this Mac · no transcript text in stats", systemImage: "lock.fill")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+    }
+
+    private var footerLinks: some View {
+        HStack(spacing: 12) {
             if let message = model.statusMessage {
                 Text(message).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Button("Privacy & data…", action: onPrivacy).buttonStyle(.link)
             Button("Export JSON…") { model.exportJSON() }.buttonStyle(.link)
+        }
+        .fixedSize()
+    }
+}
+
+/// A row of equal-width cards that all take the height of the tallest one,
+/// top-aligned.
+private struct EqualHeightRow<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        HStack(alignment: .top, spacing: InsightsDashboard.spacing) {
+            content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+private struct CardHeader: View {
+    let title: String
+    let trailing: String
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title).font(.headline).lineLimit(1)
+            Spacer(minLength: 8)
+            Text(trailing).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        }
+    }
+}
+
+private struct WPMChart: View {
+    let series: InsightsChartSeries
+
+    var body: some View {
+        Chart {
+            ForEach(series.points) { point in
+                // One series per run of consecutive days (or weeks): an empty
+                // day breaks the line instead of being bridged.
+                let run = "run \(point.segment)"
+                if series.bucket != .session {
+                    AreaMark(x: .value("Day", point.date), y: .value("WPM", point.wpm), series: .value("Run", run), stacking: .unstacked)
+                        .foregroundStyle(Color.accentColor.opacity(0.12))
+                        .interpolationMethod(.monotone)
+                }
+                LineMark(x: .value("Day", point.date), y: .value("WPM", point.wpm), series: .value("Run", run))
+                    .foregroundStyle(Color.accentColor)
+                    .interpolationMethod(.monotone)
+                // Every point is marked, so a day standing alone between gaps
+                // still shows.
+                PointMark(x: .value("Day", point.date), y: .value("WPM", point.wpm))
+                    .foregroundStyle(Color.accentColor)
+                    .symbolSize(series.bucket == .session ? 24 : 14)
+            }
+            // Average for the selected range; its value is in the header, so
+            // no label sits on top of the line.
+            if let average = series.average {
+                RuleMark(y: .value("Average", average))
+                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .chartXScale(domain: series.start...series.end)
+        .chartXAxis {
+            AxisMarks(values: series.axisTicks()) { _ in
+                AxisGridLine()
+                AxisValueLabel(format: tickFormat, anchor: .topLeading)
+            }
+        }
+    }
+
+    private var tickFormat: Date.FormatStyle {
+        switch series.bucket {
+        case .session: return .dateTime.hour().minute()
+        case .day, .week: return .dateTime.month(.abbreviated).day()
         }
     }
 }
@@ -287,34 +455,42 @@ struct InsightsDashboard: View {
 private struct RecentSessionRow: View {
     let item: InsightsSessionItem
     @ObservedObject var model: InsightsModel
+    let showsAnalysis: Bool
 
+    /// One line: time · words · WPM · app · topic and summary.
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(InsightsFormat.time(item.row.startedAt)).monospacedDigit()
-                Text(item.row.app?.name ?? sourceLabel).foregroundStyle(.secondary)
+        HStack(spacing: 12) {
+            Text(InsightsFormat.time(item.row.startedAt))
+                .monospacedDigit()
+                .lineLimit(1)
+                .frame(width: 136, alignment: .leading)
+            Text(InsightsFormat.count(item.row.words ?? 0, "word"))
+                .monospacedDigit()
+                .lineLimit(1)
+                .frame(width: 72, alignment: .trailing)
+            Text(item.wpm.map { "\(Int($0.rounded())) WPM" } ?? "–")
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .frame(width: 64, alignment: .trailing)
+            Text(appLabel)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .frame(minWidth: 60, maxWidth: showsAnalysis ? 120 : .infinity, alignment: .leading)
+            if showsAnalysis {
+                analysisContent.frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(width: 110, alignment: .leading)
-            VStack(alignment: .trailing, spacing: 2) {
-                Text("\(item.row.words ?? 0) w").monospacedDigit()
-                Text(item.wpm.map { "\(Int($0.rounded())) wpm" } ?? "–").foregroundStyle(.secondary).monospacedDigit()
-            }
-            .frame(width: 64, alignment: .trailing)
-            VStack(alignment: .leading, spacing: 4) {
-                analysisContent
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .font(.callout)
-        .padding(.vertical, 6)
+        .padding(.vertical, 5)
     }
 
-    private var sourceLabel: String {
+    private var appLabel: String {
+        if let name = item.row.app?.name { return name }
         switch item.row.source {
         case .popover?: return "Popover"
-        case .cli?: return "CLI"
-        case .backfill?: return "Earlier"
-        default: return "—"
+        case .cli?: return "Command line"
+        default: return ""
         }
     }
 
@@ -323,23 +499,26 @@ private struct RecentSessionRow: View {
         switch item.analysis?.status {
         case .analyzed?:
             HStack(spacing: 6) {
-                Text(item.analysis?.topic ?? "")
-                    .font(.caption)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Capsule().fill(Color.secondary.opacity(0.15)))
-                VerdictButtons(verdict: item.analysis?.topicVerdict, label: "topic") { model.mark(item.id, topic: .some($0)) }
-            }
-            if let summary = item.analysis?.summary {
-                HStack(alignment: .top, spacing: 6) {
-                    Text(summary).fixedSize(horizontal: false, vertical: true)
+                if let topic = item.analysis?.topic, !topic.isEmpty {
+                    Text(topic)
+                        .font(.caption)
+                        .lineLimit(1)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Color.secondary.opacity(0.15)))
+                        .fixedSize()
+                    VerdictButtons(verdict: item.analysis?.topicVerdict, label: "topic") { model.mark(item.id, topic: .some($0)) }
+                }
+                if let summary = item.analysis?.summary {
+                    Text(summary).lineLimit(1).truncationMode(.tail).help(summary)
                     VerdictButtons(verdict: item.analysis?.summaryVerdict, label: "summary") { model.mark(item.id, summary: .some($0)) }
                 }
             }
         case .failed?:
-            Text("Analysis failed: \(item.analysis?.error ?? "unknown")").font(.caption).foregroundStyle(.secondary)
+            Text("Analysis failed").font(.caption).foregroundStyle(.secondary)
+                .help(item.analysis?.error ?? "unknown error")
         case .skipped?:
-            Text("Not analyzed: transcript no longer in history").font(.caption).foregroundStyle(.secondary)
+            Text("Not analyzed: no longer in history").font(.caption).foregroundStyle(.secondary).lineLimit(1)
         case .retry?, nil:
             Text(model.settings.analysisEnabled ? "Not analyzed yet" : "").font(.caption).foregroundStyle(.secondary)
         }
@@ -377,30 +556,36 @@ struct InsightsCard<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) { content }
             .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .controlBackgroundColor)))
             .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.secondary.opacity(0.2)))
     }
 }
 
-private struct StatCard: View {
+/// Title, big number, then up to two caption lines (text or a link). The
+/// card's height comes from its row (`EqualHeightRow`), so a card with an
+/// extra line doesn't stand taller than its neighbours.
+private struct StatCard<Caption: View>: View {
     let title: String
     let value: String
     let unit: String?
-    let caption: String
-    var action: (String, () -> Void)?
+    @ViewBuilder let caption: Caption
 
     var body: some View {
         InsightsCard {
-            Text(title).font(.caption).foregroundStyle(.secondary)
+            Text(title).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(value).font(.system(size: 26, weight: .semibold)).monospacedDigit()
-                if let unit { Text(unit).foregroundStyle(.secondary) }
+                Text(value).font(.system(size: 26, weight: .semibold)).monospacedDigit().lineLimit(1)
+                if let unit { Text(unit).foregroundStyle(.secondary).lineLimit(1) }
             }
-            Text(caption).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-            if let action {
-                Button(action.0, action: action.1).buttonStyle(.link).font(.caption)
+            .minimumScaleFactor(0.7)
+            VStack(alignment: .leading, spacing: 2) {
+                caption
             }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .minimumScaleFactor(0.85)
         }
     }
 }
@@ -412,7 +597,7 @@ struct ShareRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Text(label).lineLimit(1).frame(width: 90, alignment: .leading)
+            Text(label).lineLimit(1).truncationMode(.tail).frame(width: 110, alignment: .leading).help(label)
             GeometryReader { geometry in
                 ZStack(alignment: .leading) {
                     Capsule().fill(Color.secondary.opacity(0.15))
@@ -431,16 +616,25 @@ enum InsightsFormat {
         NumberFormatter.localizedString(from: NSNumber(value: value), number: .decimal)
     }
 
+    /// "1 word", "18 words", "1,204 sessions".
+    static func count(_ value: Int, _ noun: String) -> String {
+        "\(number(value)) \(noun)\(value == 1 ? "" : "s")"
+    }
+
     static func percent(_ fraction: Double) -> String {
         "\(Int((fraction * 100).rounded()))%"
     }
 
-    static func time(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.doesRelativeDateFormatting = true
-        formatter.dateStyle = Calendar.current.isDateInToday(date) ? .none : .short
-        formatter.timeStyle = .short
-        return formatter.string(from: date)
+    /// One line: "11:16 PM" today, "Yesterday 11:16 PM", "Dec 18, 11:16 PM".
+    static func time(_ date: Date, calendar: Calendar = .current) -> String {
+        let clock = date.formatted(date: .omitted, time: .shortened)
+        if calendar.isDateInToday(date) { return clock }
+        if calendar.isDateInYesterday(date) { return "Yesterday \(clock)" }
+        let sameYear = calendar.component(.year, from: date) == calendar.component(.year, from: Date())
+        let day = sameYear
+            ? date.formatted(.dateTime.month(.abbreviated).day())
+            : date.formatted(.dateTime.month(.abbreviated).day().year())
+        return "\(day), \(clock)"
     }
 
     /// Parses the aggregator's local `yyyy-MM-dd` day keys.

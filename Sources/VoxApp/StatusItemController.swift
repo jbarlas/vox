@@ -112,12 +112,13 @@ final class StatusItemController: NSObject {
             return
         }
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 760, height: 520),
+            contentRect: NSRect(origin: .zero, size: SettingsWindow.defaultSize),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
         )
         window.title = "Vox Settings"
+        window.contentMinSize = SettingsWindow.minimumSize
         window.center()
         window.isReleasedWhenClosed = false
         window.contentViewController = NSHostingController(rootView: SettingsView(state: state))
@@ -125,4 +126,13 @@ final class StatusItemController: NSObject {
         NSApp.activate(ignoringOtherApps: true)
         settingsWindow = window
     }
+}
+
+/// The Settings window's sizes, shared with `SettingsView`'s minimum frame and
+/// the offscreen Insights renders.
+enum SettingsWindow {
+    /// Wide enough for Insights' four stat cards in one row and a chart.
+    static let defaultSize = CGSize(width: 900, height: 640)
+    /// Below this the sidebar and a two-column card layout stop fitting.
+    static let minimumSize = CGSize(width: 760, height: 520)
 }
