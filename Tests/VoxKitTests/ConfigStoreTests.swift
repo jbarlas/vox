@@ -21,7 +21,7 @@ final class ConfigStoreTests: XCTestCase {
         let config = try store.load()
         XCTAssertEqual(config.model, ModelCatalog.defaultModelID)
         XCTAssertEqual(config.defaultMode, "raw")
-        XCTAssertEqual(config.modes.map(\.name), ["raw", "cleanup", "prompt", "email"])
+        XCTAssertEqual(config.modes.map(\.name), ["raw", "cleanup", "prompt", "email", "smooth"])
     }
 
     func testInitializeIsIdempotentUnlessForced() throws {

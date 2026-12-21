@@ -5,24 +5,43 @@ import FoundationNetworking
 #endif
 
 public struct ChatCompletionRequest: Sendable, Equatable {
+    public struct Turn: Sendable, Equatable {
+        public var user: String
+        public var assistant: String
+
+        public init(user: String, assistant: String) {
+            self.user = user
+            self.assistant = assistant
+        }
+    }
+
     public var model: String
     public var systemPrompt: String
+    /// Few-shot example exchanges sent between the system prompt and
+    /// `userText`.
+    public var priorTurns: [Turn]
     public var userText: String
     public var temperature: Double
     public var maxOutputTokens: Int?
+    /// Sends `reasoning_effort: "none"` so a reasoning model answers directly.
+    public var disableThinking: Bool
 
     public init(
         model: String,
         systemPrompt: String,
+        priorTurns: [Turn] = [],
         userText: String,
         temperature: Double,
-        maxOutputTokens: Int?
+        maxOutputTokens: Int?,
+        disableThinking: Bool = false
     ) {
         self.model = model
         self.systemPrompt = systemPrompt
+        self.priorTurns = priorTurns
         self.userText = userText
         self.temperature = temperature
         self.maxOutputTokens = maxOutputTokens
+        self.disableThinking = disableThinking
     }
 }
 
@@ -112,13 +131,17 @@ public struct LiteLLMClient: ChatCompletionClient {
         var payload: [String: Any] = [
             "model": request.model,
             "temperature": request.temperature,
-            "messages": [
-                ["role": "system", "content": request.systemPrompt],
-                ["role": "user", "content": request.userText],
-            ],
+            "messages": [["role": "system", "content": request.systemPrompt]]
+                + request.priorTurns.flatMap { turn in
+                    [["role": "user", "content": turn.user], ["role": "assistant", "content": turn.assistant]]
+                }
+                + [["role": "user", "content": request.userText]],
         ]
         if let maxOutputTokens = request.maxOutputTokens {
             payload["max_tokens"] = maxOutputTokens
+        }
+        if request.disableThinking {
+            payload["reasoning_effort"] = "none"
         }
         do {
             return try JSONSerialization.data(withJSONObject: payload)
