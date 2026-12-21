@@ -107,14 +107,14 @@ extension Modes {
                 if cold {
                     // Unload every candidate so another resident model can't
                     // make this one's load look faster than it is.
-                    for other in modelNames { await OllamaControl.unload(config: llm, model: other) }
+                    for other in modelNames { await OllamaControl.unload(config: llm.effective(for: candidate), model: other) }
                     let coldMs = await timedRun(runner, probe, candidate)
                     let warmMs = await timedRun(runner, probe, candidate)
                     startup[model] = ModeEval.Startup(coldMs: coldMs, warmMs: warmMs)
                     Stderr.write("[\(model)] cold first call \(coldMs.map(ModeEval.seconds) ?? "failed"), warm \(warmMs.map(ModeEval.seconds) ?? "failed")")
                 } else if !noWarmup {
                     Stderr.write("[\(model)] warming up…")
-                    await OllamaControl.preload(config: llm, model: model)
+                    await OllamaControl.preload(config: llm.effective(for: candidate), model: model)
                     _ = try? await runner.run(transcript: "um testing one two three", mode: candidate, applyOutputGuard: false)
                 }
                 for (index, entry) in entries.enumerated() {

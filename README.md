@@ -354,8 +354,11 @@ the raw transcript's word count (`smooth` allows down to 25%, since it deletes
 abandoned clauses), or reads like an answer ("Sure, here's…"), Vox delivers the
 raw transcript instead and the HUD says "LLM output looked wrong". Dictations
 under 8 words skip the ratio check. A custom mode meant to rewrite (translate,
-summarize) can set `"output_guard": {"enabled": false}`, or its own
-`min_word_ratio`/`max_word_ratio`.
+summarize) can turn it off with `vox modes add <name> --no-output-guard …`
+(`"output_guard": {"enabled": false}` in `config.json`), or set its own bounds
+with `--min-word-ratio`/`--max-word-ratio`. Output in a script written without
+spaces (Chinese, Japanese, Korean, Thai) skips the ratio check when the
+transcript isn't in one.
 
 To compare prompts and local models on your own dictations:
 
@@ -435,9 +438,16 @@ Most of the wait after you stop talking is the LLM. Four settings help:
   speaking. It only applies to loopback endpoints, and does nothing on a
   non-Ollama server.
 - `llm.keep_alive` (e.g. `30m`, or `-1` for always): how long Ollama keeps
-  the model loaded after that. A cold first call took 6 s for phi4-mini and
+  the model loaded. Ollama's OpenAI-compatible endpoint ignores `keep_alive`
+  and resets the expiry to its default (5 minutes, or `OLLAMA_KEEP_ALIVE`) on
+  every request. Vox therefore re-sends it through Ollama's native API after
+  each LLM call. Setting `OLLAMA_KEEP_ALIVE` on the Ollama server does the
+  same for every client. A cold first call took 6 s for phi4-mini and
   15–22 s for 26–35B MoE models, against about 3 s warm.
-- `llm.disable_thinking`: sends `reasoning_effort: "none"`. Reasoning models
+- `llm.disable_thinking`: sends `reasoning_effort: "none"`. It's a global
+  setting, so it also goes to a mode's own remote endpoint. If every LLM
+  dictation then fails with HTTP 400 in the HUD, that provider rejects the
+  parameter; turn this off. Reasoning models
   (gemma4, qwen3.x) otherwise think before cleaning up, which cost 10–50 s
   per dictation in testing.
 - `llm.output_token_factor` (default off): caps `max_tokens` relative to the

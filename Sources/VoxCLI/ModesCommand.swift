@@ -102,6 +102,15 @@ struct Modes: AsyncParsableCommand {
         @Option(help: "Human-readable description shown by `vox modes list`.")
         var description: String?
 
+        @Flag(help: "Turn off the output guard, for a mode meant to rewrite (translate, summarize, expand).")
+        var noOutputGuard = false
+
+        @Option(help: "Reject output shorter than this fraction of the transcript's words (default 0.4).")
+        var minWordRatio: Double?
+
+        @Option(help: "Reject output longer than this multiple of the transcript's words (default 1.2).")
+        var maxWordRatio: Double?
+
         func run() throws {
             do {
                 let promptText: String
@@ -133,7 +142,12 @@ struct Modes: AsyncParsableCommand {
                     model: model,
                     baseURL: endpoint,
                     apiKeyEnvVar: keyEnvVar,
-                    temperature: temperature
+                    temperature: temperature,
+                    outputGuard: noOutputGuard
+                        ? .disabled
+                        : (minWordRatio == nil && maxWordRatio == nil
+                            ? nil
+                            : ModeOutputGuard(minWordRatio: minWordRatio, maxWordRatio: maxWordRatio))
                 )
                 _ = try configOptions.store.update { config in
                     try config.setMode(mode)

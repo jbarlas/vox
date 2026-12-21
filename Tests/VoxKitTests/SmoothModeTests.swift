@@ -108,7 +108,7 @@ final class SmoothModeTests: XCTestCase {
 
     func testShortDictationsSkipTheRatioButNotTheAnswerCheck() {
         XCTAssertEqual(ModeOutputCheck.evaluate(raw: "um yeah okay", output: "Yeah.", guard: .default), .ok)
-        if case .looksLikeAnswer = ModeOutputCheck.evaluate(raw: "what time is it", output: "Sure, it's 3 PM.", guard: .default) {} else {
+        if case .looksLikeAnswer = ModeOutputCheck.evaluate(raw: "what time is it", output: "Certainly! It's 3 PM.", guard: .default) {} else {
             XCTFail("an answer to a short question should be flagged")
         }
         XCTAssertEqual(
@@ -116,6 +116,52 @@ final class SmoothModeTests: XCTestCase {
             .ok,
             "the speaker really said 'sure'"
         )
+    }
+
+    /// rev-vox-45 #1: filler before a phrase that is also an assistant opener
+    /// must not make a correct cleanup look like an answer.
+    func testLegitimateCleanupsStartingLikeAnAnswerPass() {
+        let cases: [(String, String)] = [
+            ("um sure", "Sure."),
+            ("okay sure let's meet at three", "Sure, let's meet at 3."),
+            ("um here's the plan for tomorrow, we ship the fix and then tell support about it", "Here's the plan for tomorrow: we ship the fix and then tell support about it."),
+            ("so it seems like the build is broken again on the main branch after the merge", "It seems like the build is broken again on the main branch after the merge."),
+            ("uh please provide the logs from the failing run so we can look at them", "Please provide the logs from the failing run so we can look at them."),
+            ("um so the transcript view is broken when you scroll to the bottom of it", "The transcript view is broken when you scroll to the bottom of it."),
+            ("uh you're welcome to join the call tomorrow if you have time", "You're welcome to join the call tomorrow if you have time."),
+        ]
+        for (raw, output) in cases {
+            XCTAssertEqual(ModeOutputCheck.evaluate(raw: raw, output: output, guard: .default), .ok, raw)
+            XCTAssertEqual(ModeOutputCheck.evaluate(raw: raw, output: output, guard: ModeDefinition.smooth.outputGuard!), .ok, raw)
+        }
+    }
+
+    func testAssistantOpenersStillCaughtWhenTheSpeakerDidntSayThem() {
+        XCTAssertFalse(ModeOutputCheck.evaluate(
+            raw: "walk me through what we're building because I have some feedback",
+            output: "I'd be happy to help! Could you share more details?",
+            guard: .default
+        ).isOK)
+        XCTAssertFalse(ModeOutputCheck.evaluate(
+            raw: "plan out the next steps based on everything we discussed so far today",
+            output: "Certainly. Here are the next steps based on our discussion so far today.",
+            guard: .default
+        ).isOK)
+    }
+
+    func testOpenersMatchWholeWordsOnly() {
+        XCTAssertTrue(ModeOutputCheck.startsWithWords("certainly not", "certainly"))
+        XCTAssertFalse(ModeOutputCheck.startsWithWords("certainlyx", "certainly"))
+        XCTAssertTrue(ModeOutputCheck.containsWords("well, you're welcome here", "you're welcome"))
+        XCTAssertFalse(ModeOutputCheck.containsWords("uncertainly", "certainly"))
+    }
+
+    func testTranslationIntoAnUnspacedScriptSkipsTheRatio() {
+        XCTAssertEqual(ModeOutputCheck.evaluate(
+            raw: "hello how are you today my friend it has been a long time",
+            output: "你好,你今天好吗,我的朋友,好久不见",
+            guard: .default
+        ), .ok)
     }
 
     func testRepliesToTinyDictationsAreCaught() {

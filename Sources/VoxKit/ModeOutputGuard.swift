@@ -60,6 +60,45 @@ public enum ModeOutputCheck: Equatable, Sendable {
         }
     }
 
+    /// Lowercased, curly apostrophes straightened, leading punctuation
+    /// dropped.
+    static func normalized(_ text: String) -> String {
+        String(text.lowercased().replacingOccurrences(of: "\u{2019}", with: "'")
+            .drop { !$0.isLetter && !$0.isNumber })
+    }
+
+    /// `phrase` at the start of `text`, ending on a word boundary.
+    static func startsWithWords(_ text: String, _ phrase: String) -> Bool {
+        guard text.hasPrefix(phrase) else { return false }
+        guard let next = text.dropFirst(phrase.count).first else { return true }
+        return !(next.isLetter || next.isNumber) || !(phrase.last?.isLetter ?? false)
+    }
+
+    /// `phrase` anywhere in `text` as whole words.
+    static func containsWords(_ text: String, _ phrase: String) -> Bool {
+        var search = text.startIndex..<text.endIndex
+        while let range = text.range(of: phrase, range: search) {
+            let before = range.lowerBound == text.startIndex ? nil : text[text.index(before: range.lowerBound)]
+            let after = range.upperBound == text.endIndex ? nil : text[range.upperBound]
+            let boundaryBefore = before.map { !($0.isLetter || $0.isNumber) } ?? true
+            let boundaryAfter = after.map { !($0.isLetter || $0.isNumber) } ?? true
+            if boundaryBefore && boundaryAfter { return true }
+            search = range.upperBound..<text.endIndex
+        }
+        return false
+    }
+
+    /// CJK and other scripts written without spaces: a whitespace word count
+    /// means nothing for them, so a translation into one skips the ratio.
+    static func hasUnspacedScript(_ text: String) -> Bool {
+        text.unicodeScalars.contains { scalar in
+            switch scalar.value {
+            case 0x3040...0x30FF, 0x3400...0x4DBF, 0x4E00...0x9FFF, 0xAC00...0xD7AF, 0x0E00...0x0E7F: return true
+            default: return false
+            }
+        }
+    }
+
     public static func wordCount(_ text: String) -> Int {
         text.split(whereSeparator: { $0.isWhitespace }).filter { token in
             token.contains { $0.isLetter || $0.isNumber }
@@ -73,13 +112,15 @@ public enum ModeOutputCheck: Equatable, Sendable {
     }
 
     /// Openers an assistant uses and a dictation essentially never does.
+    /// Phrases a speaker plausibly starts with ("sure", "here's", "it
+    /// seems") are deliberately absent; and any opener the speaker actually
+    /// said anywhere in the raw text is ignored.
     static let answerOpeners = [
-        "sure", "certainly", "of course", "here is", "here's", "here are", "i'd be happy",
-        "i would be happy", "i can help", "as an ai", "as a language model", "i'm sorry, but",
-        "i apologize", "cleaned text", "cleaned transcript", "the cleaned", "corrected text",
-        "the transcript", "this transcript", "output:", "it seems", "it looks like your",
-        "you're welcome", "you are welcome", "based on the information", "could you please provide",
-        "please provide", "no problem",
+        "certainly", "i'd be happy", "i would be happy", "i can help", "as an ai",
+        "as a language model", "i'm sorry, but", "i apologize", "cleaned text", "cleaned transcript",
+        "corrected text", "here is the cleaned", "here's the cleaned", "here is the corrected",
+        "here's the corrected", "it seems like your transcript", "it looks like your transcript",
+        "you're welcome", "you are welcome", "based on the information you", "could you please provide",
     ]
 
     public static func evaluate(raw: String, output: String, guard outputGuard: ModeOutputGuard) -> ModeOutputCheck {
@@ -87,6 +128,7 @@ public enum ModeOutputCheck: Equatable, Sendable {
             return .looksLikeAnswer(reason)
         }
         let rawWords = wordCount(raw)
+        if hasUnspacedScript(output) != hasUnspacedScript(raw) { return .ok }
         guard rawWords >= ModeOutputGuard.minimumWordsForRatio else {
             // A ratio means little this short, but "Thank you." turning into
             // two sentences of reply is still an answer, not a cleanup.
@@ -103,12 +145,12 @@ public enum ModeOutputCheck: Equatable, Sendable {
     }
 
     static func answerReason(raw: String, output: String) -> String? {
-        let lowered = output.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        let rawLowered = raw.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        for opener in answerOpeners where lowered.hasPrefix(opener) {
-            // The speaker may really have said it ("Sure, let's meet at 3").
-            let stripped = rawLowered.drop { !$0.isLetter }
-            if stripped.hasPrefix(opener) { continue }
+        let lowered = normalized(output)
+        let rawLowered = normalized(raw)
+        for opener in answerOpeners where startsWithWords(lowered, opener) {
+            // The speaker really said it — possibly after filler the mode
+            // rightly removed ("um, you're welcome to join").
+            if containsWords(rawLowered, opener) { continue }
             return "starts with \"\(opener)\""
         }
         if lowered.contains("<transcript>") || lowered.contains("</transcript>") {

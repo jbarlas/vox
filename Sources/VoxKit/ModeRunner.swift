@@ -83,6 +83,11 @@ public struct ModeRunner: Sendable {
             let client = try clientFactory(effective)
             onRequest?(effective.model)
             let completion = Self.stripArtifacts(try await client.complete(request))
+            // Ollama's /v1 endpoint ignores keep_alive and resets the model's
+            // expiry to the server default on every request; re-assert it.
+            if effective.keepAlive != nil, effective.isLoopbackEndpoint {
+                Task.detached(priority: .utility) { await OllamaControl.preload(config: effective) }
+            }
             // A whitespace-only reply would otherwise "succeed" and replace
             // a real transcript with nothing; failing here sends the caller
             // down the raw-transcript fallback instead.
