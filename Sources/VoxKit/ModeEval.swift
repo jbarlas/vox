@@ -16,6 +16,13 @@ public enum ModeEval {
         /// The dictation's recorded transcription time plus `latencyMs`:
         /// roughly how long the user would wait after they stop talking.
         public var endToEndMs: Int?
+        /// Suite runs only (`BacktrackingSuite.score`): no abandoned phrase
+        /// survived (nil when the case has none to check), and every phrase
+        /// that had to survive did.
+        public var resolved: Bool?
+        public var contentKept: Bool?
+        /// What the scorer found: the leftover and missing phrases.
+        public var scoreNote: String?
 
         public init(
             model: String, output: String?, error: String?, latencyMs: Int, wordRatio: Double?, check: String,
@@ -31,6 +38,21 @@ public enum ModeEval {
         }
 
         public var flagged: Bool { error != nil || check != "ok" }
+        /// A suite case passes when it was resolved (or had nothing to
+        /// resolve) and kept its content.
+        public var suitePassed: Bool? {
+            guard let contentKept else { return nil }
+            return contentKept && resolved != false
+        }
+
+        public mutating func applyScore(_ score: BacktrackingSuite.Score, checksDrop: Bool) {
+            resolved = checksDrop ? score.resolved : nil
+            contentKept = score.kept
+            var notes: [String] = []
+            if !score.leftover.isEmpty { notes.append("left in: " + score.leftover.joined(separator: ", ")) }
+            if !score.missing.isEmpty { notes.append("lost: " + score.missing.joined(separator: ", ")) }
+            scoreNote = notes.isEmpty ? nil : notes.joined(separator: "; ")
+        }
     }
 
     public struct Row: Codable, Sendable, Equatable {
@@ -42,6 +64,10 @@ public enum ModeEval {
         public var current: String
         public var currentMode: String
         public var candidates: [Candidate]
+        /// Suite runs only: the case id and category; `current` then holds
+        /// the case's expected output.
+        public var caseID: String?
+        public var category: String?
 
         public init(
             entryID: UUID, createdAt: Date, audioDurationMs: Int?, raw: String,
@@ -68,6 +94,35 @@ public enum ModeEval {
         public var p95EndToEndMs: Int?
         public var meanWordRatio: Double
         public var startup: Startup?
+        /// Suite runs only: cases with something to resolve, how many were
+        /// resolved, how many kept their content, and how many did both.
+        public var resolvable: Int?
+        public var resolved: Int?
+        public var contentKept: Int?
+        public var passed: Int?
+    }
+
+    /// Suite pass counts per category and model, in suite order.
+    public struct CategoryScore: Codable, Sendable, Equatable {
+        public var category: String
+        public var model: String
+        public var passed: Int
+        public var total: Int
+    }
+
+    public static func categoryScores(_ report: Report) -> [CategoryScore] {
+        var order: [String] = []
+        for row in report.rows { if let category = row.category, !order.contains(category) { order.append(category) } }
+        return order.flatMap { category in
+            report.summaries.map { summary in
+                let candidates = report.rows.filter { $0.category == category }
+                    .compactMap { row in row.candidates.first { $0.model == summary.model } }
+                return CategoryScore(
+                    category: category, model: summary.model,
+                    passed: candidates.filter { $0.suitePassed == true }.count, total: candidates.count
+                )
+            }
+        }
     }
 
     /// First-call cost: `coldMs` is a real request right after the model
@@ -127,7 +182,8 @@ public enum ModeEval {
         let latencies = succeeded.map(\.latencyMs)
         let ratios = succeeded.compactMap(\.wordRatio)
         let endToEnd = succeeded.compactMap(\.endToEndMs)
-        return ModelSummary(
+        let isSuite = candidates.contains { $0.contentKept != nil }
+        var summary = ModelSummary(
             model: model,
             runs: candidates.count,
             errors: candidates.count - succeeded.count,
@@ -139,6 +195,14 @@ public enum ModeEval {
             meanWordRatio: ratios.isEmpty ? 0 : ratios.reduce(0, +) / Double(ratios.count),
             startup: nil
         )
+        if isSuite {
+            // An errored case counts against every score.
+            summary.resolvable = candidates.filter { $0.resolved != nil || $0.error != nil }.count
+            summary.resolved = candidates.filter { $0.resolved == true }.count
+            summary.contentKept = candidates.filter { $0.contentKept == true }.count
+            summary.passed = candidates.filter { $0.suitePassed == true }.count
+        }
+        return summary
     }
 
     // MARK: - HTML
@@ -175,18 +239,44 @@ public enum ModeEval {
                 + "<td>\(String(format: "%.0f%%", summary.meanWordRatio * 100))</td></tr>"
         }
         out += "</table>"
+        if report.summaries.contains(where: { $0.passed != nil }) {
+            out += "<h2>Suite</h2><table><tr><th>Model</th><th>Passed</th><th>Correction resolved</th><th>Content kept</th></tr>"
+            for summary in report.summaries {
+                out += "<tr><td>\(escape(summary.model))</td><td>\(summary.passed ?? 0)/\(summary.runs)</td>"
+                    + "<td>\(summary.resolved ?? 0)/\(summary.resolvable ?? 0)</td><td>\(summary.contentKept ?? 0)/\(summary.runs)</td></tr>"
+            }
+            out += "</table><table><tr><th>Category</th>"
+            for summary in report.summaries { out += "<th>\(escape(summary.model))</th>" }
+            out += "</tr>"
+            let scores = categoryScores(report)
+            var seen: [String] = []
+            for score in scores where !seen.contains(score.category) { seen.append(score.category) }
+            for category in seen {
+                out += "<tr><td>\(escape(category))</td>"
+                for score in scores where score.category == category { out += "<td>\(score.passed)/\(score.total)</td>" }
+                out += "</tr>"
+            }
+            out += "</table>"
+        }
         for row in report.rows {
             let audio = row.audioDurationMs.map { " · \(seconds($0)) audio" } ?? ""
-            out += "<h2>\(formatter.string(from: row.createdAt))\(audio) · \(row.entryID.uuidString)</h2><table><tr>"
+            if let caseID = row.caseID {
+                out += "<h2>\(escape(caseID)) · \(escape(row.category ?? ""))</h2><table><tr>"
+            } else {
+                out += "<h2>\(formatter.string(from: row.createdAt))\(audio) · \(row.entryID.uuidString)</h2><table><tr>"
+            }
             out += "<th>Raw (\(ModeOutputCheck.wordCount(row.raw)) words)</th>"
-            out += "<th>Delivered (\(escape(row.currentMode)))</th>"
+            out += row.caseID == nil ? "<th>Delivered (\(escape(row.currentMode)))</th>" : "<th>Expected</th>"
             for candidate in row.candidates { out += "<th>\(escape(candidate.model))</th>" }
             out += "</tr><tr><td class=\"text\">\(escape(row.raw))</td><td class=\"text\">\(escape(row.current))</td>"
             for candidate in row.candidates {
                 let ratio = candidate.wordRatio.map { String(format: "%.0f%% words", $0 * 100) } ?? "—"
                 let body = candidate.output.map(escape) ?? "<em>\(escape(candidate.error ?? "no output"))</em>"
-                out += "<td class=\"text\(candidate.flagged ? " flag" : "")\">\(body)"
-                    + "<div class=\"meta\">\(seconds(candidate.latencyMs)) · \(ratio) · \(escape(candidate.check))</div></td>"
+                let failed = candidate.flagged || candidate.suitePassed == false
+                let verdict = candidate.suitePassed.map { $0 ? " · pass" : " · FAIL" } ?? ""
+                let note = candidate.scoreNote.map { " · " + escape($0) } ?? ""
+                out += "<td class=\"text\(failed ? " flag" : "")\">\(body)"
+                    + "<div class=\"meta\">\(seconds(candidate.latencyMs)) · \(ratio) · \(escape(candidate.check))\(verdict)\(note)</div></td>"
             }
             out += "</tr></table>"
         }

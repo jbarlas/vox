@@ -13,6 +13,14 @@ extension Modes {
                 ratio and guard flags. Only a loopback (localhost) endpoint is allowed: \
                 the report and every request contain real transcripts. The report is \
                 written under the Vox support directory unless --out says otherwise.
+
+                --suite backtracking runs a built-in synthetic regression suite instead of \
+                your history: ~40 invented dictations with self-corrections (coding, \
+                messages, numbers and dates, abandoned ideas, lists, questions, several \
+                corrections) and with none (content that must survive untouched). Each \
+                output is scored "correction resolved" (no abandoned phrase left) and \
+                "content kept" (every phrase that must survive did), with a per-category \
+                breakdown. It never reads the session history.
                 """
         )
 
@@ -32,6 +40,12 @@ extension Modes {
 
         @Option(help: "Comma-separated session ids to evaluate instead of --last.")
         var ids: String?
+
+        @Option(help: "Run a built-in synthetic suite instead of your history: backtracking.")
+        var suite: String?
+
+        @Option(help: "With --suite: only these comma-separated categories.")
+        var category: String?
 
         @Option(help: "Report directory. Default: <support dir>/evals/<mode>-<timestamp>.")
         var out: String?
@@ -90,17 +104,14 @@ extension Modes {
             let modelNames = (models ?? effective.model)
                 .split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
 
-            let entries = try selectEntries(paths: configOptions.paths)
-            guard !entries.isEmpty else {
-                throw VoxError.config("No successful dictations with a transcript in the session history")
-            }
-            Stderr.write("Evaluating '\(definition.name)' on \(entries.count) dictations × \(modelNames.count) models via \(effective.baseURL)")
+            let items = try selectItems(paths: configOptions.paths)
+            Stderr.write("Evaluating '\(definition.name)' on \(items.count) \(suite == nil ? "dictations" : "suite cases") × \(modelNames.count) models via \(effective.baseURL)")
 
             let runner = ModeRunner(llmConfig: llm)
             let outputGuard = definition.effectiveOutputGuard ?? .default
-            var candidates: [[ModeEval.Candidate]] = Array(repeating: [], count: entries.count)
+            var candidates: [[ModeEval.Candidate]] = Array(repeating: [], count: items.count)
             var startup: [String: ModeEval.Startup] = [:]
-            let probe = entries[0].rawTranscript ?? entries[0].transcript
+            let probe = items[0].raw
             for model in modelNames {
                 var candidate = definition
                 candidate.model = model
@@ -117,44 +128,70 @@ extension Modes {
                     await OllamaControl.preload(config: llm.effective(for: candidate), model: model)
                     _ = try? await runner.run(transcript: "um testing one two three", mode: candidate, applyOutputGuard: false)
                 }
-                for (index, entry) in entries.enumerated() {
-                    let raw = entry.rawTranscript ?? entry.transcript
+                for (index, item) in items.enumerated() {
+                    let raw = item.raw
+                    let entry = item.entry
                     let clock = Date()
                     do {
                         let result = try await runner.run(transcript: raw, mode: candidate, applyOutputGuard: false)
                         let latency = Int(Date().timeIntervalSince(clock) * 1000)
                         let check = ModeOutputCheck.evaluate(raw: raw, output: result.text, guard: outputGuard)
-                        candidates[index].append(ModeEval.Candidate(
+                        var candidate = ModeEval.Candidate(
                             model: model, output: result.text, error: nil, latencyMs: latency,
                             wordRatio: ModeOutputCheck.ratio(raw: raw, output: result.text), check: check.summary,
-                            endToEndMs: entry.timings.map { $0.transcribeMs + latency }
-                        ))
-                        Stderr.write("[\(model)] \(index + 1)/\(entries.count) \(ModeEval.seconds(latency)) \(check.summary)")
+                            endToEndMs: entry?.timings.map { $0.transcribeMs + latency }
+                        )
+                        var verdict = ""
+                        if let testCase = item.testCase {
+                            candidate.applyScore(
+                                BacktrackingSuite.score(testCase, output: result.text), checksDrop: !testCase.drop.isEmpty
+                            )
+                            verdict = " " + (candidate.suitePassed == true ? "pass" : "FAIL") + (candidate.scoreNote.map { " (\($0))" } ?? "")
+                        }
+                        candidates[index].append(candidate)
+                        Stderr.write("[\(model)] \(index + 1)/\(items.count) \(item.label) \(ModeEval.seconds(latency)) \(check.summary)\(verdict)")
                     } catch {
                         let latency = Int(Date().timeIntervalSince(clock) * 1000)
                         let message = voxError(from: error).message
-                        candidates[index].append(ModeEval.Candidate(
+                        var candidate = ModeEval.Candidate(
                             model: model, output: nil, error: message, latencyMs: latency, wordRatio: nil, check: "error"
-                        ))
-                        Stderr.write("[\(model)] \(index + 1)/\(entries.count) error: \(message)")
+                        )
+                        if let testCase = item.testCase {
+                            candidate.resolved = testCase.drop.isEmpty ? nil : false
+                            candidate.contentKept = false
+                        }
+                        candidates[index].append(candidate)
+                        Stderr.write("[\(model)] \(index + 1)/\(items.count) \(item.label) error: \(message)")
                     }
                 }
             }
 
-            let rows = entries.enumerated().map { index, entry in
-                ModeEval.Row(
-                    entryID: entry.id, createdAt: entry.startedAt ?? entry.createdAt,
-                    audioDurationMs: entry.audioDurationMs, raw: entry.rawTranscript ?? entry.transcript,
-                    current: entry.transcript, currentMode: entry.mode, candidates: candidates[index]
+            let generatedAt = Date()
+            let rows = items.enumerated().map { index, item in
+                if let entry = item.entry {
+                    return ModeEval.Row(
+                        entryID: entry.id, createdAt: entry.startedAt ?? entry.createdAt,
+                        audioDurationMs: entry.audioDurationMs, raw: item.raw,
+                        current: entry.transcript, currentMode: entry.mode, candidates: candidates[index]
+                    )
+                }
+                var row = ModeEval.Row(
+                    entryID: UUID(), createdAt: generatedAt, audioDurationMs: nil, raw: item.raw,
+                    current: item.testCase?.expected ?? "", currentMode: "expected", candidates: candidates[index]
                 )
+                row.caseID = item.testCase?.id
+                row.category = item.testCase?.category
+                return row
             }
             let report = ModeEval.Report(
                 mode: definition.name, prompt: definition.prompt ?? "", endpoint: effective.baseURL,
-                generatedAt: Date(), rows: rows, startup: startup,
+                generatedAt: generatedAt, rows: rows, startup: startup,
                 settings: "keep_alive=\(llm.keepAlive ?? "default") · token factor=\(llm.outputTokenFactor.map { String($0) } ?? "none")"
                     + " · thinking=\(llm.disableThinking == true ? "off" : "model default") · timeout=\(Int(timeout))s"
             )
-            let directory = try outputDirectory(paths: configOptions.paths, mode: definition.name)
+            let directory = try outputDirectory(
+                paths: configOptions.paths, mode: suite.map { "\(definition.name)-\($0)" } ?? definition.name
+            )
             try ModeEval.html(report).write(to: directory.appendingPathComponent("report.html"), atomically: true, encoding: .utf8)
             try VoxJSON.encoder(pretty: true).encode(report).write(to: directory.appendingPathComponent("report.json"))
 
@@ -173,6 +210,30 @@ extension Modes {
                         + String(format: "%3.0f%%", summary.meanWordRatio * 100)
                 )
             }
+            if suite != nil {
+                Stdout.write("")
+                Stdout.write("model                         passed   correction resolved   content kept")
+                for summary in report.summaries {
+                    Stdout.write(
+                        summary.model.padding(toLength: 30, withPad: " ", startingAt: 0)
+                            + "\(summary.passed ?? 0)/\(summary.runs)".padding(toLength: 9, withPad: " ", startingAt: 0)
+                            + "\(summary.resolved ?? 0)/\(summary.resolvable ?? 0)".padding(toLength: 22, withPad: " ", startingAt: 0)
+                            + "\(summary.contentKept ?? 0)/\(summary.runs)"
+                    )
+                }
+                let scores = ModeEval.categoryScores(report)
+                var seen: [String] = []
+                for score in scores where !seen.contains(score.category) { seen.append(score.category) }
+                Stdout.write("")
+                Stdout.write("category      " + report.summaries.map { $0.model.padding(toLength: 22, withPad: " ", startingAt: 0) }.joined())
+                for category in seen {
+                    Stdout.write(
+                        category.padding(toLength: 14, withPad: " ", startingAt: 0)
+                            + scores.filter { $0.category == category }
+                                .map { "\($0.passed)/\($0.total)".padding(toLength: 22, withPad: " ", startingAt: 0) }.joined()
+                    )
+                }
+            }
             Stdout.write("Report: \(directory.appendingPathComponent("report.html").path)")
         }
 
@@ -185,6 +246,39 @@ extension Modes {
             let clock = Date()
             guard (try? await runner.run(transcript: transcript, mode: mode, applyOutputGuard: false)) != nil else { return nil }
             return Int(Date().timeIntervalSince(clock) * 1000)
+        }
+
+        private struct Item {
+            var raw: String
+            var entry: SessionEntry?
+            var testCase: BacktrackingSuite.Case?
+            var label: String { testCase?.id ?? "" }
+        }
+
+        private func selectItems(paths: VoxPaths) throws -> [Item] {
+            if let suite {
+                guard suite.lowercased() == "backtracking" else {
+                    throw VoxError.config("Unknown suite '\(suite)'", detail: "Available: backtracking")
+                }
+                var cases = BacktrackingSuite.cases
+                if let category {
+                    let wanted = Set(category.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() })
+                    cases = cases.filter { wanted.contains($0.category) }
+                    guard !cases.isEmpty else {
+                        throw VoxError.config(
+                            "No suite cases in '\(category)'",
+                            detail: "Categories: \(BacktrackingSuite.categories.joined(separator: ", "))"
+                        )
+                    }
+                }
+                return cases.map { Item(raw: $0.input, entry: nil, testCase: $0) }
+            }
+            if category != nil { throw VoxError.config("--category needs --suite") }
+            let entries = try selectEntries(paths: paths)
+            guard !entries.isEmpty else {
+                throw VoxError.config("No successful dictations with a transcript in the session history")
+            }
+            return entries.map { Item(raw: $0.rawTranscript ?? $0.transcript, entry: $0, testCase: nil) }
         }
 
         private func selectEntries(paths: VoxPaths) throws -> [SessionEntry] {
