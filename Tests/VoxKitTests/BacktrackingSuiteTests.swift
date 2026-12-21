@@ -38,13 +38,28 @@ final class BacktrackingSuiteTests: XCTestCase {
 
     func testScorerCatchesOverDeletionAndAnswers() {
         let kept = BacktrackingSuite.cases.first { $0.id == "kept-3" }!
-        let overDeleted = BacktrackingSuite.score(kept, output: "For the database, maybe SQLite. We should compare both.")
+        let overDeleted = BacktrackingSuite.score(kept, output: "For the database, or maybe SQLite. We should compare both before deciding.")
         XCTAssertTrue(overDeleted.resolved)
         XCTAssertFalse(overDeleted.kept)
-        XCTAssertEqual(overDeleted.missing, ["postgres"])
+        XCTAssertEqual(overDeleted.missing, ["postgres is one option"])
 
         let question = BacktrackingSuite.cases.first { $0.id == "question-1" }!
         XCTAssertFalse(BacktrackingSuite.score(question, output: "Swift uses ARC, not a tracing collector.").passed)
+    }
+
+    /// The owner's guidance: rough edges are fine, intent matters.
+    /// Leftover correction words and filler don't fail a case; a paraphrase
+    /// or tightened rewrite does.
+    func testRoughEdgesPassButParaphraseFails() {
+        let launch = BacktrackingSuite.cases.first { $0.id == "abandoned-4" }!
+        XCTAssertTrue(BacktrackingSuite.score(launch, output: "No forget it, they're swamped, I'll just read the terms myself tonight.").passed)
+        XCTAssertFalse(BacktrackingSuite.score(launch, output: "I'll review the terms tonight.").kept)
+
+        let coding = BacktrackingSuite.cases.first { $0.id == "coding-1" }!
+        XCTAssertTrue(BacktrackingSuite.score(coding, output: "Git checkout, sorry, the release branch, then pull and rebuild the Docker image.").passed)
+
+        let meeting = BacktrackingSuite.cases.first { $0.id == "kept-2" }!
+        XCTAssertFalse(BacktrackingSuite.score(meeting, output: "Meeting went well; demo liked; pricing concern for next week.").kept)
     }
 
     func testNormalizationMatchesNumbersAndLists() {
