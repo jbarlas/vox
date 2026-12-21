@@ -47,8 +47,12 @@ coverage — verify changes there by actually running the CLI or the app.
   reopen after rebuilding if you need to see a change take effect.
 
 - **Ad-hoc signing does not preserve app privacy grants across changed
-  builds.** Use the same `CODE_SIGN_IDENTITY` certificate (or `DEVELOPER_ID`
-  for distribution) for repeated builds. `vox update` checks both apps'
+  builds.** Use the same identity for repeated builds: `scripts/sign.sh`
+  picks up a keychain identity named "Vox Local Signing"
+  (`scripts/create-signing-cert.sh`) automatically, otherwise set
+  `CODE_SIGN_IDENTITY` (or `DEVELOPER_ID` for distribution). Test builds must
+  use `APP_BUNDLE=<elsewhere>`: `make app` into the default `dist/Vox.app`
+  replaces the owner's running app. `vox update` checks both apps'
   designated requirements before installing and requires
   `--allow-permission-reset` for an identity change, including migration
   from ad-hoc signing to a certificate. Regrant Microphone and Accessibility
