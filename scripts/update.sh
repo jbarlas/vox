@@ -230,6 +230,10 @@ if [[ -d "$APP" ]]; then
       fail "The new app has a different signing identity. Ad-hoc rebuilds can lose Accessibility and Microphone permissions. Reuse CODE_SIGN_IDENTITY or DEVELOPER_ID, or pass --allow-permission-reset and grant permissions again after updating."
     fi
     echo "==> Signing identity changed; grant Accessibility and Microphone permissions again after updating."
+    # Show exactly what changed, so an unexpected identity is visible before
+    # it is trusted with the Microphone and Accessibility grants.
+    echo "    installed designated requirement: $(cat "$STAGING/installed.requirement" 2>/dev/null || true)"
+    echo "    new designated requirement:       $(cat "$STAGING/staged.requirement" 2>/dev/null || true)"
   fi
 fi
 

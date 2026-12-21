@@ -12,9 +12,27 @@ NAME="${1:-${VOX_LOCAL_SIGNING_IDENTITY:-Vox Local Signing}}"
 KEYCHAIN="${KEYCHAIN:-$HOME/Library/Keychains/login.keychain-db}"
 DAYS="${DAYS:-3650}"
 
-if security find-identity -p codesigning "$KEYCHAIN" 2>/dev/null | grep -Fq "\"$NAME\""; then
-  echo "==> \"$NAME\" already exists in $KEYCHAIN; nothing to do."
+# An identity of this name counts as existing only if its certificate hasn't
+# expired; an expired one is left in place (remove it in Keychain Access) and
+# a new one is created, which scripts/sign.sh then prefers.
+valid_existing() {
+  security find-identity -p codesigning "$KEYCHAIN" 2>/dev/null \
+    | sed -n "s/^ *[0-9]*) \([0-9A-F]\{40\}\) \"\(.*\)\".*/\1 \2/p" \
+    | while read -r hash rest; do
+        [[ "$rest" == "$NAME" ]] || continue
+        security find-certificate -a -Z -p -c "$NAME" "$KEYCHAIN" 2>/dev/null \
+          | awk -v h="$hash" '/^SHA-1 hash:/{p=($3==h)} p' \
+          | sed -n '/BEGIN CERT/,/END CERT/p' \
+          | openssl x509 -noout -checkend 0 >/dev/null 2>&1 && echo "$hash"
+      done
+}
+
+if [[ -n "$(valid_existing)" ]]; then
+  echo "==> \"$NAME\" already exists in $KEYCHAIN and hasn't expired; nothing to do."
   exit 0
+fi
+if security find-identity -p codesigning "$KEYCHAIN" 2>/dev/null | grep -Fq "\"$NAME\""; then
+  echo "==> \"$NAME\" exists but has expired; creating a new one."
 fi
 
 WORK="$(mktemp -d)"
@@ -47,8 +65,9 @@ openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days "$DAYS" \
 openssl pkcs12 -export -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1 -name "$NAME" \
   -inkey "$WORK/key.pem" -in "$WORK/cert.pem" -out "$WORK/identity.p12" -passout "pass:$P12_PASS"
 
-echo "==> Importing into $KEYCHAIN (codesign may use the key without prompting)"
-security import "$WORK/identity.p12" -k "$KEYCHAIN" -P "$P12_PASS" -T /usr/bin/codesign
+echo "==> Importing into $KEYCHAIN (non-exportable key; codesign may use it without prompting)"
+# -x: the private key can never be exported from the keychain again.
+security import "$WORK/identity.p12" -k "$KEYCHAIN" -P "$P12_PASS" -x -T /usr/bin/codesign
 
 security find-identity -p codesigning "$KEYCHAIN" | grep -F "\"$NAME\""
 cat <<MSG
