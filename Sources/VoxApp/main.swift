@@ -10,5 +10,7 @@ MainActor.assumeIsolated {
     let delegate = AppDelegate()
     application.delegate = delegate
     application.setActivationPolicy(.accessory)
+    // Without a main menu, standard editing shortcuts never reach text fields.
+    MainMenu.install(on: application)
     application.run()
 }
