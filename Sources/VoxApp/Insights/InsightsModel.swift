@@ -32,8 +32,10 @@ final class InsightsModel: ObservableObject {
     @Published var expandedSession: UUID?
     /// Offscreen renders only: draw this row as hovered, and open the
     /// expanded row on this tab.
-    var previewHover: UUID?
+    @Published var previewHover: UUID?
     var previewTab: InsightsSessionText.Tab?
+    /// Offscreen renders only: draw this row's keyboard-focus ring.
+    @Published var previewFocus: UUID?
     @Published private(set) var report: InsightsReport
     @Published private(set) var todayReport: InsightsReport
     @Published private(set) var recent: [InsightsSessionItem] = []
