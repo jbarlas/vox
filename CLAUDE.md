@@ -13,6 +13,16 @@ make app      # rebuilds dist/Vox.app
 make install  # rebuilds + installs vox to $(brew --prefix)/bin
 ```
 
+CI (`.github/workflows/ci.yml`, check "ci / build-test") runs on every PR
+(against the PR merged with current main), every push to main, and on demand:
+whisper.cpp, `swift build`, `swift test`, then
+`scripts/render-insights-snapshots.sh`, whose `--check-*` passes fail the job
+on a layout or window-presence regression; the renders are uploaded as an
+artifact. `scripts/build-whisper.sh` pins CMake to `xcrun --sdk macosx`'s SDK
+and clang: with Command Line Tools newer than Xcode, CMake otherwise pairs
+Xcode's linker with the CLT SDK and fails with `ld: tapi error: malformed
+file ... unknown architecture`.
+
 `VoxCore`/`VoxCLI`/`VoxApp` are macOS-only/GUI and have no automated test
 coverage — verify changes there by actually running the CLI or the app.
 For the Vox window's Insights pane, `scripts/render-insights-snapshots.sh [DIR]`
