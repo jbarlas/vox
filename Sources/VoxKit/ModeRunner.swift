@@ -33,6 +33,11 @@ public struct ModeRunner: Sendable {
         self.clientFactory = clientFactory
     }
 
+    /// `vocabulary` (user terms plus corpus-seeded ones, see
+    /// `VocabularyEntry.merge`) becomes spelling guidance in an LLM mode's
+    /// system prompt, filtered and capped by `LLMGlossary`: seeded terms only
+    /// go to an endpoint on this Mac unless `seededToRemote`, and only those
+    /// the transcript sounds like. Raw and cleanup modes ignore it.
     /// `onRequest` fires with the model name immediately before an LLM
     /// request is sent — never for raw/cleanup modes, a blank transcript, or
     /// a client that fails its setup checks — so a UI can show "waiting for
@@ -44,6 +49,8 @@ public struct ModeRunner: Sendable {
     public func run(
         transcript: String,
         mode: ModeDefinition,
+        vocabulary: [VocabularyEntry] = [],
+        seededToRemote: Bool = false,
         applyOutputGuard: Bool = true,
         onRequest: (@Sendable (String) -> Void)? = nil
     ) async throws -> ModeResult {
@@ -54,6 +61,9 @@ public struct ModeRunner: Sendable {
         case .raw:
             return ModeResult(text: trimmed, mode: mode.name, kind: .raw)
         case .cleanup:
+            // No vocabulary rewrite here: without sentence context a seeded
+            // "Pushback" cannot be told apart from a spoken "push back".
+            // Whisper's initial prompt already biased the decode.
             return ModeResult(text: TextCleanup.clean(trimmed), mode: mode.name, kind: .cleanup)
         case .llm:
             // An empty transcript means the mic captured nothing; spending an
@@ -71,7 +81,13 @@ public struct ModeRunner: Sendable {
             // built-in prompts below are written to match.
             let request = ChatCompletionRequest(
                 model: effective.model,
-                systemPrompt: mode.prompt ?? "",
+                systemPrompt: Self.systemPrompt(
+                    mode.prompt ?? "",
+                    vocabulary: LLMGlossary.terms(
+                        for: trimmed, vocabulary: vocabulary,
+                        includeSeeded: effective.isLoopbackEndpoint || seededToRemote
+                    )
+                ),
                 priorTurns: (mode.examples ?? []).map {
                     ChatCompletionRequest.Turn(user: Self.wrap($0.input), assistant: $0.output)
                 },
@@ -107,6 +123,22 @@ public struct ModeRunner: Sendable {
                 llmModel: effective.model
             )
         }
+    }
+
+    /// The system prompt with the vocabulary glossary appended. Kept as an
+    /// addendum rather than woven into the mode's own prompt so a custom mode
+    /// gets the same guidance without editing it.
+    public static func systemPrompt(_ prompt: String, vocabulary: [String]) -> String {
+        let terms = VocabInjector.normalize(vocabulary)
+        guard !terms.isEmpty else { return prompt }
+        // Short on purpose: it rides on every LLM-mode request, and a small
+        // local model pays for each token.
+        let glossary = """
+            Names and terms the speaker uses: \(terms.joined(separator: ", ")). Where the transcript \
+            has a misheard or split form of one that is clearly meant (e.g. "pay pal" for \
+            "PayPal"), use this spelling. Leave ordinary language alone.
+            """
+        return prompt.isEmpty ? glossary : prompt + "\n\n" + glossary
     }
 
     static func wrap(_ transcript: String) -> String {

@@ -113,7 +113,7 @@ enum InsightsSnapshot {
     /// default and minimum window and a wide one, in each of its states.
     private static func renderRecentSessions(paths: VoxPaths, config: VoxConfig, to output: URL) {
         let widths: [(String, CGFloat)] = [("default", 660), ("minimum", 520), ("wide", 1000)]
-        enum State: String, CaseIterable { case rest, hover, hoverExpanded = "hover-expanded", expanded, original, raw, failed, notKept = "not-kept", search, searchOriginal = "search-original" }
+        enum State: String, CaseIterable { case rest, hover, hoverExpanded = "hover-expanded", expanded, original, raw, failed, notKept = "not-kept", search, searchOriginal = "search-original", focus, focusExpanded = "focus-expanded" }
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             for state in State.allCases {
                 for (sizeName, width) in widths where state == .hover || state == .rest || state == .hoverExpanded || sizeName == "default" {
@@ -130,6 +130,12 @@ enum InsightsSnapshot {
                         model.expandedSession = items.dropFirst().first { $0.text != nil }?.id
                     case .hover:
                         model.previewHover = items.dropFirst().first { $0.text != nil }?.id
+                    case .focus:
+                        // Tabbed to with the keyboard.
+                        model.previewFocus = items.dropFirst().first { $0.text != nil }?.id
+                    case .focusExpanded:
+                        model.expandedSession = items.dropFirst().first { $0.text != nil }?.id
+                        model.previewFocus = model.expandedSession
                     case .expanded, .original:
                         model.expandedSession = items.first { $0.text?.showsSwitch == true && $0.analysis?.status == .analyzed }?.id
                         model.previewTab = state == .original ? .original : .pasted
@@ -233,6 +239,14 @@ enum InsightsSnapshot {
                 if rest[row.id] == nil || frames.text[row.id] != rest[row.id] {
                     fail("width \(Int(width)): hover moved row text \(String(describing: rest[row.id])) -> \(String(describing: frames.text[row.id]))")
                 }
+                // The keyboard-focus ring is drawn over the row, never in it.
+                model.previewHover = nil
+                model.previewFocus = row.id
+                settle(hosting)
+                if frames.text[row.id] != rest[row.id] {
+                    fail("width \(Int(width)): focus ring moved row text \(String(describing: rest[row.id])) -> \(String(describing: frames.text[row.id]))")
+                }
+                model.previewFocus = nil
                 model.previewHover = nil
                 model.expandedSession = row.id
                 settle(hosting)

@@ -24,9 +24,9 @@ for range in today month all; do
 done
 VOX_HOME="$SCRATCH/demo" "$BIN" --render-insights-snapshots "$OUT" --range month --analysis --expand "Coding & tools"
 # Recent sessions on its own, in each state (hover Copy, expanded, original
-# transcript, raw mode, failed mode, text not kept, search).
+# transcript, raw mode, failed mode, text not kept, search, focus ring).
 VOX_HOME="$SCRATCH/demo" "$BIN" --render-insights-snapshots "$OUT/recent" --recent
-# Hovering a row must not move or re-wrap its text, and Copy must sit in the
+# Hovering a row or its focus ring must not move or re-wrap its text, and Copy must sit in the
 # same slot hovered and expanded (exits non-zero otherwise).
 VOX_HOME="$SCRATCH/demo" "$BIN" --render-insights-snapshots "$OUT" --check-hover-layout
 # The whole Vox window on each section, and the menu bar popover. Real

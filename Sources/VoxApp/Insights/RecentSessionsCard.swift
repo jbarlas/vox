@@ -91,7 +91,7 @@ private struct RecentSessionRow: View {
         Group {
             if expanded { expandedBody } else { collapsedBody }
         }
-        .modifier(RowKeys(expanded: expanded, toggle: toggle))
+        .modifier(RowKeys(expanded: expanded, previewRing: model.previewFocus == item.id, toggle: toggle))
         .accessibilityAction(named: expanded ? "Collapse" : "Expand") { toggle() }
         .onAppear {
             if let preview = model.previewTab, expanded { tab = preview } else if expanded, matchesOnlyOriginal { tab = .original }
@@ -439,15 +439,45 @@ struct CopySlotFrameKey: PreferenceKey {
 }
 
 /// Return or Space toggles the focused row; Escape collapses it.
+///
+/// The system focus effect is off (it draws a hard rectangle around the
+/// whole row, text included), so the row draws its own rounded ring: only
+/// when focus arrived from the keyboard (Tab), not when a click focused it,
+/// so clicking a row to expand it doesn't leave a ring behind. The ring is an
+/// overlay and never changes the row's layout.
 private struct RowKeys: ViewModifier {
     let expanded: Bool
+    /// Offscreen renders: draw the ring without focus.
+    var previewRing = false
     let toggle: () -> Void
+    @FocusState private var focused: Bool
+    @State private var showsRing = false
 
     func body(content: Content) -> some View {
         if #available(macOS 14.0, *) {
             content
                 .focusable()
                 .focusEffectDisabled()
+                .focused($focused)
+                .overlay(
+                    // The row's hover/expanded background extends 8pt
+                    // past its text on each side; the ring follows it.
+                    RoundedRectangle(cornerRadius: expanded ? 8 : 6)
+                        .strokeBorder(VoxTheme.accent.opacity(0.8), lineWidth: 2)
+                        .padding(.horizontal, -8)
+                        .opacity((focused && showsRing) || previewRing ? 1 : 0)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                )
+                .onChange(of: focused) { _, isFocused in
+                    showsRing = isFocused && Self.focusCameFromKeyboard
+                }
+                .onKeyPress(phases: .down) { _ in
+                    // A key pressed on the focused row means the user is on
+                    // the keyboard now; show where they are.
+                    if focused { showsRing = true }
+                    return .ignored
+                }
                 .onKeyPress(keys: [.return, .space]) { _ in
                     toggle()
                     return .handled
@@ -462,6 +492,12 @@ private struct RowKeys: ViewModifier {
                 .focusable()
                 .onExitCommand { if expanded { toggle() } }
         }
+    }
+
+    /// Focus moved during a key event (Tab / Shift-Tab), not a click.
+    static var focusCameFromKeyboard: Bool {
+        guard let event = NSApp.currentEvent else { return false }
+        return event.type == .keyDown || event.type == .keyUp
     }
 }
 

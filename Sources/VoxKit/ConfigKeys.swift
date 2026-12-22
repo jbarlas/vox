@@ -9,6 +9,7 @@ public enum ConfigKeys {
         "default_mode",
         "language",
         "vocab",
+        "vocab.send_seeded_to_remote_llm",
         "hotkey.enabled",
         "hotkey.key_code",
         "hotkey.modifiers",
@@ -58,6 +59,7 @@ public enum ConfigKeys {
         case "default_mode": return config.defaultMode
         case "language": return config.language ?? "auto"
         case "vocab": return config.vocabulary.joined(separator: ", ")
+        case "vocab.send_seeded_to_remote_llm": return String(config.sendsSeededVocabToRemoteLLM)
         case "hotkey.enabled": return String(config.hotkey.enabled)
         case "hotkey.key_code": return String(config.hotkey.keyCode)
         case "hotkey.modifiers": return config.hotkey.modifiers.joined(separator: "+")
@@ -153,6 +155,8 @@ public enum ConfigKeys {
                 )
             }
             config.output.destination = destination
+        case "vocab.send_seeded_to_remote_llm":
+            config.sendSeededVocabToRemoteLLM = try bool(value, key) ? true : nil
         case "output.keep_session_history":
             config.output.keepSessionHistory = try bool(value, key)
         case "output.session_history_limit":
