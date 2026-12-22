@@ -30,7 +30,7 @@ struct ModeMenuSection: View {
                 Text(caption(resolution)).font(.caption).foregroundStyle(.secondary)
                 if resolution.reason == .picked {
                     Button("Reset") { pickedMode = nil }
-                        .buttonStyle(.link).font(.caption)
+                        .voxLink().font(.caption)
                 }
             }
             if let app, app.bundleID != nil {
@@ -41,7 +41,7 @@ struct ModeMenuSection: View {
                 .help("Makes this the mode for \(app.name ?? "this app") whenever you dictate there")
             }
             Button("Edit app modes…", action: openAppModes)
-                .buttonStyle(.link).font(.caption)
+                .voxLink().font(.caption)
         }
     }
 

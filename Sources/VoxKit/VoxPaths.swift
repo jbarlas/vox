@@ -40,6 +40,21 @@ public struct VoxPaths: Sendable {
     /// Written once the first backfill from `sessions.json` has run, so
     /// "Delete all Insights data" is not undone by the next launch.
     public var insightsBackfillMarker: URL { supportDirectory.appendingPathComponent(".insights-backfilled") }
+    /// Kept dictation audio (`output.keep_recordings`), one compressed file
+    /// per session history entry, named by its id.
+    public var recordingsDirectory: URL { supportDirectory.appendingPathComponent("recordings", isDirectory: true) }
+    /// Counts "Delete all recordings" runs; see `RecordingStore.commit`.
+    public var recordingsGenerationFile: URL { supportDirectory.appendingPathComponent("recordings.generation") }
+    /// Where a `sessions.json` that couldn't be decoded is moved before a new
+    /// history is started (`sessions.corrupt-<time>.json`).
+    public func corruptSessionsBackup(at date: Date) -> URL {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "UTC")
+        formatter.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
+        return supportDirectory.appendingPathComponent("\(Self.corruptSessionsPrefix)\(formatter.string(from: date)).json")
+    }
+    public static let corruptSessionsPrefix = "sessions.corrupt-"
     public var logFile: URL { supportDirectory.appendingPathComponent("vox.log") }
     public var vocabularyDirectory: URL { supportDirectory.appendingPathComponent("vocab", isDirectory: true) }
     /// Output of `vox vocab seed`; see `CorpusVocabulary`.
@@ -50,6 +65,7 @@ public struct VoxPaths: Sendable {
     public var configLockFile: URL { supportDirectory.appendingPathComponent("config.json.lock") }
     public var sessionsLockFile: URL { supportDirectory.appendingPathComponent("sessions.json.lock") }
     public var corpusVocabularyLockFile: URL { vocabularyDirectory.appendingPathComponent("corpus.json.lock") }
+    public var recordingsLockFile: URL { supportDirectory.appendingPathComponent("recordings.lock") }
     public var insightsLockFile: URL { supportDirectory.appendingPathComponent("insights.jsonl.lock") }
 
     public func modelFile(for model: WhisperModel) -> URL {

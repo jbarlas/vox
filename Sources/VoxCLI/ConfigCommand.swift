@@ -76,6 +76,16 @@ struct ConfigCommand: AsyncParsableCommand {
                 let updated = try store.update { config in
                     try ConfigKeys.set(key, to: value, in: &config)
                 }
+                if key == "output.keep_recordings" {
+                    // Off means off now, not at the next sweep: delete what is
+                    // kept (or what a shorter period no longer covers). A
+                    // running app re-reads the setting before every save.
+                    let swept = RecordingStore(paths: configOptions.paths)
+                        .sweep(retention: updated.output.keepRecordings)
+                    if swept.expired > 0 {
+                        Stderr.write("Deleted \(swept.expired) kept recording\(swept.expired == 1 ? "" : "s").")
+                    }
+                }
                 Stdout.write(try ConfigKeys.get(key, from: updated))
             } catch {
                 voxError(from: error).printToStderr()

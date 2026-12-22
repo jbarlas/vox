@@ -49,7 +49,7 @@ struct LLMPane: View {
                     }
                     Spacer()
                     Button("Apply") { apply() }
-                        .voxProminentButton()
+                        .voxButton(.primary)
                         .disabled(!hasEdits)
                 }
             }
@@ -93,7 +93,7 @@ struct LLMPane: View {
                             ProgressView().controlSize(.small)
                         } else {
                             Button("Refresh") { Task { await refreshModelList() } }
-                                .buttonStyle(.link)
+                                .voxLink()
                                 .font(.caption)
                         }
                     }
@@ -117,7 +117,7 @@ struct LLMPane: View {
     private func modelRow(_ name: String, isActive: Bool, isListed: Bool) -> some View {
         HStack {
             Button(name) { model = name }
-                .buttonStyle(.link)
+                .voxLink()
                 .fontWeight(isActive ? .semibold : .regular)
             if isActive {
                 Image(systemName: "checkmark.circle.fill")

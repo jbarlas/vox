@@ -29,14 +29,27 @@ enum AppModesSnapshot {
             FileHandle.standardError.write(Data("error: \(error)\n".utf8))
             exit(1)
         }
+        VoxTheme.offscreenRender = true
         let state = AppState(paths: paths, tracksApps: false)
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             let scheme = appearance == .darkAqua ? "dark" : "light"
             for (name, size) in [("default", VoxWindow.defaultSize), ("minimum", VoxWindow.minimumSize)] {
                 let url = output.appendingPathComponent("window-app-modes-\(name)-\(scheme).png")
                 InsightsSnapshot.render(
-                    WindowStandIn(state: state, section: .appModes), size: size,
-                    appearance: appearance, to: url, hiddenTitleBar: true
+                    VoxWindowView(state: state, pinned: .appModes), size: size,
+                    appearance: appearance, to: url, hiddenTitleBar: true, desktop: true
+                )
+                print(url.path)
+            }
+            // Increase Contrast (System Settings › Accessibility › Display).
+            do {
+                let contrast: NSAppearance.Name = appearance == .darkAqua ? .accessibilityHighContrastDarkAqua : .accessibilityHighContrastAqua
+                VoxTheme.forceIncreasedContrast = true
+                defer { VoxTheme.forceIncreasedContrast = false }
+                let url = output.appendingPathComponent("window-app-modes-\(scheme)-contrast.png")
+                InsightsSnapshot.render(
+                    VoxWindowView(state: state, pinned: .appModes), size: VoxWindow.defaultSize,
+                    appearance: contrast, to: url, hiddenTitleBar: true, desktop: true
                 )
                 print(url.path)
             }
@@ -80,8 +93,8 @@ enum AppModesSnapshot {
             let scheme = appearance == .darkAqua ? "dark" : "light"
             let url = output.appendingPathComponent("window-config-unreadable-\(scheme).png")
             InsightsSnapshot.render(
-                WindowStandIn(state: brokenState, section: .appModes), size: VoxWindow.defaultSize,
-                appearance: appearance, to: url, hiddenTitleBar: true
+                VoxWindowView(state: brokenState, pinned: .appModes), size: VoxWindow.defaultSize,
+                appearance: appearance, to: url, hiddenTitleBar: true, desktop: true
             )
             print(url.path)
         }

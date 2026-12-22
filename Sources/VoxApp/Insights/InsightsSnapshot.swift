@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import VoxCore
 import VoxKit
 
 /// Offscreen renders of the Insights pane for design review, used by
@@ -59,6 +60,11 @@ enum InsightsSnapshot {
                 )]
             }
         }
+        if arguments.contains("--privacy") {
+            config.output.keepRecordings = .thirtyDays
+            renderPrivacy(paths: paths, config: config, to: output)
+            exit(0)
+        }
         if arguments.contains("--check-hover-layout") {
             exit(checkHoverLayout(paths: paths, config: config) ? 0 : 1)
         }
@@ -116,14 +122,20 @@ enum InsightsSnapshot {
     /// default and minimum window and a wide one, in each of its states.
     private static func renderRecentSessions(paths: VoxPaths, config: VoxConfig, to output: URL) {
         let widths: [(String, CGFloat)] = [("default", 660), ("minimum", 520), ("wide", 1000)]
-        enum State: String, CaseIterable { case rest, hover, hoverExpanded = "hover-expanded", expanded, original, raw, failed, notKept = "not-kept", search, searchOriginal = "search-original", focus, focusExpanded = "focus-expanded" }
+        enum State: String, CaseIterable {
+            case rest, hover, hoverExpanded = "hover-expanded", expanded, original, raw, failed, notKept = "not-kept", search, searchOriginal = "search-original", focus, focusExpanded = "focus-expanded"
+            // A kept recording: Play and Re-transcribe with…, then a run in
+            // progress, a finished one beside the text, and a failed one.
+            case recording, retranscribing, retranscribed, retranscribeFailed = "retranscribe-failed"
+        }
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             for state in State.allCases {
                 for (sizeName, width) in widths where state == .hover || state == .rest || state == .hoverExpanded || sizeName == "default" {
                     let model = InsightsModel(paths: paths, loadConfig: { config }, saveConfig: { _ in nil }, isDictating: { false })
+                    model.previewModels = ["tiny.en", "base.en", "small.en"]
                     model.range = .month
                     model.refresh()
-                    waitUntil(timeout: 5) { model.recent.contains { $0.text != nil } }
+                    waitUntil(timeout: 5) { model.recent.contains { $0.text != nil } && !model.recordedSessions.isEmpty }
                     let items = model.recent.prefix(RecentSessionsCard.shown)
                     switch state {
                     case .rest:
@@ -155,6 +167,22 @@ enum InsightsSnapshot {
                         RunLoop.main.run(until: Date().addingTimeInterval(0.6))
                         waitUntil(timeout: 5) { model.recent.allSatisfy { $0.text?.contains("weeks") ?? true } }
                         model.expandedSession = model.recent.dropFirst().first { $0.text?.matchesOnlyOriginal("weeks") == true }?.id
+                    case .recording, .retranscribing, .retranscribed, .retranscribeFailed:
+                        let item = items.first { model.recordedSessions.contains($0.id) && $0.text?.showsSwitch == true }
+                        model.expandedSession = item?.id
+                        if let item, let text = item.text {
+                            let original = text.original ?? text.pasted
+                            let state: Retranscription.State? = switch state {
+                            case .retranscribing: .running
+                            case .retranscribed: .done(DemoTopics.retranscribed(original))
+                            case .retranscribeFailed: .failed("Model 'medium.en' is not installed. Run `vox models download medium.en` first.")
+                            default: nil
+                            }
+                            if let state {
+                                let name = if case .failed = state { "medium.en" } else { "small.en" }
+                                model.retranscriptions[item.id] = Retranscription(model: name, state: state)
+                            }
+                        }
                     case .search:
                         model.searchQuery = "branch"
                         model.searchChanged()
@@ -177,10 +205,39 @@ enum InsightsSnapshot {
         }
     }
 
+    /// Vox window › Privacy & data, the whole pane, light and dark:
+    /// Recordings on, with synthetic recordings kept. Writes that setting to
+    /// the scratch `VOX_HOME`'s config.json (the pane reads `AppState`).
+    private static func renderPrivacy(paths: VoxPaths, config: VoxConfig, to output: URL) {
+        try? ConfigStore(paths: paths).save(config)
+        VoxTheme.offscreenRender = true
+        defer { VoxTheme.offscreenRender = false }
+        let state = AppState(paths: paths, tracksApps: false)
+        state.insights.refresh()
+        waitUntil(timeout: 5) { state.insights.recordingUsage.count > 0 }
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            let url = output.appendingPathComponent("privacy-\(appearance == .darkAqua ? "dark" : "light").png")
+            // The real window (#58 removed the old stand-in this used).
+            render(
+                VoxWindowView(state: state, pinned: .privacy),
+                size: CGSize(width: VoxWindow.defaultSize.width, height: 2000),
+                appearance: appearance,
+                to: url,
+                hiddenTitleBar: true,
+                desktop: true
+            )
+            print(url.path)
+        }
+    }
+
     /// The whole Vox window on each section, and the popover, light and
     /// dark. Real Liquid Glass only draws on screen, so the script sets
-    /// `VOX_NO_GLASS=1` and these show the macOS 13–15 fallback look.
+    /// `VOX_NO_GLASS=1` and these show the macOS 13–15 fallback look, over a
+    /// synthetic wallpaper standing in for the blurred desktop (a behind-
+    /// window material is blank offscreen).
     private static func renderWindow(paths: VoxPaths, to output: URL) {
+        VoxTheme.offscreenRender = true
+        defer { VoxTheme.offscreenRender = false }
         let state = AppState(paths: paths, tracksApps: false)
         state.insights.range = .month
         state.insights.refresh()
@@ -189,8 +246,50 @@ enum InsightsSnapshot {
             let scheme = appearance == .darkAqua ? "dark" : "light"
             for section in VoxSection.allCases {
                 let url = output.appendingPathComponent("window-\(section.rawValue)-\(scheme).png")
-                render(WindowStandIn(state: state, section: section), size: VoxWindow.defaultSize, appearance: appearance, to: url, hiddenTitleBar: true)
+                render(
+                    VoxWindowView(state: state, pinned: section), size: VoxWindow.defaultSize, appearance: appearance,
+                    to: url, hiddenTitleBar: true, desktop: true
+                )
                 print(url.path)
+            }
+            // Modes again on an LLM mode, for the prompt editor and fields.
+            // (Selection starts on the default mode; this writes only the
+            // scratch VOX_HOME's config.)
+            let defaultMode = state.config.defaultMode
+            if state.config.modes.contains(where: { $0.name == "smooth" }) {
+                _ = state.save { $0.defaultMode = "smooth" }
+                let url = output.appendingPathComponent("window-modes-llm-\(scheme).png")
+                render(
+                    VoxWindowView(state: state, pinned: .modes), size: VoxWindow.defaultSize, appearance: appearance,
+                    to: url, hiddenTitleBar: true, desktop: true
+                )
+                print(url.path)
+                _ = state.save { $0.defaultMode = defaultMode }
+            }
+            // Privacy & data at full height, down to the endpoint override.
+            do {
+                let url = output.appendingPathComponent("window-privacy-full-\(scheme).png")
+                render(
+                    VoxWindowView(state: state, pinned: .privacy), size: CGSize(width: VoxWindow.defaultSize.width, height: 2300),
+                    appearance: appearance, to: url, hiddenTitleBar: true, desktop: true
+                )
+                print(url.path)
+            }
+            // Increase Contrast (System Settings › Accessibility › Display):
+            // the panes where drawn controls sit on cards.
+            let contrast: NSAppearance.Name = appearance == .darkAqua ? .accessibilityHighContrastDarkAqua : .accessibilityHighContrastAqua
+            // Scoped, so the popover below renders without it.
+            do {
+                VoxTheme.forceIncreasedContrast = true
+                defer { VoxTheme.forceIncreasedContrast = false }
+                for section in [VoxSection.modes, .appModes, .output, .privacy] {
+                    let url = output.appendingPathComponent("window-\(section.rawValue)-\(scheme)-contrast.png")
+                    render(
+                        VoxWindowView(state: state, pinned: section), size: VoxWindow.defaultSize, appearance: contrast,
+                        to: url, hiddenTitleBar: true, desktop: true
+                    )
+                    print(url.path)
+                }
             }
             let popover = PopoverView(state: state)
             let probe = NSHostingView(rootView: popover)
@@ -378,7 +477,9 @@ enum InsightsSnapshot {
         RunLoop.main.run(until: Date().addingTimeInterval(0.3))
     }
 
-    static func render<V: View>(_ view: V, size: CGSize, appearance: NSAppearance.Name, to url: URL, hiddenTitleBar: Bool = false) {
+    static func render<V: View>(
+        _ view: V, size: CGSize, appearance: NSAppearance.Name, to url: URL, hiddenTitleBar: Bool = false, desktop: Bool = false
+    ) {
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: hiddenTitleBar ? [.titled, .closable, .resizable, .fullSizeContentView] : [.titled, .closable, .resizable],
@@ -409,13 +510,41 @@ enum InsightsSnapshot {
         flattened.size = host.bounds.size
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: flattened)
+        let bounds = NSRect(origin: .zero, size: host.bounds.size)
         NSAppearance(named: appearance)!.performAsCurrentDrawingAppearance {
-            NSColor.windowBackgroundColor.setFill()
-            NSRect(origin: .zero, size: host.bounds.size).fill()
+            if desktop {
+                drawDesktopStandIn(in: bounds, dark: appearance == .darkAqua || appearance == .accessibilityHighContrastDarkAqua)
+            } else {
+                NSColor.windowBackgroundColor.setFill()
+                bounds.fill()
+            }
         }
-        image.draw(in: NSRect(origin: .zero, size: host.bounds.size))
+        image.draw(in: bounds)
+        if desktop { drawTrafficLights(in: bounds) }
         NSGraphicsContext.restoreGraphicsState()
         try? flattened.representation(using: .png, properties: [:])?.write(to: url)
+    }
+
+    /// A synthetic wallpaper, blurred-looking, under a wash approximating the
+    /// window's backdrop material — so the renders show the translucent
+    /// panels as they sit on a desktop. Not a real material sample.
+    private static func drawDesktopStandIn(in bounds: NSRect, dark: Bool) {
+        let colors = dark
+            ? [NSColor(srgbRed: 0.20, green: 0.12, blue: 0.45, alpha: 1), NSColor(srgbRed: 0.42, green: 0.14, blue: 0.48, alpha: 1), NSColor(srgbRed: 0.10, green: 0.16, blue: 0.42, alpha: 1)]
+            : [NSColor(srgbRed: 0.78, green: 0.74, blue: 0.98, alpha: 1), NSColor(srgbRed: 0.96, green: 0.76, blue: 0.88, alpha: 1), NSColor(srgbRed: 0.72, green: 0.84, blue: 0.98, alpha: 1)]
+        NSGradient(colors: colors)?.draw(in: bounds, angle: -35)
+        (dark ? NSColor.black.withAlphaComponent(0.42) : NSColor.white.withAlphaComponent(0.45)).setFill()
+        bounds.fill(using: .sourceOver)
+    }
+
+    /// The window's close / minimise / zoom buttons, which an offscreen
+    /// hosting view doesn't draw, at their usual spot.
+    private static func drawTrafficLights(in bounds: NSRect) {
+        let colors = [NSColor(srgbRed: 1, green: 0.37, blue: 0.34, alpha: 1), NSColor(srgbRed: 1, green: 0.74, blue: 0.18, alpha: 1), NSColor(srgbRed: 0.16, green: 0.79, blue: 0.25, alpha: 1)]
+        for (index, color) in colors.enumerated() {
+            color.setFill()
+            NSBezierPath(ovalIn: NSRect(x: 20 + CGFloat(index) * 20, y: bounds.height - 20 - 6, width: 12, height: 12)).fill()
+        }
     }
 
     /// Synthetic sessions only: 45 days, older ones backfilled from history
@@ -480,10 +609,25 @@ enum InsightsSnapshot {
                         errorMessage: failed ? "Mode 'smooth' failed: the LLM endpoint wasn't reachable" : nil,
                         createdAt: started
                     ))
+                    // The last few days also keep a recording: a synthetic
+                    // tone, never anyone's voice.
+                    if day < 4 { keepSyntheticRecording(id: row.id, seconds: Double(audioMs) / 1000, paths: paths) }
                 }
             }
         }
     }
+}
+
+/// A sine tone the length of the dictation, encoded like a real kept
+/// recording.
+private func keepSyntheticRecording(id: UUID, seconds: Double, paths: VoxPaths) {
+    let count = Int(min(seconds, 20) * PCMAudio.sampleRate)
+    let samples = (0..<count).map { Float(sin(2 * Double.pi * 220 * Double($0) / PCMAudio.sampleRate) * 0.2) }
+    let store = RecordingStore(paths: paths)
+    let encoded = FileManager.default.temporaryDirectory.appendingPathComponent("vox-demo-\(id.uuidString).aac")
+    defer { try? FileManager.default.removeItem(at: encoded) }
+    guard (try? RecordingEncoder.writeAAC(PCMAudio(samples: samples), to: encoded)) != nil else { return }
+    try? store.importFile(at: encoded, id: id)
 }
 
 private struct SeededGenerator: RandomNumberGenerator {
@@ -526,44 +670,6 @@ private struct SnapshotChrome: View {
 /// The Vox window for offscreen renders: the real detail pane, beside a
 /// plain stand-in for the sidebar. The real sidebar is a system list whose
 /// glass (macOS 26+) never draws offscreen; this one only shows where it is.
-struct WindowStandIn: View {
-    @ObservedObject var state: AppState
-    let section: VoxSection
-
-    var body: some View {
-        HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 2) {
-                ForEach(VoxSection.Group.allCases) { group in
-                    Text(group.title)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .padding(.leading, 10)
-                        .padding(.top, 10)
-                        .padding(.bottom, 2)
-                    ForEach(group.sections) { item in
-                        let selected = item == section
-                        SidebarRow(section: item)
-                            .foregroundStyle(selected ? Color.white : Color.primary)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(selected ? VoxTheme.accent : .clear))
-                    }
-                }
-                Spacer()
-            }
-            .padding(.top, 40)
-            .padding(.horizontal, 10)
-            .frame(width: 200)
-            .frame(maxHeight: .infinity)
-            .background(Color.primary.opacity(0.04))
-            Divider()
-            VoxWindowView.pane(for: section, state: state, show: { _ in })
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        }
-        .tint(VoxTheme.accent)
-    }
-}
-
 private func with<T>(_ value: T, _ mutate: (inout T) -> Void) -> T {
     var copy = value
     mutate(&copy)
@@ -573,6 +679,19 @@ private func with<T>(_ value: T, _ mutate: (inout T) -> Void) -> T {
 /// Synthetic topics and summaries for the demo data, deliberately as
 /// specific as a small model's free-form topics tend to be.
 enum DemoTopics {
+    /// A stand-in "other model" output for an original transcript: the same
+    /// words with a few plausible differences (fillers dropped, one word
+    /// misheard, a compound split).
+    static func retranscribed(_ original: String) -> String {
+        var words = original.split(separator: " ").map(String.init)
+        words.removeAll { ["um", "uh"].contains($0.lowercased()) }
+        if let index = words.firstIndex(where: { $0.count > 5 && $0.allSatisfy(\.isLetter) }) {
+            words[index] = words[index].lowercased() == "feature" ? "future" : String(words[index].dropLast()) + "s"
+        }
+        if let index = words.firstIndex(where: { $0.lowercased() == "on" }) { words[index] = "in" }
+        return words.joined(separator: " ")
+    }
+
     struct Sample {
         let topic: String
         let summary: String

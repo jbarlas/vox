@@ -4,70 +4,50 @@ import SwiftUI
 import VoxCore
 import VoxKit
 
-/// The Vox window: a sidebar of sections (grouped per `VoxSection.Group`)
-/// and a detail pane for the selected one. On macOS 26+ the sidebar is a
-/// Liquid Glass panel floating over the content, which runs underneath it
-/// (`backgroundExtensionEffect`); before that it is the standard sidebar.
+/// The Vox window: a floating sidebar panel of sections (grouped per
+/// `VoxSection.Group`) beside the selected section's pane, over a
+/// translucent backdrop of the desktop. On macOS 26+ the sidebar and cards
+/// are Liquid Glass; before that, drawn translucent panels of the same shape.
+///
+/// The sidebar is drawn here rather than by `NavigationSplitView`: that one
+/// is a full-height column with a hard divider and the system-accent (blue)
+/// selection, where Vox's look is an inset, rounded panel with an indigo
+/// selection.
 struct VoxWindowView: View {
     /// UserDefaults key for the selected section; written directly by
     /// `StatusItemController.openWindow(section:)` to open on a pane. Keeps
     /// the old Settings window's key, so it reopens where it was.
     static let sectionKey = "settings.section"
+    static let sidebarWidth: CGFloat = 212
     @ObservedObject var state: AppState
     /// Offscreen renders pin a section instead of reading the stored one.
     var pinned: VoxSection?
     // Persisted by identifier so the window reopens on the last section
     // across launches; `resolve` tolerates a stale value.
     @AppStorage(VoxWindowView.sectionKey) private var storedSection = VoxSection.initial.rawValue
-    // `.all` and never anything else: the sidebar is the only way to reach a
-    // section, so it must not be collapsible.
-    @State private var columnVisibility = NavigationSplitViewVisibility.all
 
     var body: some View {
-        NavigationSplitView(columnVisibility: $columnVisibility) {
-            List(selection: selection) {
-                ForEach(VoxSection.Group.allCases) { group in
-                    Section(group.title) {
-                        ForEach(group.sections) { section in
-                            SidebarRow(section: section).tag(section)
-                        }
-                    }
-                }
-            }
-            .listStyle(.sidebar)
-            .navigationSplitViewColumnWidth(min: 180, ideal: 200, max: 240)
-        } detail: {
-            Self.pane(for: selection.wrappedValue ?? .initial, state: state, show: show)
+        HStack(spacing: 0) {
+            VoxSidebar(selection: selected, select: show)
+                .frame(width: Self.sidebarWidth)
+                .padding(8)
+                .ignoresSafeArea(.container, edges: .top)
+            Self.pane(for: selected, state: state, show: show)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .background { backdrop }
         }
-        .modifier(NoSidebarToggle())
-        .onChange(of: columnVisibility) { visibility in
-            if visibility != .all { columnVisibility = .all }
-        }
+        .background { backdrop }
         .tint(VoxTheme.accent)
         .frame(minWidth: VoxWindow.minimumSize.width, minHeight: VoxWindow.minimumSize.height)
     }
 
-    /// The desktop behind the window, blurred; on macOS 26+ it also extends
-    /// under the floating glass sidebar.
-    @ViewBuilder private var backdrop: some View {
-        if #available(macOS 26, *), VoxTheme.usesGlass {
-            WindowBackdrop().backgroundExtensionEffect().ignoresSafeArea()
-        } else {
-            WindowBackdrop().ignoresSafeArea()
-        }
+    /// The desktop behind the window, blurred (a light, see-through
+    /// material, `WindowBackdrop`); the sidebar and cards float over it.
+    private var backdrop: some View {
+        WindowBackdrop().ignoresSafeArea()
     }
 
-    /// `List(selection:)` wants an optional and clears it on some deselect
-    /// gestures; a section is always shown, so `nil` keeps the current one.
-    private var selection: Binding<VoxSection?> {
-        Binding(
-            get: { pinned ?? VoxSection.resolve(storedSection) },
-            set: { newValue in
-                if let newValue { storedSection = newValue.rawValue }
-            }
-        )
+    private var selected: VoxSection {
+        pinned ?? VoxSection.resolve(storedSection)
     }
 
     private func show(_ section: VoxSection) {
@@ -110,33 +90,115 @@ struct VoxWindowView: View {
     }
 }
 
-struct SidebarRow: View {
-    let section: VoxSection
+/// The floating sidebar panel: section groups, an indigo selection, and
+/// up/down arrow keys to move between sections.
+struct VoxSidebar: View {
+    let selection: VoxSection
+    let select: (VoxSection) -> Void
+    @Environment(\.colorScheme) private var scheme
+
+    private static let radius: CGFloat = 16
 
     var body: some View {
-        HStack(spacing: 6) {
-            Label(section.title, systemImage: section.systemImage)
-            Spacer(minLength: 4)
-            if let badge = section.badge {
-                Text(badge)
-                    .font(.system(size: 9.5, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 1.5)
-                    .background(Capsule().fill(Color.primary.opacity(0.08)))
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 1) {
+                ForEach(VoxSection.Group.allCases) { group in
+                    Text(group.title)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.leading, 10)
+                        .padding(.top, 12)
+                        .padding(.bottom, 3)
+                        .accessibilityAddTraits(.isHeader)
+                    ForEach(group.sections) { section in
+                        SidebarRow(section: section, selected: section == selection) { select(section) }
+                    }
+                }
+            }
+            // Clear of the traffic lights, which sit over the panel's top.
+            .padding(.top, 34)
+            .padding(.horizontal, 8)
+            .padding(.bottom, 10)
+        }
+        .frame(maxHeight: .infinity)
+        .modifier(SidebarPanel(radius: Self.radius))
+        .voxArrowKeys { direction in
+            let order = VoxSection.Group.allCases.flatMap(\.sections)
+            guard let index = order.firstIndex(of: selection) else { return }
+            switch direction {
+            case .up where index > 0: select(order[index - 1])
+            case .down where index < order.count - 1: select(order[index + 1])
+            default: break
             }
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Sections")
     }
 }
 
-/// The sidebar can't be collapsed, so it gets no toggle button (macOS 14+;
-/// on 13 the toggle shows but the sidebar re-opens itself).
-private struct NoSidebarToggle: ViewModifier {
+/// One sidebar row: indigo pill when selected, a soft wash on hover.
+struct SidebarRow: View {
+    let section: VoxSection
+    var selected = false
+    var action: () -> Void = {}
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: section.systemImage)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(selected ? Color.white : VoxTheme.accentText)
+                    .frame(width: 18)
+                Text(section.title)
+                    .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? Color.white : Color.primary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if let badge = section.badge {
+                    Text(badge)
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(selected ? Color.white : Color.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1.5)
+                        .background(Capsule().fill(selected ? Color.white.opacity(0.22) : Color.primary.opacity(0.08)))
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(selected ? VoxTheme.accent : Color.primary.opacity(hovering ? 0.07 : 0))
+                    .shadow(color: selected ? VoxTheme.accent.opacity(0.35) : .clear, radius: 6, y: 2)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// The sidebar's floating panel: Liquid Glass on macOS 26+, a translucent
+/// drawn panel before that; both with the Vox rim.
+private struct SidebarPanel: ViewModifier {
+    let radius: CGFloat
+    @Environment(\.colorScheme) private var scheme
+
     func body(content: Content) -> some View {
-        if #available(macOS 14, *) {
-            content.toolbar(removing: .sidebarToggle)
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        if #available(macOS 26, *), VoxTheme.usesGlass {
+            content
+                .glassEffect(.regular.tint(VoxTheme.glassLift(scheme)), in: shape)
+                .overlay(VoxRim(radius: radius))
         } else {
             content
+                .background(
+                    shape
+                        .fill(scheme == .dark ? Color.white.opacity(0.09) : Color.white.opacity(0.55))
+                        .shadow(color: .black.opacity(scheme == .dark ? 0.35 : 0.12), radius: 16, y: 6)
+                )
+                .overlay(VoxRim(radius: radius))
         }
     }
 }
@@ -148,6 +210,7 @@ struct ConfigErrorBanner: View {
     @ObservedObject var state: AppState
     let message: String
     @State private var resetError: String?
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -166,22 +229,26 @@ struct ConfigErrorBanner: View {
                 .textSelection(.enabled)
             HStack {
                 Button("Reload") { state.reloadConfig() }
+                    .voxButton(.primary, size: .small)
                 Button("Show in Finder") {
                     NSWorkspace.shared.activateFileViewerSelecting([state.paths.configFile])
                 }
+                .voxButton(size: .small)
                 Spacer()
                 Button("Back Up and Use Defaults") {
                     if case .failure(let error) = state.resetUnreadableConfig() {
                         resetError = error.localizedDescription
                     }
                 }
+                .voxButton(size: .small)
                 .help("Moves the file aside as config.invalid-<time>.json and starts over with default settings")
             }
             .controlSize(.small)
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.orange.opacity(0.12)))
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.orange.opacity(contrast.voxIncreased ? 0.2 : 0.12)))
+        .voxEdge(RoundedRectangle(cornerRadius: 12, style: .continuous), contrast.voxIncreased ? Color.orange : nil)
         .padding(.horizontal, 24)
         .padding(.top, 12)
     }

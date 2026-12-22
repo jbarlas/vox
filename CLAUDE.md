@@ -20,7 +20,10 @@ renders it offscreen from synthetic data in a throwaway `VOX_HOME` (default and
 minimum window size, light and dark, every range) without showing a window or
 starting the hotkey/microphone. `--recent` renders just Recent sessions in each
 state (hover Copy, expanded, original transcript, raw and failed modes, text
-not kept, search, keyboard focus ring); its demo session history is synthetic too.
+not kept, search, keyboard focus ring, and a kept recording: play,
+re-transcribing, re-transcribed, failed); its demo session history and
+recordings (sine tones) are synthetic too. `--privacy` renders Privacy & data
+with Keep recordings on.
 `VOX_HOME=<scratch> VoxApp --render-app-modes <dir>` renders the window's
 App modes pane and the menu bar's Mode menu from synthetic rules. Only run a render
 after `swift build` succeeds: an older VoxApp binary doesn't know a new flag
@@ -33,9 +36,22 @@ in the expanded row isn't covered by it.
 It also renders every pane of the Vox window and the popover into `DIR/window`
 (`--window`). Real Liquid Glass (`glassEffect`, the system sidebar) never
 draws offscreen — not with `ImageRenderer`, an unshown window's
-`cacheDisplay`, or `CALayer.render` — so those renders set `VOX_NO_GLASS=1`
-(the macOS 13–15 fallback look) and draw a stand-in for the sidebar. Check
-real glass on screen after installing. `--check-window-presence` drives the
+`cacheDisplay`, or `CALayer.render`; a glass card renders as an empty rim) —
+so the script exports `VOX_NO_GLASS=1` for every render (the macOS 13–15
+fallback look). Window renders sit over a synthetic wallpaper standing in for
+the blurred desktop (the behind-window material paints flat grey offscreen,
+so `VoxTheme.offscreenRender` makes it clear). The sidebar is Vox's own
+(`VoxSidebar`), not `NavigationSplitView`, so it renders as is. Check real
+glass on screen after installing. Buttons go through `voxButton(_:size:)`
+(primary / secondary / destructive), links through `voxLink()`, text inputs
+through `voxField()` / `voxEditor()`; a button with no style inside a pane
+or card is already a secondary capsule. Drawn controls read
+`colorSchemeContrast` through `VoxPalette` (solid edges and fills under
+Increase Contrast); offscreen, a high-contrast `NSAppearance` doesn't set
+it, so the `*-contrast` window renders force it with
+`VoxTheme.forceIncreasedContrast`. Use `Capsule(style: .circular)` for a
+stroked capsule: the default style leaves a short straight segment at each
+end that a stroke draws as a tick. `--check-window-presence` drives the
 real `VoxWindowController` (window never ordered in) through open/close
 cycles with a recording `ActivationHost` and fails on a wrong
 activation-policy call or a lost window frame; the rules themselves are

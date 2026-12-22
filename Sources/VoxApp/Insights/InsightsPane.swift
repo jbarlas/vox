@@ -59,6 +59,8 @@ struct InsightsDashboard: View {
                     .onAppear { contentWidth = geometry.size.width }
                     .onChange(of: geometry.size.width) { contentWidth = $0 }
             })
+            .buttonStyle(VoxCapsuleButtonStyle(kind: .secondary, size: .small))
+            .voxGlassGroup()
             .padding(.horizontal, 24)
             .padding(.top, 8)
             .padding(.bottom, 28)
@@ -118,8 +120,8 @@ struct InsightsDashboard: View {
         ) {
             Text(typingCaption)
             Button(typingLink) { showingTypingSheet = true }
-                .buttonStyle(.link)
-                .foregroundStyle(VoxTheme.accent)
+                .voxLink()
+                .foregroundStyle(VoxTheme.accentText)
                 .help("Set your own typing speed, or take a quick typing test")
         }
     }
@@ -349,12 +351,12 @@ private struct WPMChart: View {
                         .interpolationMethod(.monotone)
                 }
                 LineMark(x: .value("Day", point.date), y: .value("WPM", point.wpm), series: .value("Run", run))
-                    .foregroundStyle(VoxTheme.accent)
+                    .foregroundStyle(VoxTheme.accentText)
                     .interpolationMethod(.monotone)
                 // Every point is marked, so a day standing alone between gaps
                 // still shows.
                 PointMark(x: .value("Day", point.date), y: .value("WPM", point.wpm))
-                    .foregroundStyle(VoxTheme.accent)
+                    .foregroundStyle(VoxTheme.accentText)
                     .symbolSize(series.bucket == .session ? 24 : 14)
             }
             // Average for the selected range; its value is in the header, so
@@ -362,7 +364,8 @@ private struct WPMChart: View {
             if let average = series.average {
                 RuleMark(y: .value("Average", average))
                     .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                    .foregroundStyle(.secondary)
+                    // Charts draws `.secondary` light blue; the average is indigo.
+                    .foregroundStyle(VoxTheme.accent.opacity(0.7))
             }
         }
         .chartXScale(domain: series.start...series.end)
@@ -417,7 +420,7 @@ private struct CategoryRow: View {
                 }
                 .padding(.leading, 16)
                 Button("Show these sessions", action: showSessions)
-                    .buttonStyle(.link)
+                    .voxLink()
                     .font(.caption)
                     .padding(.leading, 16)
             }
@@ -465,13 +468,15 @@ struct FlowLayout: Layout {
 }
 
 struct InsightsCard<Content: View>: View {
+    /// A surface that can grow very tall (History's feed): see `voxCard(large:)`.
+    var large = false
     @ViewBuilder let content: Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) { content }
             .padding(16)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .voxCard()
+            .voxCard(large: large)
     }
 }
 

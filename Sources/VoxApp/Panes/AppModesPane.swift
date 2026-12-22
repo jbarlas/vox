@@ -23,6 +23,8 @@ struct AppModesPane: View {
     /// Lets Choose another app… be replaced offscreen.
     var chooseApp: () -> AppRef? = AppModesPane.chooseAppFromDisk
     @State private var error: String?
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         VoxPane(
@@ -39,10 +41,10 @@ struct AppModesPane: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
                 ForEach(config.appModeRules) { rule in
-                    Divider().padding(.horizontal, 14)
+                    separator
                     ruleRow(rule)
                 }
-                Divider().padding(.horizontal, 14)
+                separator
                 defaultRow
             }
             .padding(.vertical, 4)
@@ -59,6 +61,14 @@ struct AppModesPane: View {
     }
 
     // MARK: Rows
+
+    /// Between rows: a hairline, solid under Increase Contrast.
+    private var separator: some View {
+        Rectangle()
+            .fill(Color.primary.opacity(contrast.voxIncreased ? 0.45 : (scheme == .dark ? 0.12 : 0.09)))
+            .frame(height: 1)
+            .padding(.horizontal, 14)
+    }
 
     private func ruleRow(_ rule: AppModeRule) -> some View {
         let count = usage.first { $0.bundleId.caseInsensitiveCompare(rule.bundleId) == .orderedSame }?.dictations
@@ -95,7 +105,7 @@ struct AppModesPane: View {
             } label: {
                 Image(systemName: "minus.circle")
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(VoxIconButtonStyle())
             .help("Remove: \(rule.appName ?? "this app") uses the default mode again")
             .accessibilityLabel("Remove \(rule.appName ?? rule.bundleId)")
         }
@@ -161,7 +171,8 @@ struct AppModesPane: View {
             Label("Add app", systemImage: "plus")
         }
         .menuIndicator(.hidden)
-        .voxProminentButton()
+        .menuStyle(.button)
+        .voxButton(.primary)
         .fixedSize()
         .help("Pick the mode Vox uses in another app")
     }

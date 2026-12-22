@@ -44,41 +44,35 @@ struct ModesPane: View {
             scrolls: false,
             trailing: {
                 Button { addMode() } label: { Label("New mode", systemImage: "plus") }
-                    .voxProminentButton()
+                    .voxButton(.primary)
                     .help("New LLM mode")
             }
         ) {
           HStack(alignment: .top, spacing: 14) {
             VStack(spacing: 0) {
-                List(state.config.modes, id: \.name, selection: $selection) { mode in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(mode.name).fontWeight(.medium)
-                            Text(mode.kind.rawValue).font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer(minLength: 4)
-                        if mode.name == state.config.defaultMode {
-                            Text("Default")
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundStyle(VoxTheme.accent)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 1.5)
-                                .background(Capsule().fill(VoxTheme.accent.opacity(0.14)))
+                ScrollView {
+                    VStack(spacing: 2) {
+                        ForEach(state.config.modes, id: \.name) { mode in
+                            ModeRow(
+                                mode: mode,
+                                isDefault: mode.name == state.config.defaultMode,
+                                selected: mode.name == selection
+                            ) { selection = mode.name }
                         }
                     }
-                    .padding(.vertical, 2)
-                    .tag(mode.name)
+                    .padding(8)
                 }
-                .scrollContentBackground(.hidden)
                 .frame(maxHeight: .infinity)
-                HStack(spacing: 2) {
-                    Button { removeSelectedMode() } label: { Label("Delete", systemImage: "minus") }
+                .voxArrowKeys { direction in moveSelection(direction) }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Modes")
+                HStack {
+                    Button(role: .destructive) { removeSelectedMode() } label: { Label("Delete", systemImage: "trash") }
+                        .voxButton(.destructive, size: .small)
                         .help("Delete the selected mode")
                         .disabled(selection == nil)
                     Spacer()
                 }
-                .buttonStyle(.borderless)
-                .font(.caption)
                 .padding(10)
             }
             .frame(width: 210)
@@ -99,6 +93,19 @@ struct ModesPane: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .voxCard()
           }
+        }
+    }
+
+    private func moveSelection(_ direction: MoveCommandDirection) {
+        let names = state.config.modes.map(\.name)
+        guard let current = selection.flatMap({ names.firstIndex(of: $0) }) else {
+            selection = names.first
+            return
+        }
+        switch direction {
+        case .up where current > 0: selection = names[current - 1]
+        case .down where current < names.count - 1: selection = names[current + 1]
+        default: break
         }
     }
 
@@ -124,6 +131,44 @@ struct ModesPane: View {
     }
 }
 
+/// A row of the mode list: indigo when selected, like the sidebar.
+private struct ModeRow: View {
+    let mode: ModeDefinition
+    let isDefault: Bool
+    let selected: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(mode.name)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(selected ? Color.white : Color.primary)
+                    Text(mode.kind.rawValue)
+                        .font(.system(size: 11))
+                        .foregroundStyle(selected ? Color.white : Color.secondary)
+                }
+                Spacer(minLength: 4)
+                if isDefault { VoxBadge(text: "Default", inverted: selected) }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(selected ? VoxTheme.accent : Color.primary.opacity(hovering ? 0.07 : 0))
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityValue(isDefault ? "Default" : "")
+    }
+}
+
 private struct ModeDetail: View {
     @ObservedObject var state: AppState
     let mode: ModeDefinition
@@ -141,18 +186,15 @@ private struct ModeDetail: View {
             TextField("Name", text: $name)
                 .font(.system(size: 17, weight: .semibold))
                 .textFieldStyle(.plain)
+                .accessibilityLabel("Mode name")
             Text(mode.description ?? "").font(.caption).foregroundStyle(.secondary)
 
             if mode.kind == .llm {
                 Text("System prompt").font(.caption).foregroundStyle(.secondary)
                 TextEditor(text: $prompt)
-                    .font(.system(.body, design: .monospaced))
-                    .scrollContentBackground(.hidden)
-                    .padding(6)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.04)))
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
+                    .voxEditor()
                 TextField("Model (blank uses \(state.config.llm.model))", text: $model)
-                    .textFieldStyle(.roundedBorder)
+                    .voxField()
                 Toggle("Send this mode to its own endpoint", isOn: $overridesEndpoint)
                     .toggleStyle(VoxSwitchStyle())
                 if overridesEndpoint {
@@ -164,9 +206,9 @@ private struct ModeDetail: View {
                     }
                     .fixedSize()
                     TextField("URL", text: $baseURL, prompt: Text("https://…/v1"))
-                        .textFieldStyle(.roundedBorder)
+                        .voxField()
                     TextField("API key variable", text: $apiKeyEnvVar, prompt: Text("none"))
-                        .textFieldStyle(.roundedBorder)
+                        .voxField()
                     Text(
                         "The global key variable is not reused for another endpoint — name "
                             + "this one's own, or it is called without a key."
@@ -186,11 +228,11 @@ private struct ModeDetail: View {
 
             HStack {
                 Button("Make default") { makeDefault() }
-                    .voxGlassButton()
+                    .voxButton(.secondary)
                     .disabled(state.config.defaultMode == mode.name)
                 Spacer()
                 Button("Save changes") { saveEdits() }
-                    .voxProminentButton()
+                    .voxButton(.primary)
                     .disabled(!hasEdits)
             }
         }
