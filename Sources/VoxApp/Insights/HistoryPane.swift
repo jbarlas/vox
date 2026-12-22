@@ -21,9 +21,8 @@ struct HistoryPane: View {
                 }
                 HStack(spacing: 10) {
                     RangePills(model: model)
-                    if let filter = model.categoryFilter {
-                        FilterChip(label: filter) { model.categoryFilter = nil }
-                    }
+                    categoryMenu
+                    appMenu
                     Spacer(minLength: 8)
                     Text(InsightsFormat.count(model.recent.count, "dictation"))
                         .font(.system(size: 11.5))
@@ -41,5 +40,66 @@ struct HistoryPane: View {
             .padding(.top, 8)
             .padding(.bottom, 28)
         }
+    }
+
+    /// "All categories ⌄": narrows the feed to one category of the list.
+    private var categoryMenu: some View {
+        Menu {
+            Button("All categories") { model.categoryFilter = nil }
+            Divider()
+            ForEach(model.settings.categoryList, id: \.self) { category in
+                Button {
+                    model.categoryFilter = category
+                } label: {
+                    if model.categoryFilter == category {
+                        Label(category, systemImage: "checkmark")
+                    } else {
+                        Text(category)
+                    }
+                }
+            }
+        } label: {
+            Text(model.categoryFilter ?? "All categories")
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .font(.system(size: 12))
+        .accessibilityLabel("Category filter")
+        .accessibilityValue(model.categoryFilter ?? "All categories")
+    }
+
+    /// "All apps ⌄": narrows the feed to one app Vox has seen you dictate in.
+    private var appMenu: some View {
+        Menu {
+            Button("All apps") { model.appFilter = nil }
+            if !model.knownApps.isEmpty { Divider() }
+            ForEach(model.knownApps.sorted { appName($0).localizedCaseInsensitiveCompare(appName($1)) == .orderedAscending }, id: \.self) { app in
+                Button {
+                    model.appFilter = app.bundleID
+                } label: {
+                    if let id = app.bundleID, model.appFilter?.caseInsensitiveCompare(id) == .orderedSame {
+                        Label(appName(app), systemImage: "checkmark")
+                    } else {
+                        Text(appName(app))
+                    }
+                }
+            }
+        } label: {
+            Text(selectedAppName ?? "All apps")
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .font(.system(size: 12))
+        .accessibilityLabel("App filter")
+        .accessibilityValue(selectedAppName ?? "All apps")
+    }
+
+    private var selectedAppName: String? {
+        guard let id = model.appFilter else { return nil }
+        return model.knownApps.first { $0.bundleID?.caseInsensitiveCompare(id) == .orderedSame }.map(appName) ?? id
+    }
+
+    private func appName(_ app: AppRef) -> String {
+        app.name ?? app.bundleID ?? "Unknown app"
     }
 }

@@ -200,11 +200,13 @@ the list never creates a category. Sessions analysed before categories existed,
 or in a category you removed, are sorted by keyword rules over their stored
 topic and summary. "Re-categorise with the LLM" (`vox stats analyze
 --recategorize`) asks the model using only that topic and summary, never the
-transcript. "Re-analyze recent sessions" (Privacy & data) reruns the full
-pass over up to 25 of the sessions History lists for its current range and
-search, while they are still in session history.
+transcript. "Re-analyze the 25 latest" (Privacy & data) reruns the full
+pass over your 25 most recent sessions, whatever History is filtered to,
+while they are still in session history. "Export JSON…" there asks which
+range to export.
 
-**History** is a history of what you dictated, read from session
+**History** is a history of what you dictated (narrow it by range, search,
+**All categories ⌄** and **All apps ⌄**), read from session
 history on this Mac, grouped by day. Each row leads with the text that was
 pasted or copied, then the time, app, mode and category. Hover a row for
 **Copy**; click it to expand the full text. When a mode changed the text, a
@@ -628,7 +630,7 @@ vox config set output.session_history_limit 200        # cap it instead of keepi
 ```
 
 In the app, Privacy & data → Session history has the same controls plus "View
-session data" (opens the file) and "Clear history now".
+session data" (opens the file) and "Clear history now…" (asks first).
 
 Insights keeps its own files next to it: `insights.jsonl` (one row of counts
 per dictation, no text) and `insights-analysis.jsonl` (LLM categories, topics,

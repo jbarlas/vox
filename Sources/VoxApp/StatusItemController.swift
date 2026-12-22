@@ -10,7 +10,10 @@ final class StatusItemController: NSObject {
     private let statusItem: NSStatusItem
     private let popover = NSPopover()
     private let popoverContent: NSHostingController<PopoverView>
-    private var window: NSWindow?
+    let activationHost = AppActivationHost()
+    private lazy var windowController = VoxWindowController(host: activationHost) { [state] in
+        NSHostingController(rootView: VoxWindowView(state: state))
+    }
     private var cancellables = Swift.Set<AnyCancellable>()
 
     init(state: AppState) {
@@ -100,54 +103,10 @@ final class StatusItemController: NSObject {
     /// Opens the Vox window, optionally on a given section (the popover's
     /// "History…"). The sidebar selection is persisted in UserDefaults and
     /// observed by `VoxWindowView`, so writing it also moves an open window.
-    ///
-    /// While the window is open Vox is a regular app — in the Dock and the
-    /// app switcher, with a menu bar — and it goes back to menu-bar-only
-    /// (`.accessory`) when the window closes.
+    /// While the window is open Vox is a regular app (`VoxWindowController`).
     func openWindow(section: VoxSection? = nil) {
-        if let section {
-            UserDefaults.standard.set(section.rawValue, forKey: VoxWindowView.sectionKey)
-        }
         popover.performClose(nil)
-        NSApp.setActivationPolicy(.regular)
-        if let window {
-            window.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
-            return
-        }
-        let window = NSWindow(
-            contentRect: NSRect(origin: .zero, size: VoxWindow.defaultSize),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
-            backing: .buffered,
-            defer: false
-        )
-        window.title = "Vox"
-        // Hidden title bar: the traffic lights sit over the sidebar and the
-        // content runs to the top edge.
-        window.titleVisibility = .hidden
-        window.titlebarAppearsTransparent = true
-        window.contentMinSize = VoxWindow.minimumSize
-        window.setFrameAutosaveName("VoxWindow")
-        if !window.setFrameUsingName("VoxWindow") { window.center() }
-        window.isReleasedWhenClosed = false
-        window.delegate = self
-        window.contentViewController = NSHostingController(rootView: VoxWindowView(state: state))
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-        self.window = window
-    }
-}
-
-extension StatusItemController: NSWindowDelegate {
-    func windowWillClose(_ notification: Notification) {
-        guard (notification.object as? NSWindow) === window else { return }
-        // Back to menu-bar-only once the window is gone. Deferred a turn so
-        // AppKit finishes closing before the Dock icon and menu bar go.
-        DispatchQueue.main.async {
-            if self.window?.isVisible != true {
-                NSApp.setActivationPolicy(.accessory)
-            }
-        }
+        windowController.open(section: section)
     }
 }
 

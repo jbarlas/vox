@@ -523,6 +523,7 @@ struct FilterChip: View {
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
                 .help("Show all categories")
+                .accessibilityLabel("Clear the \(label) filter")
         }
         .font(.caption)
         .padding(.horizontal, 8)

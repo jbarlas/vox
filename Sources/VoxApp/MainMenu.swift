@@ -32,7 +32,7 @@ enum MainMenu {
     /// the app (and its delegate, for "Settings…").
     static func appMenu() -> NSMenu {
         let menu = NSMenu(title: "Vox")
-        menu.addItem(NSMenuItem(title: "About Vox", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "About Vox", action: #selector(AppDelegate.showAbout(_:)), keyEquivalent: ""))
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Settings…", action: #selector(AppDelegate.showSettings(_:)), keyEquivalent: ","))
         menu.addItem(.separator())

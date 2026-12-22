@@ -21,6 +21,7 @@ struct PrivacyPane: View {
     /// what was already recorded for it.
     @State private var forgetCandidate: AppExclusion?
     @State private var showingCategories = false
+    @State private var confirmingClearHistory = false
 
     private var settings: InsightsConfig { model.settings }
 
@@ -59,6 +60,11 @@ struct PrivacyPane: View {
         } message: { _ in
             Text("New dictations in this app are no longer recorded, and existing ones are never sent for analysis. Their stats, topics and summaries stay until you delete them here.")
         }
+        .confirmationDialog("Clear session history?", isPresented: $confirmingClearHistory) {
+            Button("Clear history", role: .destructive) { state.clearHistory() }
+        } message: {
+            Text("Removes every transcript from sessions.json. History then shows \"Text not kept\" for those sessions; their stats stay.")
+        }
         .confirmationDialog("Delete all topics and summaries?", isPresented: $confirmingDeleteSummaries) {
             Button("Delete summaries", role: .destructive) { model.deleteSummaries() }
         } message: {
@@ -71,16 +77,26 @@ struct PrivacyPane: View {
     private var yourData: some View {
         SettingsCard("Your Insights data") {
             HStack(spacing: 8) {
-                Button { model.exportJSON() } label: { Label("Export JSON…", systemImage: "square.and.arrow.up") }
-                    .help("Saves the Insights report for the selected range as JSON")
+                // Each action carries its own scope; none inherits a range,
+                // search or filter set on another pane.
+                Menu {
+                    ForEach([InsightsRange.today, .week, .month, .all]) { range in
+                        Button(range.title) { model.exportJSON(range: range) }
+                    }
+                } label: {
+                    Label("Export JSON…", systemImage: "square.and.arrow.up")
+                }
+                .menuStyle(.button)
+                .fixedSize()
+                .help("Saves the Insights report for the range you pick as JSON")
                 if model.isAnalyzing {
                     ProgressView().controlSize(.small)
                     Button("Stop") { model.cancelAnalysis() }
                 } else if settings.analysisEnabled || model.report.analysis.analyzed > 0 {
-                    Button { model.reanalyzeListed() } label: {
-                        Label("Re-analyze recent sessions", systemImage: "arrow.clockwise")
+                    Button { model.reanalyzeRecent() } label: {
+                        Label("Re-analyze the 25 latest", systemImage: "arrow.clockwise")
                     }
-                    .help("Runs the LLM pass again over up to 25 of the sessions History lists for its current range and search.")
+                    .help("Runs the LLM pass again over your 25 most recent sessions, whatever History is filtered to.")
                     if model.uncategorized > 0, settings.analysisEnabled {
                         Button { model.recategorize() } label: {
                             Label("Re-categorise with the LLM", systemImage: "tag")
@@ -153,7 +169,7 @@ struct PrivacyPane: View {
                 .buttonStyle(.link)
                 .font(.caption)
                 Spacer()
-                Button("Clear history now") { state.clearHistory() }
+                Button("Clear history now…") { confirmingClearHistory = true }
                     .voxGlassButton()
                     .controlSize(.small)
                     .disabled(state.history.isEmpty)

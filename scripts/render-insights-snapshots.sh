@@ -33,5 +33,8 @@ VOX_HOME="$SCRATCH/demo" "$BIN" --render-insights-snapshots "$OUT" --check-hover
 # Liquid Glass only draws on screen, so these show the macOS 13–15 fallback
 # look (VOX_NO_GLASS=1), with a stand-in for the system sidebar.
 VOX_HOME="$SCRATCH/demo" VOX_NO_GLASS=1 "$BIN" --render-insights-snapshots "$OUT/window" --window
+# The Vox window's Dock/menu-bar switching, driven offscreen with a
+# recording host (exits non-zero on a wrong activation-policy call).
+VOX_HOME="$SCRATCH/demo" "$BIN" --render-insights-snapshots "$OUT" --check-window-presence
 # Just upgraded: every session backfilled from history, none with an app.
 VOX_HOME="$SCRATCH/upgrade" "$BIN" --render-insights-snapshots "$OUT/upgrade" --seed-legacy

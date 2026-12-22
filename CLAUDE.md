@@ -31,7 +31,12 @@ It also renders every pane of the Vox window and the popover into `DIR/window`
 draws offscreen — not with `ImageRenderer`, an unshown window's
 `cacheDisplay`, or `CALayer.render` — so those renders set `VOX_NO_GLASS=1`
 (the macOS 13–15 fallback look) and draw a stand-in for the sidebar. Check
-real glass on screen after installing.
+real glass on screen after installing. `--check-window-presence` drives the
+real `VoxWindowController` (window never ordered in) through open/close
+cycles with a recording `ActivationHost` and fails on a wrong
+activation-policy call or a lost window frame; the rules themselves are
+`WindowPresence` in VoxKit, unit-tested. The accessibility tree of an
+offscreen SwiftUI view is empty, so VoiceOver labels can't be checked there.
 
 ## Things that will bite you
 

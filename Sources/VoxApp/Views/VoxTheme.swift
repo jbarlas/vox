@@ -218,9 +218,11 @@ struct RowLabel: View {
 struct VoxSwitchStyle: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View {
         HStack(alignment: .center, spacing: 12) {
+            // Shown here, read by VoiceOver from the switch itself.
             configuration.label
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Toggle("", isOn: configuration.$isOn)
+                .accessibilityHidden(true)
+            Toggle(isOn: configuration.$isOn) { configuration.label }
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .controlSize(.small)
@@ -290,6 +292,7 @@ struct SearchPill: View {
                 }
                 .buttonStyle(.plain)
                 .help("Clear the search")
+                .accessibilityLabel("Clear search")
             }
         }
         .padding(.horizontal, 12)

@@ -66,6 +66,9 @@ enum InsightsSnapshot {
             renderRecentSessions(paths: paths, config: config, to: output)
             exit(0)
         }
+        if arguments.contains("--check-window-presence") {
+            exit(checkWindowPresence(paths: paths) ? 0 : 1)
+        }
         if arguments.contains("--window") {
             renderWindow(paths: paths, to: output)
             exit(0)
@@ -198,6 +201,108 @@ enum InsightsSnapshot {
         }
     }
 
+    /// Drives the real `VoxWindowController` and its window — never ordered
+    /// in — through open / reopen / close cycles with a recording host, and
+    /// checks the activation-policy calls, the window's chrome, and that a
+    /// saved frame survives a reopen. Prints each failure.
+    private static func checkWindowPresence(paths: VoxPaths) -> Bool {
+        final class RecordingHost: ActivationHost {
+            var ownPID: Int32 = 100
+            var frontmostPID: Int32? = 200
+            var isActive = true
+            var calls: [String] = []
+            func setActivationPolicy(_ policy: WindowPresence.Policy) { calls.append("policy \(policy)") }
+            func activateSelf() { calls.append("activate self") }
+            func activate(pid: Int32) { calls.append("activate \(pid)") }
+            func closeAuxiliaryWindows() { calls.append("close auxiliary") }
+        }
+        var ok = true
+        func expect(_ got: [String], _ want: [String], _ step: String) {
+            if got != want { ok = false; print("\(step): got \(got), want \(want)") }
+        }
+        func expect(_ condition: Bool, _ step: String) {
+            if !condition { ok = false; print("\(step): failed") }
+        }
+        let defaults = UserDefaults.standard
+        let frameKey = "NSWindow Frame \(VoxWindowController.autosaveName)"
+        let savedSection = defaults.object(forKey: VoxWindowView.sectionKey)
+        defaults.removeObject(forKey: frameKey)
+        defer {
+            defaults.removeObject(forKey: frameKey)
+            defaults.set(savedSection, forKey: VoxWindowView.sectionKey)
+        }
+        let state = AppState(paths: paths)
+        let host = RecordingHost()
+        var controller: VoxWindowController? = VoxWindowController(host: host, ordersFront: false) {
+            NSHostingController(rootView: VoxWindowView(state: state))
+        }
+        // The first close goes through AppKit (`close()` posts
+        // windowWillClose to the delegate). A window that was never on screen
+        // gets that notification only once, so later cycles deliver it to
+        // the delegate directly, as AppKit does for an on-screen window.
+        var closedOnce = false
+        func closeAndSettle() {
+            guard let window = controller?.window else { return }
+            if closedOnce {
+                controller?.windowWillClose(Notification(name: NSWindow.willCloseNotification, object: window))
+            } else {
+                window.close()
+                closedOnce = true
+            }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        }
+
+        controller?.open(section: .privacy)
+        expect(host.calls, ["policy regular", "activate self"], "first open")
+        expect(VoxSection.resolve(defaults.string(forKey: VoxWindowView.sectionKey)) == .privacy, "open on a section")
+        if let window = controller?.window {
+            expect(window.title == "Vox", "window title")
+            expect(window.titleVisibility == .hidden && window.titlebarAppearsTransparent, "hidden title bar")
+            expect(window.styleMask.contains(.fullSizeContentView), "full-size content")
+            expect(window.contentMinSize == VoxWindow.minimumSize, "minimum size")
+            expect(window.delegate === controller, "window delegate")
+        } else {
+            expect(false, "window created")
+        }
+
+        host.calls = []
+        host.frontmostPID = host.ownPID
+        controller?.open()
+        expect(host.calls, ["activate self"], "reopen while open")
+
+        host.calls = []
+        closeAndSettle()
+        expect(host.calls, ["close auxiliary", "policy accessory", "activate 200"], "close, Vox active")
+
+        host.calls = []
+        host.frontmostPID = 300
+        controller?.open()
+        host.isActive = false
+        closeAndSettle()
+        expect(host.calls, ["policy regular", "activate self", "close auxiliary", "policy accessory"], "open, close with another app active")
+
+        // A moved window reopens where it was, in a new controller too.
+        host.calls = []
+        controller?.open()
+        let moved = NSRect(x: 140, y: 120, width: 980, height: 700)
+        controller?.window?.setFrame(moved, display: false)
+        controller?.window?.saveFrame(usingName: VoxWindowController.autosaveName)
+        closeAndSettle()
+        controller = nil
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        controller = VoxWindowController(host: host, ordersFront: false) {
+            NSHostingController(rootView: VoxWindowView(state: state))
+        }
+        closedOnce = false
+        controller?.open()
+        expect(controller?.window?.frame == moved, "saved frame survives a reopen (\(String(describing: controller?.window?.frame)))")
+        closeAndSettle()
+        expect(controller?.presence.policy == .accessory, "ends menu-bar-only")
+
+        print(ok ? "window presence: open/reopen/close cycles, chrome and frame restore OK" : "window presence: FAILED")
+        return ok
+    }
+
     /// Offscreen layout checks for Recent sessions rows, at the default,
     /// minimum and wide widths; prints each failure.
     /// - Hovering a row never moves or re-wraps its text.
@@ -220,11 +325,12 @@ enum InsightsSnapshot {
             hosting.layoutSubtreeIfNeeded()
         }
         var checked = 0
-        for width: CGFloat in [660, 520, 1000] {
+        // The last pass is History's header-less card at the default width.
+        for (width, showsHeader): (CGFloat, Bool) in [(660, true), (520, true), (1000, true), (660, false)] {
             model.previewHover = nil
             model.expandedSession = nil
             let frames = Frames()
-            let view = RecentSessionsCard(model: model, width: width, shown: rows.count)
+            let view = RecentSessionsCard(model: model, width: width, shown: rows.count, showsHeader: showsHeader)
                 .frame(width: width)
                 .onPreferenceChange(RowTextFrameKey.self) { frames.text = $0 }
                 .onPreferenceChange(CopySlotFrameKey.self) { frames.slot = $0 }

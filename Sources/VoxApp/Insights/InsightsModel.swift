@@ -28,6 +28,10 @@ final class InsightsModel: ObservableObject {
     @Published var categoryFilter: String? {
         didSet { if oldValue != categoryFilter { recompute() } }
     }
+    /// History narrowed to one app, by bundle ID.
+    @Published var appFilter: String? {
+        didSet { if oldValue != appFilter { recompute() } }
+    }
     /// The Recent sessions row shown expanded.
     @Published var expandedSession: UUID?
     /// Offscreen renders only: draw this row as hovered, and open the
@@ -197,12 +201,13 @@ final class InsightsModel: ObservableObject {
         let settings = settings
         let query = searchQuery
         let category = categoryFilter
+        let app = appFilter
         let history = history
         let keepsHistory = keepsHistory
         Task.detached(priority: .userInitiated) {
             let computed = Self.compute(
                 rows: rows, analyses: analyses, range: range, settings: settings, query: query, category: category,
-                history: history, keepsHistory: keepsHistory
+                app: app, history: history, keepsHistory: keepsHistory
             )
             await MainActor.run {
                 guard generation == self.computeGeneration else { return }
@@ -232,6 +237,7 @@ final class InsightsModel: ObservableObject {
         settings: InsightsConfig,
         query: String,
         category: String? = nil,
+        app: String? = nil,
         history: InsightsSessionText.Index? = nil,
         keepsHistory: Bool = true,
         now: Date = Date(),
@@ -242,8 +248,9 @@ final class InsightsModel: ObservableObject {
             rows: rows, analyses: analyses, range: .today, config: settings, now: now, calendar: calendar, dailyDays: 7
         )
         let inRange = InsightsAggregator.rows(rows, in: range, now: now, calendar: calendar)
+        let listed = app == nil ? inRange : InsightsAggregator.rows(rows, in: range, now: now, calendar: calendar, bundleID: app)
         let recent = InsightsAggregator.recent(
-            inRange, analyses: analyses, matching: query, categories: settings.categoryList, inCategory: category,
+            listed, analyses: analyses, matching: query, categories: settings.categoryList, inCategory: category,
             history: history, config: settings, historyEnabled: keepsHistory, limit: 200
         )
         var seen = Set<String>()
@@ -334,11 +341,10 @@ final class InsightsModel: ObservableObject {
         startAnalysis(ids: nil, limit: nil, manual: true)
     }
 
-    /// Re-runs the pass over the sessions currently listed (respecting the
-    /// search), newest first, so historic entries can be spot-checked.
-    func reanalyzeListed(limit: Int = 25) {
-        let ids = recent.prefix(limit).map(\.id)
-        startAnalysis(ids: Array(ids), limit: nil, manual: true)
+    /// Re-runs the pass over the most recent sessions overall — whatever
+    /// History happens to be filtered to (Privacy & data's button).
+    func reanalyzeRecent(limit: Int = 25) {
+        startAnalysis(ids: InsightsAggregator.mostRecent(rows, limit: limit), limit: nil, manual: true)
     }
 
     func cancelAnalysis() {
@@ -535,13 +541,16 @@ final class InsightsModel: ObservableObject {
         refresh()
     }
 
-    func exportJSON() {
+    /// Saves the Insights report for `range` (chosen where the export is
+    /// started, not inherited from another pane).
+    func exportJSON(range: InsightsRange) {
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = "vox-insights.json"
+        panel.nameFieldStringValue = "vox-insights-\(range.rawValue).json"
         panel.allowedContentTypes = [.json]
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
-            let data = try VoxJSON.encoder(pretty: true).encode(report)
+            let export = InsightsAggregator.report(rows: rows, analyses: analyses, range: range, config: settings)
+            let data = try VoxJSON.encoder(pretty: true).encode(export)
             try data.write(to: url, options: .atomic)
         } catch {
             statusMessage = "Export failed: \(error.localizedDescription)"

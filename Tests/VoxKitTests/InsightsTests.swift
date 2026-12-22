@@ -224,6 +224,24 @@ final class InsightsAggregatorTests: XCTestCase {
         XCTAssertEqual(InsightsAggregator.recent(rows, analyses: analyses, matching: "slack").map(\.id), [rows[0].id])
         XCTAssertTrue(InsightsAggregator.recent(rows, analyses: analyses, matching: "nothing").isEmpty)
     }
+
+    /// Privacy & data's "Re-analyze" works on the newest sessions overall,
+    /// not on whatever History is filtered to.
+    func testMostRecentIsNewestFirstAndIgnoresOrder() {
+        let rows = [row(-3), row(0), row(-1), row(-2)]
+        XCTAssertEqual(InsightsAggregator.mostRecent(rows, limit: 2), [rows[1].id, rows[2].id])
+        XCTAssertEqual(InsightsAggregator.mostRecent(rows, limit: 10).count, 4)
+        XCTAssertEqual(InsightsAggregator.mostRecent(rows, limit: 0), [])
+        XCTAssertEqual(InsightsAggregator.mostRecent([], limit: 5), [])
+    }
+
+    /// History's "All apps" menu narrows by bundle ID, case-insensitively.
+    func testAppFilterNarrowsRowsByBundleID() {
+        let rows = [row(0, app: "Mail"), row(0, app: "Slack"), row(-1, app: "Mail"), row(0)]
+        let mail = InsightsAggregator.rows(rows, in: .week, now: now, calendar: calendar, bundleID: "COM.EXAMPLE.MAIL")
+        XCTAssertEqual(mail.map(\.id), [rows[0].id, rows[2].id])
+        XCTAssertEqual(InsightsAggregator.rows(rows, in: .week, now: now, calendar: calendar).count, 4)
+    }
 }
 
 final class InsightsStoreTests: XCTestCase {

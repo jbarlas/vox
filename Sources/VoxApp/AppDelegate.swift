@@ -45,6 +45,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
+    /// The app menu's "About Vox". The panel is remembered so closing the
+    /// Vox window closes it too, rather than leaving it up with no Dock icon.
+    @objc func showAbout(_ sender: Any?) {
+        NSApp.orderFrontStandardAboutPanel(sender)
+        statusItemController?.activationHost.aboutPanel = NSApp.keyWindow
+    }
+
     /// The app menu's "Settings…" (⌘,), reached through the responder chain.
     @objc func showSettings(_ sender: Any?) {
         statusItemController?.openWindow(section: .general)
