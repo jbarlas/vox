@@ -213,6 +213,28 @@ enum InsightsSnapshot {
                 print(url.path)
                 _ = state.save { $0.defaultMode = defaultMode }
             }
+            // Privacy & data at full height, down to the endpoint override.
+            do {
+                let url = output.appendingPathComponent("window-privacy-full-\(scheme).png")
+                render(
+                    VoxWindowView(state: state, pinned: .privacy), size: CGSize(width: VoxWindow.defaultSize.width, height: 2300),
+                    appearance: appearance, to: url, hiddenTitleBar: true, desktop: true
+                )
+                print(url.path)
+            }
+            // Increase Contrast (System Settings › Accessibility › Display):
+            // the panes where drawn controls sit on cards.
+            let contrast: NSAppearance.Name = appearance == .darkAqua ? .accessibilityHighContrastDarkAqua : .accessibilityHighContrastAqua
+            VoxTheme.forceIncreasedContrast = true
+            defer { VoxTheme.forceIncreasedContrast = false }
+            for section in [VoxSection.modes, .output, .privacy] {
+                let url = output.appendingPathComponent("window-\(section.rawValue)-\(scheme)-contrast.png")
+                render(
+                    VoxWindowView(state: state, pinned: section), size: VoxWindow.defaultSize, appearance: contrast,
+                    to: url, hiddenTitleBar: true, desktop: true
+                )
+                print(url.path)
+            }
             let popover = PopoverView(state: state)
             let probe = NSHostingView(rootView: popover)
             probe.frame = NSRect(x: 0, y: 0, width: 320, height: 10)
@@ -435,7 +457,7 @@ enum InsightsSnapshot {
         let bounds = NSRect(origin: .zero, size: host.bounds.size)
         NSAppearance(named: appearance)!.performAsCurrentDrawingAppearance {
             if desktop {
-                drawDesktopStandIn(in: bounds, dark: appearance == .darkAqua)
+                drawDesktopStandIn(in: bounds, dark: appearance == .darkAqua || appearance == .accessibilityHighContrastDarkAqua)
             } else {
                 NSColor.windowBackgroundColor.setFill()
                 bounds.fill()

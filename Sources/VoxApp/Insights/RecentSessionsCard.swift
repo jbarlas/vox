@@ -21,7 +21,7 @@ struct RecentSessionsCard: View {
     static let shown = 50
 
     var body: some View {
-        InsightsCard {
+        InsightsCard(large: !showsHeader) {
             if showsHeader {
             HStack(spacing: 12) {
                 Text("Recent sessions").font(.headline).lineLimit(1).fixedSize()
@@ -282,14 +282,12 @@ private struct RecentSessionRow: View {
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 if text.showsSwitch {
-                    Picker("", selection: $tab) {
-                        Text("Pasted text").tag(InsightsSessionText.Tab.pasted)
-                            .help("What Vox pasted or copied")
-                        Text("Original transcript").tag(InsightsSessionText.Tab.original)
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .fixedSize()
+                    PillPicker(
+                        label: "Text shown",
+                        items: [(.pasted, "Pasted text"), (InsightsSessionText.Tab.original, "Original transcript")],
+                        selection: $tab
+                    )
+                    .help("Pasted text: what Vox pasted or copied")
                 } else {
                     Text(text.modeFailure != nil ? "Pasted or copied · original transcript" : "Pasted or copied")
                         .font(.caption2.weight(.semibold))

@@ -29,15 +29,22 @@ in the expanded row isn't covered by it.
 It also renders every pane of the Vox window and the popover into `DIR/window`
 (`--window`). Real Liquid Glass (`glassEffect`, the system sidebar) never
 draws offscreen — not with `ImageRenderer`, an unshown window's
-`cacheDisplay`, or `CALayer.render` — so those renders set `VOX_NO_GLASS=1`
-(the macOS 13–15 fallback look), over a synthetic wallpaper standing in for
+`cacheDisplay`, or `CALayer.render`; a glass card renders as an empty rim) —
+so the script exports `VOX_NO_GLASS=1` for every render (the macOS 13–15
+fallback look). Window renders sit over a synthetic wallpaper standing in for
 the blurred desktop (the behind-window material paints flat grey offscreen,
 so `VoxTheme.offscreenRender` makes it clear). The sidebar is Vox's own
 (`VoxSidebar`), not `NavigationSplitView`, so it renders as is. Check real
 glass on screen after installing. Buttons go through `voxButton(_:size:)`
 (primary / secondary / destructive), links through `voxLink()`, text inputs
 through `voxField()` / `voxEditor()`; a button with no style inside a pane
-or card is already a secondary capsule. `--check-window-presence` drives the
+or card is already a secondary capsule. Drawn controls read
+`colorSchemeContrast` through `VoxPalette` (solid edges and fills under
+Increase Contrast); offscreen, a high-contrast `NSAppearance` doesn't set
+it, so the `*-contrast` window renders force it with
+`VoxTheme.forceIncreasedContrast`. Use `Capsule(style: .circular)` for a
+stroked capsule: the default style leaves a short straight segment at each
+end that a stroke draws as a tick. `--check-window-presence` drives the
 real `VoxWindowController` (window never ordered in) through open/close
 cycles with a recording `ActivationHost` and fails on a wrong
 activation-policy call or a lost window frame; the rules themselves are

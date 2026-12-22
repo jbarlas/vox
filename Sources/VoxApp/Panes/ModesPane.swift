@@ -63,8 +63,7 @@ struct ModesPane: View {
                     .padding(8)
                 }
                 .frame(maxHeight: .infinity)
-                .focusable()
-                .onMoveCommand { direction in moveSelection(direction) }
+                .voxArrowKeys { direction in moveSelection(direction) }
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Modes")
                 HStack {
@@ -149,7 +148,7 @@ private struct ModeRow: View {
                         .foregroundStyle(selected ? Color.white : Color.primary)
                     Text(mode.kind.rawValue)
                         .font(.system(size: 11))
-                        .foregroundStyle(selected ? Color.white.opacity(0.8) : Color.secondary)
+                        .foregroundStyle(selected ? Color.white : Color.secondary)
                 }
                 Spacer(minLength: 4)
                 if isDefault { VoxBadge(text: "Default", inverted: selected) }

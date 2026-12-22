@@ -88,9 +88,8 @@ struct PopoverView: View {
                 Spacer()
                 Button("Quit Vox") { NSApp.terminate(nil) }
             }
-            .voxLink()
+            .voxLink(quiet: true)
             .font(.caption)
-            .foregroundStyle(.secondary)
         }
         .buttonStyle(VoxCapsuleButtonStyle(kind: .secondary, size: .small))
         .padding(16)

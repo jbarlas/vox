@@ -221,8 +221,11 @@ struct PrivacyPane: View {
             LabeledContent {
                 VStack(alignment: .trailing, spacing: 4) {
                     TextField("Base URL (default: the modes' endpoint)", text: $overrideBaseURL)
+                        .voxField()
                     TextField("Model (default: \(model.analysisLLM.model))", text: $overrideModel)
+                        .voxField()
                     TextField("API key env var (default: none for a new URL)", text: $overrideKeyVar)
+                        .voxField()
                     HStack {
                         if let overrideError {
                             Text(overrideError).font(.caption).foregroundStyle(.red)
@@ -237,7 +240,6 @@ struct PrivacyPane: View {
                     }
                     .controlSize(.small)
                 }
-                .voxField()
                 .frame(width: 320)
             } label: {
                 Text("Endpoint override")
@@ -516,8 +518,7 @@ struct TypingSpeedSheet: View {
                 .font(.system(.body, design: .monospaced))
                 .textSelection(.disabled)
             TextField("Start typing…", text: $typed)
-                .voxField()
-                .font(.system(.body, design: .monospaced))
+                .voxField(font: .system(.body, design: .monospaced))
                 .disabled(result != nil)
                 .onChange(of: typed) { value in
                     if startedAt == nil, !value.isEmpty { startedAt = Date() }

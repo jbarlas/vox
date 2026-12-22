@@ -112,7 +112,15 @@ struct VoxSidebar: View {
         }
         .frame(maxHeight: .infinity)
         .modifier(SidebarPanel(radius: Self.radius))
-        .modifier(ArrowKeySelection(selection: selection, select: select))
+        .voxArrowKeys { direction in
+            let order = VoxSection.Group.allCases.flatMap(\.sections)
+            guard let index = order.firstIndex(of: selection) else { return }
+            switch direction {
+            case .up where index > 0: select(order[index - 1])
+            case .down where index < order.count - 1: select(order[index + 1])
+            default: break
+            }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Sections")
     }
@@ -181,32 +189,6 @@ private struct SidebarPanel: ViewModifier {
                         .shadow(color: .black.opacity(scheme == .dark ? 0.35 : 0.12), radius: 16, y: 6)
                 )
                 .overlay(VoxRim(radius: radius))
-        }
-    }
-}
-
-/// Up/down arrows move the sidebar selection once it has keyboard focus
-/// (Tab or a click). macOS 14+ draws no focus ring around the whole panel.
-private struct ArrowKeySelection: ViewModifier {
-    let selection: VoxSection
-    let select: (VoxSection) -> Void
-
-    func body(content: Content) -> some View {
-        let moved = content
-            .focusable()
-            .onMoveCommand { direction in
-                let order = VoxSection.Group.allCases.flatMap(\.sections)
-                guard let index = order.firstIndex(of: selection) else { return }
-                switch direction {
-                case .up where index > 0: select(order[index - 1])
-                case .down where index < order.count - 1: select(order[index + 1])
-                default: break
-                }
-            }
-        if #available(macOS 14, *) {
-            moved.focusEffectDisabled()
-        } else {
-            moved
         }
     }
 }

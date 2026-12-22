@@ -364,7 +364,8 @@ private struct WPMChart: View {
             if let average = series.average {
                 RuleMark(y: .value("Average", average))
                     .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                    .foregroundStyle(.secondary)
+                    // Charts draws `.secondary` light blue; the average is indigo.
+                    .foregroundStyle(VoxTheme.accent.opacity(0.7))
             }
         }
         .chartXScale(domain: series.start...series.end)
@@ -467,13 +468,15 @@ struct FlowLayout: Layout {
 }
 
 struct InsightsCard<Content: View>: View {
+    /// A surface that can grow very tall (History's feed): see `voxCard(large:)`.
+    var large = false
     @ViewBuilder let content: Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) { content }
             .padding(16)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .voxCard()
+            .voxCard(large: large)
     }
 }
 
