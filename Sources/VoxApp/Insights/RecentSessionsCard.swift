@@ -47,6 +47,7 @@ struct RecentSessionsCard: View {
                         RecentSessionRow(item: item, model: model, query: model.searchQuery)
                     }
                 }
+                .coordinateSpace(name: RowTextFrameKey.space)
             }
             footer
         }
@@ -114,9 +115,18 @@ private struct RecentSessionRow: View {
                 SessionMeta(item: item)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if hovered, let text = item.text {
-                CopyButton(copied: copied) { copy(text.pasted) }
-            }
+            .background(GeometryReader { proxy in
+                Color.clear.preference(key: RowTextFrameKey.self, value: [item.id: proxy.frame(in: .named(RowTextFrameKey.space))])
+            })
+            // A fixed slot, empty until hover, so hovering never re-wraps
+            // the text (checked by --check-hover-layout).
+            Color.clear
+                .frame(width: CopyIconButton.size, height: CopyIconButton.size)
+                .overlay {
+                    if hovered, let text = item.text {
+                        CopyIconButton(copied: copied) { copy(text.pasted) }
+                    }
+                }
         }
         .padding(.vertical, 7)
         .padding(.horizontal, 8)
@@ -129,7 +139,6 @@ private struct RecentSessionRow: View {
         .onHover { hovering = $0 }
         .onTapGesture { toggle() }
         .contextMenu { contextMenu }
-        .help(item.analysis?.summary ?? "")
     }
 
     @ViewBuilder
@@ -327,7 +336,7 @@ private struct SessionMeta: View {
                 Circle().fill(InsightsCategoryColor.color(category)).frame(width: 7, height: 7)
                 Text(category)
                 if item.analysis?.categorySource == .user {
-                    Image(systemName: "pencil").imageScale(.small).help("Set by you")
+                    Image(systemName: "pencil").imageScale(.small).accessibilityLabel("Set by you")
                 }
             } else if let note = analysisNote {
                 Text("· " + note)
@@ -365,6 +374,26 @@ private struct SessionMeta: View {
     }
 }
 
+/// The collapsed row's Copy: icon only, in the row's reserved trailing slot.
+private struct CopyIconButton: View {
+    static let size: CGFloat = 24
+    let copied: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(copied ? Color.green : Color.accentColor)
+                .frame(width: Self.size, height: Self.size)
+                .background(RoundedRectangle(cornerRadius: 5).fill(Color.accentColor.opacity(0.15)))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(copied ? "Copied" : "Copy")
+    }
+}
+
 private struct CopyButton: View {
     let copied: Bool
     var title = "Copy"
@@ -377,6 +406,16 @@ private struct CopyButton: View {
         .buttonStyle(.borderedProminent)
         .controlSize(.small)
         .fixedSize()
+    }
+}
+
+/// Where each collapsed row's text sits, so the offscreen renders can check
+/// that hovering a row never moves or re-wraps its text.
+struct RowTextFrameKey: PreferenceKey {
+    static let space = "recentSessions"
+    static let defaultValue: [UUID: CGRect] = [:]
+    static func reduce(value: inout [UUID: CGRect], nextValue: () -> [UUID: CGRect]) {
+        value.merge(nextValue()) { $1 }
     }
 }
 
