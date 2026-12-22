@@ -15,6 +15,15 @@ make install  # rebuilds + installs vox to $(brew --prefix)/bin
 
 `VoxCore`/`VoxCLI`/`VoxApp` are macOS-only/GUI and have no automated test
 coverage — verify changes there by actually running the CLI or the app.
+For the Settings → Insights pane, `scripts/render-insights-snapshots.sh [DIR]`
+renders it offscreen from synthetic data in a throwaway `VOX_HOME` (default and
+minimum window size, light and dark, every range) without showing a window or
+starting the hotkey/microphone. `--recent` renders just Recent sessions in each
+state (hover Copy, expanded, original transcript, raw and failed modes, text
+not kept, search); its demo session history is synthetic too.
+`--check-hover-layout` lays the card out with each row hovered in turn and
+exits non-zero if any row's text frame differs from the unhovered layout (the
+script runs it).
 
 ## Things that will bite you
 
@@ -47,8 +56,12 @@ coverage — verify changes there by actually running the CLI or the app.
   reopen after rebuilding if you need to see a change take effect.
 
 - **Ad-hoc signing does not preserve app privacy grants across changed
-  builds.** Use the same `CODE_SIGN_IDENTITY` certificate (or `DEVELOPER_ID`
-  for distribution) for repeated builds. `vox update` checks both apps'
+  builds.** Use the same identity for repeated builds: `scripts/sign.sh`
+  picks up a keychain identity named "Vox Local Signing"
+  (`scripts/create-signing-cert.sh`) automatically, otherwise set
+  `CODE_SIGN_IDENTITY` (or `DEVELOPER_ID` for distribution). Test builds must
+  use `APP_BUNDLE=<elsewhere>`: `make app` into the default `dist/Vox.app`
+  replaces the owner's running app. `vox update` checks both apps'
   designated requirements before installing and requires
   `--allow-permission-reset` for an identity change, including migration
   from ad-hoc signing to a certificate. Regrant Microphone and Accessibility

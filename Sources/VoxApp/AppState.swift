@@ -39,6 +39,11 @@ final class AppState: ObservableObject {
     private let overlay = RecordingOverlayController()
     private var pipeline: DictationPipeline?
     private let dictationLifecycle = DictationLifecycle()
+    private var activation: HotkeyActivationMachine
+    private var tapTimeout: DispatchWorkItem?
+    private let insightsStore: InsightsStore
+    /// Everything the Insights views show. Created once in `init`.
+    private(set) var insights: InsightsModel!
 
     init(paths: VoxPaths = VoxPaths()) {
         let store = ConfigStore(paths: paths)
@@ -56,14 +61,23 @@ final class AppState: ObservableObject {
         self.config = config
         self.configLoadError = loadError
         self.feedback = FeedbackPlayer(config: config.feedback)
+        self.activation = HotkeyActivationMachine(activation: config.hotkey.activation)
         self.sessionHistory = SessionHistory(
             paths: paths,
             limit: config.output.sessionHistoryLimit
         )
+        self.insightsStore = InsightsStore(paths: paths)
         if let loadError {
             status = .failed(loadError)
         }
         refreshHistory()
+        insights = InsightsModel(
+            paths: paths,
+            loadConfig: { [weak self] in self?.config ?? VoxConfig() },
+            saveConfig: { [weak self] mutate in self?.save(mutate) },
+            isDictating: { [weak self] in self?.status.isBusy ?? false }
+        )
+        insights.launch()
     }
 
     // MARK: - Config
@@ -105,7 +119,9 @@ final class AppState: ObservableObject {
             }
             config = fresh
             feedback.config = fresh.feedback
+            activation.activation = fresh.hotkey.activation
             onConfigChange?(fresh)
+            insights?.configDidChange(fresh)
             return nil
         } catch {
             let message = voxMessage(for: error)
@@ -119,7 +135,9 @@ final class AppState: ObservableObject {
             let loaded = try store.load()
             config = loaded
             feedback.config = loaded.feedback
+            activation.activation = loaded.hotkey.activation
             configLoadError = nil
+            insights?.configDidChange(loaded)
         } catch {
             configLoadError = voxMessage(for: error)
         }
@@ -127,25 +145,65 @@ final class AppState: ObservableObject {
 
     // MARK: - Hotkey
 
-    func hotkeyPressed() {
-        switch config.hotkey.activation {
-        case .pressAndHold:
-            startDictation()
-        case .toggle:
-            toggleDictation()
-        }
+    /// `time` is the key event's own timestamp on the `systemUptime` clock.
+    func hotkeyPressed(at time: TimeInterval) {
+        perform(activation.press(at: time))
     }
 
-    func hotkeyReleased() {
-        guard config.hotkey.activation == .pressAndHold else { return }
-        stopDictation()
+    func hotkeyReleased(at time: TimeInterval) {
+        perform(activation.release(at: time))
     }
 
-    func toggleDictation() {
+    /// The app in front when a dictation starts, or `nil` when that is Vox
+    /// itself (a popover-started dictation).
+    static func frontmostApp() -> AppRef? {
+        guard let app = NSWorkspace.shared.frontmostApplication,
+            app.processIdentifier != ProcessInfo.processInfo.processIdentifier
+        else { return nil }
+        return AppRef(bundleID: app.bundleIdentifier, name: app.localizedName)
+    }
+
+    /// The popover button and the status item's right-click land here with
+    /// the defaults: source `popover`, no app (Vox itself is frontmost).
+    func toggleDictation(source: InsightsSource = .popover, app: AppRef? = nil) {
         if status == .recording {
             stopDictation()
         } else if status == .idle || isFailed {
-            startDictation()
+            insights.dictationWillStart()
+            if startDictation(source: source, app: app) { activation.dictationStartedElsewhere() }
+        }
+    }
+
+    private func perform(_ actions: [HotkeyActivationMachine.Action]) {
+        for action in actions {
+            switch action {
+            case .start:
+                // Before anything else: a background analysis must give the
+                // GPU back to whisper.cpp, and the frontmost app must be read
+                // before Vox's own HUD can appear.
+                insights.dictationWillStart()
+                // Busy transcribing the previous one: the press did nothing,
+                // so its release must not stop anything either.
+                if !startDictation(source: .hotkey, app: Self.frontmostApp()) { activation.recordingEnded() }
+            case .stop:
+                stopDictation()
+            case .cancel:
+                tapTimeout?.cancel()
+                pipeline?.cancelRecording()
+            case .locked:
+                tapTimeout?.cancel()
+                overlay.send(.recordingLocked)
+            case .scheduleTapTimeout(let delay):
+                tapTimeout?.cancel()
+                let work = DispatchWorkItem { [weak self] in
+                    guard let self else { return }
+                    self.perform(self.activation.tapWindowElapsed(at: ProcessInfo.processInfo.systemUptime))
+                }
+                tapTimeout = work
+                // A hair late, so the elapsed check never lands just short of
+                // the deadline.
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay + 0.01, execute: work)
+            }
         }
     }
 
@@ -156,12 +214,21 @@ final class AppState: ObservableObject {
 
     // MARK: - Dictation
 
+    func runHUDDemo() {
+        if let directory = HUDSnapshots.directory {
+            HUDSnapshots.run(on: overlay, into: directory)
+        } else {
+            HUDDemo.run(on: overlay)
+        }
+    }
+
     func prepareToTerminate(whenReady: @escaping () -> Void) -> Bool {
         dictationLifecycle.requestTermination(whenReady: whenReady)
     }
 
-    func startDictation(modeName: String? = nil) {
-        guard dictationLifecycle.canStart else { return }
+    @discardableResult
+    func startDictation(modeName: String? = nil, source: InsightsSource = .popover, app: AppRef? = nil) -> Bool {
+        guard dictationLifecycle.canStart else { return false }
         let startedAt = Date()
         let requestedMode = modeName ?? config.defaultMode
         let pipeline = DictationPipeline(config: config, paths: paths, engine: engine)
@@ -169,7 +236,8 @@ final class AppState: ObservableObject {
         status = .recording
         inputLevelDB = -160
         feedback.playStart()
-        if config.feedback.showOverlay { overlay.show() }
+        if config.feedback.showOverlay { overlay.begin() }
+        warmLLMIfNeeded(modeName: requestedMode)
 
         dictationLifecycle.start { [weak self] in
             guard let self else { return }
@@ -183,11 +251,27 @@ final class AppState: ObservableObject {
                         Task { @MainActor [weak self] in self?.apply(level: level) }
                     }
                 )
-                self.finish(with: result)
+                self.finish(with: result, source: source, app: app)
             } catch {
-                self.fail(with: error, startedAt: startedAt, mode: requestedMode)
+                self.fail(with: error, startedAt: startedAt, mode: requestedMode, app: app)
             }
             self.pipeline = nil
+            self.activation.recordingEnded()
+        }
+        return true
+    }
+
+    /// Loads the mode's model while the user is still talking, so an
+    /// unloaded local model costs nothing extra after they stop. Loopback
+    /// endpoints only; a no-op for anything that isn't Ollama.
+    private func warmLLMIfNeeded(modeName: String) {
+        guard config.llm.warmOnHotkey ?? true,
+            let mode = config.mode(named: modeName), mode.kind == .llm
+        else { return }
+        let effective = config.llm.effective(for: mode)
+        guard effective.isLoopbackEndpoint else { return }
+        Task.detached(priority: .utility) {
+            await OllamaControl.preload(config: effective)
         }
     }
 
@@ -204,22 +288,29 @@ final class AppState: ObservableObject {
         switch stage {
         case .recording:
             status = .recording
+            overlay.send(.recordingStarted(at: Date()))
+            if activation.isLocked { overlay.send(.recordingLocked) }
         case .transcribing, .processingMode:
             // The stop chime belongs here, not in `stopDictation()`: a
             // recording also ends on silence or the duration cap.
             if status != .processing {
                 feedback.playStop()
-                overlay.setProcessing(true)
+                tapTimeout?.cancel()
+                activation.recordingEnded()
             }
             status = .processing
+            overlay.send(.transcriptionStarted)
+        case .awaitingLLM(let mode, let model):
+            overlay.send(.llmRequestStarted(mode: mode, model: model, at: Date()))
         case .finished:
             break
         }
     }
 
-    private func finish(with result: RecordResult) {
+    private func finish(with result: RecordResult, source: InsightsSource, app: AppRef?) {
         let router = OutputRouter(
-            history: config.output.keepSessionHistory ? sessionHistory : nil
+            history: config.output.keepSessionHistory ? sessionHistory : nil,
+            insights: InsightsRecorder(store: insightsStore, config: config)
         )
         do {
             // The app never routes to `json`/`stdout`: there is no stdout to
@@ -229,8 +320,24 @@ final class AppState: ObservableObject {
             case .json, .stdout: destination = .clipboard
             default: destination = config.output.destination
             }
-            _ = try router.deliver(result: result, destination: destination)
+            _ = try router.deliver(
+                result: result,
+                destination: destination,
+                restoreClipboard: config.output.restoresClipboardAfterPaste
+                    ? .afterDelay(OutputRouter.ClipboardRestore.pasteSettleDelay)
+                    : .never,
+                app: app,
+                source: source
+            )
             lastTranscript = result.transcript
+            overlay.send(.delivered(Delivery(
+                destination: destination,
+                transcriptIsEmpty: result.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                mode: result.mode,
+                usedLLM: result.modeKind == .llm,
+                modeError: result.modeError,
+                modeElapsed: Double(result.timings.modeMs) / 1000
+            )))
             if let modeError = result.modeError {
                 // Whisper still succeeded and its output was already
                 // delivered above (as `result.transcript`, filled in from the
@@ -245,22 +352,26 @@ final class AppState: ObservableObject {
             refreshHistory()
         } catch {
             status = .failed(voxMessage(for: error))
+            overlay.send(.failed(VoxError.wrap(error, code: .output, message: voxMessage(for: error))))
             feedback.playError()
         }
         inputLevelDB = -160
-        overlay.hide()
+        insights.dictationDidFinish()
     }
 
-    private func fail(with error: Error, startedAt: Date, mode: String) {
+    private func fail(with error: Error, startedAt: Date, mode: String, app: AppRef? = nil) {
         inputLevelDB = -160
-        overlay.hide()
+        // No stats row for a failed recording, but the idle analysis timer
+        // that the hotkey press cancelled must be rearmed.
+        defer { insights.dictationDidFinish() }
         // A hotkey tapped and released before the microphone opened is not a
         // failure worth chiming about, or logging.
         guard (error as? VoxError)?.code != .cancelled else {
             status = .idle
+            overlay.send(.cancelled)
             return
         }
-        if config.output.keepSessionHistory {
+        if config.output.keepSessionHistory, config.insightsSettings.keepsSessionHistory(for: app?.bundleID) {
             let voxError = (error as? VoxError) ?? VoxError.wrap(error, code: .internalError, message: voxMessage(for: error))
             try? sessionHistory.append(
                 SessionEntry(startedAt: startedAt, mode: mode, model: config.model, error: voxError)
@@ -268,6 +379,7 @@ final class AppState: ObservableObject {
             refreshHistory()
         }
         status = .failed(voxMessage(for: error))
+        overlay.send(.failed((error as? VoxError) ?? VoxError.wrap(error, code: .internalError, message: voxMessage(for: error))))
         feedback.playError()
     }
 

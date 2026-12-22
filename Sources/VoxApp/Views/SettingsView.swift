@@ -10,10 +10,13 @@ import VoxKit
 /// overflow tabs into a "»" menu, so adding a section is just a new
 /// `SettingsSection` case plus a `detail` arm.
 struct SettingsView: View {
+    /// UserDefaults key for the selected section; written directly by
+    /// `StatusItemController.openSettings(section:)` to open on a pane.
+    static let sectionKey = "settings.section"
     @ObservedObject var state: AppState
     // Persisted by identifier so the window reopens on the last section
     // across launches; `resolve` tolerates a stale value.
-    @AppStorage("settings.section") private var storedSection = SettingsSection.initial.rawValue
+    @AppStorage(SettingsView.sectionKey) private var storedSection = SettingsSection.initial.rawValue
     // `.all` and never anything else: the sidebar is the only way to reach a
     // section, so it must not be collapsible.
     @State private var columnVisibility = NavigationSplitViewVisibility.all
@@ -35,12 +38,13 @@ struct SettingsView: View {
         } detail: {
             detail(for: selection.wrappedValue)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .padding(16)
+                // Insights scrolls edge to edge and pads its own content.
+                .padding(selection.wrappedValue == .insights ? 0 : 16)
         }
         .onChange(of: columnVisibility) { visibility in
             if visibility != .all { columnVisibility = .all }
         }
-        .frame(minWidth: 720, minHeight: 480)
+        .frame(minWidth: SettingsWindow.minimumSize.width, minHeight: SettingsWindow.minimumSize.height)
     }
 
     /// `List(selection:)` wants an optional and clears it on some deselect
@@ -63,6 +67,7 @@ struct SettingsView: View {
         case .modes: ModesSettings(state: state)
         case .llm: LLMSettings(state: state)
         case .output: OutputSettings(state: state)
+        case .insights: InsightsPane(model: state.insights)
         }
     }
 }
@@ -105,9 +110,13 @@ private struct GeneralSettings: View {
                     HotkeyRecorderButton(state: state)
                 }
                 Picker("Activation", selection: activationBinding) {
+                    Text("Hold, or double-tap to lock").tag(HotkeyConfig.Activation.holdOrDoubleTap)
                     Text("Press and hold").tag(HotkeyConfig.Activation.pressAndHold)
                     Text("Toggle").tag(HotkeyConfig.Activation.toggle)
                 }
+                Text(activationHelp)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
 
             MicrophoneSection(state: state)
@@ -201,6 +210,19 @@ private struct GeneralSettings: View {
 
     private var activationBinding: Binding<HotkeyConfig.Activation> {
         binding(\.hotkey.activation)
+    }
+
+    private var activationHelp: String {
+        switch state.config.hotkey.activation {
+        case .holdOrDoubleTap:
+            return "Hold the shortcut while you talk and let go to transcribe. "
+                + "Double-tap it to keep recording hands-free (a lock shows in the HUD); "
+                + "press it again to stop."
+        case .pressAndHold:
+            return "Records only while the shortcut is held."
+        case .toggle:
+            return "Press once to start, again to stop."
+        }
     }
 
     private var silenceEnabledBinding: Binding<Bool> {
@@ -642,7 +664,7 @@ private struct CorpusVocabularySection: View {
                 }
             } else {
                 Text(
-                    "No folders tracked yet. Add one of your notes folders to bias whisper.cpp "
+                    "No folders tracked yet. Add one of your notes folders to bias Vox's transcription "
                         + "and LLM modes toward its project names and jargon."
                 )
                 .font(.caption)
@@ -1067,10 +1089,17 @@ private struct OutputSettings: View {
     var body: some View {
         Form {
             Section("Destination") {
-                Picker("Deliver transcript to", selection: destinationBinding) {
-                    Text("Clipboard").tag(OutputConfig.Destination.clipboard)
-                    Text("Paste into frontmost app").tag(OutputConfig.Destination.autoPaste)
-                    Text("Nowhere (history only)").tag(OutputConfig.Destination.none)
+                Picker("After dictating", selection: destinationBinding) {
+                    Text("Paste").tag(OutputConfig.Destination.autoPaste)
+                    Text("Copy").tag(OutputConfig.Destination.clipboard)
+                    Text("Keep in history").tag(OutputConfig.Destination.none)
+                }
+                .pickerStyle(.segmented)
+                Text(destinationHelp)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if state.config.output.destination == .autoPaste {
+                    Toggle("Restore my previous clipboard after pasting", isOn: restoreClipboardBinding)
                 }
                 if state.config.output.destination == .autoPaste,
                     !OutputRouter.hasAccessibilityPermission
@@ -1122,6 +1151,23 @@ private struct OutputSettings: View {
             },
             set: { newValue in
                 state.save { $0.output.destination = newValue }
+            }
+        )
+    }
+
+    private var destinationHelp: String {
+        switch destinationBinding.wrappedValue {
+        case .autoPaste: return "Types the transcript into the app you're in (⌘V). Needs Accessibility access."
+        case .none: return "Saved to the session history only; the clipboard isn't touched."
+        default: return "Copies the transcript to the clipboard for you to paste."
+        }
+    }
+
+    private var restoreClipboardBinding: Binding<Bool> {
+        Binding(
+            get: { state.config.output.restoresClipboardAfterPaste },
+            set: { newValue in
+                state.save { $0.output.restoreClipboardAfterPaste = newValue }
             }
         )
     }

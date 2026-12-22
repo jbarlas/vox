@@ -33,6 +33,13 @@ public struct VoxPaths: Sendable {
     public var configFile: URL { supportDirectory.appendingPathComponent("config.json") }
     public var modelsDirectory: URL { supportDirectory.appendingPathComponent("models", isDirectory: true) }
     public var sessionsFile: URL { supportDirectory.appendingPathComponent("sessions.json") }
+    /// Insights: one compact stats row per dictation, no transcript text.
+    public var insightsFile: URL { supportDirectory.appendingPathComponent("insights.jsonl") }
+    /// Insights: LLM topic/summary per analysed dictation, plus spot-check marks.
+    public var insightsAnalysisFile: URL { supportDirectory.appendingPathComponent("insights-analysis.jsonl") }
+    /// Written once the first backfill from `sessions.json` has run, so
+    /// "Delete all Insights data" is not undone by the next launch.
+    public var insightsBackfillMarker: URL { supportDirectory.appendingPathComponent(".insights-backfilled") }
     public var logFile: URL { supportDirectory.appendingPathComponent("vox.log") }
     public var vocabularyDirectory: URL { supportDirectory.appendingPathComponent("vocab", isDirectory: true) }
     /// Output of `vox vocab seed`; see `CorpusVocabulary`.
@@ -43,6 +50,7 @@ public struct VoxPaths: Sendable {
     public var configLockFile: URL { supportDirectory.appendingPathComponent("config.json.lock") }
     public var sessionsLockFile: URL { supportDirectory.appendingPathComponent("sessions.json.lock") }
     public var corpusVocabularyLockFile: URL { vocabularyDirectory.appendingPathComponent("corpus.json.lock") }
+    public var insightsLockFile: URL { supportDirectory.appendingPathComponent("insights.jsonl.lock") }
 
     public func modelFile(for model: WhisperModel) -> URL {
         modelsDirectory.appendingPathComponent(model.fileName)

@@ -2,17 +2,17 @@ import ArgumentParser
 import Foundation
 import VoxKit
 
-/// `vox vocab`: the effective vocabulary Whisper and LLM modes are biased
+/// `vox vocab`: the effective vocabulary transcription and LLM modes are biased
 /// toward — hand-added terms (stored in config.json, also reachable via
 /// `vox config vocab`) plus terms seeded from a corpus of the user's own notes
 /// (stored in vocab/corpus.json).
 struct VocabCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "vocab",
-        abstract: "Manage the vocabulary Whisper is biased toward, by hand or seeded from your notes.",
+        abstract: "Manage the vocabulary Vox's transcription is biased toward, by hand or seeded from your notes.",
         discussion: """
-            User-added terms always outrank seeded ones: they lead the whisper.cpp \
-            initial prompt, and a seeded term that collides with one is dropped. \
+            User-added terms always outrank seeded ones: they lead the transcription \
+            prompt, and a seeded term that collides with one is dropped. \
             To manage seeded folders one at a time instead of re-listing them all \
             on every `seed`, use `vox vocab sources add/remove`.
             """,
@@ -30,7 +30,7 @@ struct VocabCommand: ParsableCommand {
         @Flag(help: "Print as JSON.")
         var json = false
 
-        @Flag(help: "Print the initial prompt that will be sent to whisper.cpp instead.")
+        @Flag(help: "Print the prompt Vox's transcription will receive instead.")
         var showPrompt = false
 
         func run() throws {

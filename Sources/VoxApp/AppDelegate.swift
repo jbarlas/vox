@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItemController = StatusItemController(state: state)
         installHotkey()
+        if HUDDemo.isEnabled { state.runHUDDemo() }
 
         // Ask for the microphone at launch rather than mid-dictation, where the
         // prompt would eat the first seconds of speech.
@@ -43,8 +44,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func installHotkey() {
         let manager = HotkeyManager(
-            onPress: { [weak self] in self?.state.hotkeyPressed() },
-            onRelease: { [weak self] in self?.state.hotkeyReleased() }
+            onPress: { [weak self] time in self?.state.hotkeyPressed(at: time) },
+            onRelease: { [weak self] time in self?.state.hotkeyReleased(at: time) }
         )
         manager.update(with: state.config.hotkey)
         hotkeyManager = manager
