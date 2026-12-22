@@ -44,6 +44,9 @@ extension Modes {
         @Option(help: "Run a built-in synthetic suite instead of your history: backtracking.")
         var suite: String?
 
+        @Flag(help: "Send the vocabulary glossary a dictation would get (hand-added plus seeded terms), to measure its effect.")
+        var vocab = false
+
         @Option(help: "With --suite: only these comma-separated categories.")
         var category: String?
 
@@ -108,6 +111,12 @@ extension Modes {
             Stderr.write("Evaluating '\(definition.name)' on \(items.count) \(suite == nil ? "dictations" : "suite cases") × \(modelNames.count) models via \(effective.baseURL)")
 
             let runner = ModeRunner(llmConfig: llm)
+            let vocabulary = vocab
+                ? VocabularyEntry.merge(
+                    user: config.vocabulary, corpus: CorpusVocabularyStore(paths: configOptions.paths).loadForInference()
+                )
+                : []
+            if vocab { Stderr.write("With vocabulary: \(vocabulary.count) terms (each request gets only the ones it sounds like)") }
             let outputGuard = definition.effectiveOutputGuard ?? .default
             var candidates: [[ModeEval.Candidate]] = Array(repeating: [], count: items.count)
             var startup: [String: ModeEval.Startup] = [:]
@@ -133,7 +142,9 @@ extension Modes {
                     let entry = item.entry
                     let clock = Date()
                     do {
-                        let result = try await runner.run(transcript: raw, mode: candidate, applyOutputGuard: false)
+                        let result = try await runner.run(
+                            transcript: raw, mode: candidate, vocabulary: vocabulary, applyOutputGuard: false
+                        )
                         let latency = Int(Date().timeIntervalSince(clock) * 1000)
                         let check = ModeOutputCheck.evaluate(raw: raw, output: result.text, guard: outputGuard)
                         var candidate = ModeEval.Candidate(

@@ -41,11 +41,15 @@ public struct VoxPaths: Sendable {
     /// "Delete all Insights data" is not undone by the next launch.
     public var insightsBackfillMarker: URL { supportDirectory.appendingPathComponent(".insights-backfilled") }
     public var logFile: URL { supportDirectory.appendingPathComponent("vox.log") }
+    public var vocabularyDirectory: URL { supportDirectory.appendingPathComponent("vocab", isDirectory: true) }
+    /// Output of `vox vocab seed`; see `CorpusVocabulary`.
+    public var corpusVocabularyFile: URL { vocabularyDirectory.appendingPathComponent("corpus.json") }
 
     /// Sidecar files `FileLock` locks, next to the documents they guard. They
     /// are never read or written — only `flock`ed — so they stay empty.
     public var configLockFile: URL { supportDirectory.appendingPathComponent("config.json.lock") }
     public var sessionsLockFile: URL { supportDirectory.appendingPathComponent("sessions.json.lock") }
+    public var corpusVocabularyLockFile: URL { vocabularyDirectory.appendingPathComponent("corpus.json.lock") }
     public var insightsLockFile: URL { supportDirectory.appendingPathComponent("insights.jsonl.lock") }
 
     public func modelFile(for model: WhisperModel) -> URL {
