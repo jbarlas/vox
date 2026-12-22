@@ -223,10 +223,9 @@ struct PrivacyPane: View {
                 Button("Show in Finder") {
                     NSWorkspace.shared.activateFileViewerSelecting(model.historyBackups)
                 }
-                .buttonStyle(.link)
+                .voxLink()
                 Button("Delete…", role: .destructive) { confirmingDeleteBackups = true }
-                    .voxGlassButton()
-                    .controlSize(.small)
+                    .voxButton(.destructive, size: .small)
             }
         } label: {
             RowLabel(
@@ -452,8 +451,8 @@ struct PrivacyPane: View {
                 HStack {
                     Text(usageLine).foregroundStyle(.secondary).monospacedDigit()
                     Button("Delete all recordings…", role: .destructive) { confirmingDeleteRecordings = true }
-                        .voxGlassButton()
-                        .controlSize(.small)
+                        .voxButton(.destructive, size: .small)
+                        .fixedSize()
                         .disabled(model.recordingUsage.count == 0)
                 }
             } label: {
