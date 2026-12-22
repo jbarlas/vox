@@ -11,14 +11,11 @@ struct OutputPane: View {
         VoxPane(title: "Output") {
             SettingsCard("Destination") {
                 LabeledContent("After dictating") {
-                    Picker("After dictating", selection: destinationBinding) {
-                        Text("Paste").tag(OutputConfig.Destination.autoPaste)
-                        Text("Copy").tag(OutputConfig.Destination.clipboard)
-                        Text("Keep in history").tag(OutputConfig.Destination.none)
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .fixedSize()
+                    PillPicker(
+                        label: "After dictating",
+                        items: [(.autoPaste, "Paste"), (.clipboard, "Copy"), (OutputConfig.Destination.none, "Keep in history")],
+                        selection: destinationBinding
+                    )
                 }
                 Text(destinationHelp)
                     .font(.caption)

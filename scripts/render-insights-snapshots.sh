@@ -18,6 +18,11 @@ swift build --package-path "$ROOT" --product VoxApp >/dev/null
 BIN="$(swift build --package-path "$ROOT" --show-bin-path)/VoxApp"
 
 mkdir -p "$SCRATCH/demo" "$SCRATCH/upgrade" "$OUT"
+
+# Real Liquid Glass never draws offscreen (a glass card renders as an empty
+# rim), so every render shows the macOS 13–15 fallback look. Check real
+# glass on screen after installing.
+export VOX_NO_GLASS=1
 VOX_HOME="$SCRATCH/demo" "$BIN" --render-insights-snapshots "$OUT" --seed-demo --analysis
 for range in today month all; do
   VOX_HOME="$SCRATCH/demo" "$BIN" --render-insights-snapshots "$OUT" --range "$range" --analysis
@@ -34,8 +39,8 @@ VOX_HOME="$SCRATCH/demo" "$BIN" --render-insights-snapshots "$OUT" --privacy
 VOX_HOME="$SCRATCH/demo" "$BIN" --render-insights-snapshots "$OUT" --check-hover-layout
 # The whole Vox window on each section, and the menu bar popover. Real
 # Liquid Glass only draws on screen, so these show the macOS 13–15 fallback
-# look (VOX_NO_GLASS=1), with a stand-in for the system sidebar.
-VOX_HOME="$SCRATCH/demo" VOX_NO_GLASS=1 "$BIN" --render-insights-snapshots "$OUT/window" --window
+# look (VOX_NO_GLASS=1), over a synthetic wallpaper; plus Increase Contrast.
+VOX_HOME="$SCRATCH/demo" "$BIN" --render-insights-snapshots "$OUT/window" --window
 # The Vox window's Dock/menu-bar switching, driven offscreen with a
 # recording host (exits non-zero on a wrong activation-policy call).
 VOX_HOME="$SCRATCH/demo" "$BIN" --render-insights-snapshots "$OUT" --check-window-presence

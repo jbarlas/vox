@@ -21,7 +21,7 @@ struct RecentSessionsCard: View {
     static let shown = 50
 
     var body: some View {
-        InsightsCard {
+        InsightsCard(large: !showsHeader) {
             if showsHeader {
             HStack(spacing: 12) {
                 Text("Recent sessions").font(.headline).lineLimit(1).fixedSize()
@@ -30,7 +30,7 @@ struct RecentSessionsCard: View {
                     FilterChip(label: filter) { model.categoryFilter = nil }
                 }
                 TextField(width < 560 ? "Search" : "Search your dictations", text: $model.searchQuery)
-                    .textFieldStyle(.roundedBorder)
+                    .voxField()
                     .frame(minWidth: 120, maxWidth: 220)
                     .onChange(of: model.searchQuery) { _ in model.searchChanged() }
             }
@@ -66,7 +66,7 @@ struct RecentSessionsCard: View {
                 Text("Showing \(min(shown, model.recent.count)) of \(InsightsFormat.number(model.listedCount))")
                 if showsMore, model.recent.count > shown {
                     Button("Show more") { onShowMore() }
-                        .buttonStyle(.link)
+                        .voxLink()
                 } else if showsMore {
                     Text("· narrow the range or search to see older ones")
                 }
@@ -285,14 +285,12 @@ private struct RecentSessionRow: View {
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 if text.showsSwitch {
-                    Picker("", selection: $tab) {
-                        Text("Pasted text").tag(InsightsSessionText.Tab.pasted)
-                            .help("What Vox pasted or copied")
-                        Text("Original transcript").tag(InsightsSessionText.Tab.original)
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .fixedSize()
+                    PillPicker(
+                        label: "Text shown",
+                        items: [(.pasted, "Pasted text"), (InsightsSessionText.Tab.original, "Original transcript")],
+                        selection: $tab
+                    )
+                    .help("Pasted text: what Vox pasted or copied")
                 } else {
                     Text(text.modeFailure != nil ? "Pasted or copied · original transcript" : "Pasted or copied")
                         .font(.caption2.weight(.semibold))

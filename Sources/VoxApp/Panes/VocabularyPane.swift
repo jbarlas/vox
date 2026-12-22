@@ -15,7 +15,7 @@ struct VocabularyPane: View {
             subtitle: "Names and terms Vox should spell your way. They steer the transcription itself rather than replacing text afterwards.",
             trailing: {
                 Button("Save") { save() }
-                    .voxProminentButton()
+                    .voxButton(.primary)
                     .disabled(text == state.config.vocabulary.joined(separator: "\n"))
             }
         ) {
@@ -127,9 +127,9 @@ private struct CorpusVocabularySection: View {
                     ProgressView().controlSize(.small)
                 } else {
                     if corpus?.sources.isEmpty == false {
-                        Button("Sync Now") { sync() }.voxGlassButton().controlSize(.small)
+                        Button("Sync Now") { sync() }.voxButton(size: .small)
                     }
-                    Button("Add Folder…") { addFolder() }.voxGlassButton().controlSize(.small)
+                    Button("Add Folder…") { addFolder() }.voxButton(size: .small)
                 }
             }
 
@@ -156,14 +156,16 @@ private struct CorpusVocabularySection: View {
                                     } label: {
                                         Image(systemName: "folder")
                                     }
-                                    .buttonStyle(.borderless)
+                                    .buttonStyle(VoxIconButtonStyle())
                                     .help("Show in Finder")
+                                    .accessibilityLabel("Show in Finder")
                                     Button {
                                         removeSource(source.path)
                                     } label: {
                                         Image(systemName: "minus.circle")
                                     }
-                                    .buttonStyle(.borderless)
+                                    .buttonStyle(VoxIconButtonStyle())
+                                    .accessibilityLabel("Stop tracking folder")
                                     .help("Stop tracking this folder")
                                     .disabled(isSyncing)
                                 }

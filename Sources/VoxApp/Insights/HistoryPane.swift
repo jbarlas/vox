@@ -54,6 +54,7 @@ struct HistoryPane: View {
                     .onAppear { contentWidth = geometry.size.width }
                     .onChange(of: geometry.size.width) { contentWidth = $0 }
             })
+            .buttonStyle(VoxCapsuleButtonStyle(kind: .secondary, size: .small))
             .padding(.horizontal, 24)
             .padding(.top, 8)
             .padding(.bottom, 28)

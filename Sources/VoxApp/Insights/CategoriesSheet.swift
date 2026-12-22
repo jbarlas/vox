@@ -28,17 +28,20 @@ struct CategoriesSheet: View {
                             get: { index < editable.count ? editable[index] : "" },
                             set: { rename(at: index, to: $0) }
                         ))
-                        .textFieldStyle(.roundedBorder)
+                        .voxField()
                         Button { move(index, by: -1) } label: { Image(systemName: "arrow.up") }
                             .disabled(index == 0)
                             .help("Move up")
+                            .accessibilityLabel("Move up")
                         Button { move(index, by: 1) } label: { Image(systemName: "arrow.down") }
                             .disabled(index == editable.count - 1)
                             .help("Move down")
+                            .accessibilityLabel("Move down")
                         Button { remove(at: index) } label: { Image(systemName: "minus.circle") }
                             .help("Remove")
+                            .accessibilityLabel("Remove category")
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(VoxIconButtonStyle())
                 }
                 HStack {
                     Text(InsightsCategories.other).foregroundStyle(.secondary)
@@ -50,7 +53,7 @@ struct CategoriesSheet: View {
 
             HStack {
                 TextField("New category", text: $newName)
-                    .textFieldStyle(.roundedBorder)
+                    .voxField()
                     .onSubmit(add)
                 Button("Add", action: add)
                     .disabled(newName.trimmingCharacters(in: .whitespaces).isEmpty
@@ -67,8 +70,11 @@ struct CategoriesSheet: View {
                     isPresented = false
                 }
                 .keyboardShortcut(.defaultAction)
+                .voxButton(.primary)
             }
         }
+        .buttonStyle(VoxCapsuleButtonStyle(kind: .secondary))
+        .tint(VoxTheme.accent)
         .padding(20)
         .frame(width: 440)
         .onAppear { names = model.settings.categoryList }
