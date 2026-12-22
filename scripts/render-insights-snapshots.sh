@@ -22,5 +22,8 @@ for range in today month all; do
   VOX_HOME="$SCRATCH/demo" "$BIN" --render-insights-snapshots "$OUT" --range "$range" --analysis
 done
 VOX_HOME="$SCRATCH/demo" "$BIN" --render-insights-snapshots "$OUT" --range month --analysis --expand "Coding & tools"
+# Recent sessions on its own, in each state (hover Copy, expanded, original
+# transcript, raw mode, failed mode, text not kept, search).
+VOX_HOME="$SCRATCH/demo" "$BIN" --render-insights-snapshots "$OUT/recent" --recent
 # Just upgraded: every session backfilled from history, none with an app.
 VOX_HOME="$SCRATCH/upgrade" "$BIN" --render-insights-snapshots "$OUT/upgrade" --seed-legacy

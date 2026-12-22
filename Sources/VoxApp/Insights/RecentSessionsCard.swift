@@ -1,0 +1,421 @@
+import SwiftUI
+import VoxKit
+
+/// Settings → Insights › Recent sessions: a history of what you dictated.
+/// Each row leads with the text that was pasted or copied, with Copy on
+/// hover; clicking a row expands it to the full text, whisper's original
+/// transcript when it differs, the summary and topic, and "Move to
+/// category…". Text comes from session history, on this Mac only.
+struct RecentSessionsCard: View {
+    @ObservedObject var model: InsightsModel
+    /// Content width, to shorten the search placeholder when narrow.
+    let width: CGFloat
+    /// Rows listed (offscreen renders show fewer).
+    var shown = Self.shown
+
+    static let shown = 50
+
+    var body: some View {
+        InsightsCard {
+            HStack(spacing: 12) {
+                Text("Recent sessions").font(.headline).lineLimit(1).fixedSize()
+                Spacer(minLength: 0)
+                if let filter = model.categoryFilter {
+                    FilterChip(label: filter) { model.categoryFilter = nil }
+                }
+                TextField(width < 560 ? "Search" : "Search your dictations", text: $model.searchQuery)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(minWidth: 120, maxWidth: 220)
+                    .onChange(of: model.searchQuery) { _ in model.searchChanged() }
+            }
+            if model.recent.isEmpty {
+                Text(model.searchQuery.isEmpty && model.categoryFilter == nil ? "No dictations in this range." : "No matches.")
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 8)
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    let items = Array(model.recent.prefix(shown))
+                    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                        let day = InsightsFormat.dayHeader(item.row.startedAt)
+                        if index == 0 || InsightsFormat.dayHeader(items[index - 1].row.startedAt) != day {
+                            Text(day.uppercased())
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(.top, index == 0 ? 2 : 12)
+                                .padding(.bottom, 4)
+                        }
+                        RecentSessionRow(item: item, model: model, query: model.searchQuery)
+                    }
+                }
+            }
+            footer
+        }
+    }
+
+    private var footer: some View {
+        HStack(spacing: 10) {
+            if model.recent.count > shown {
+                Text("Showing \(shown) of \(InsightsFormat.number(model.recent.count))")
+            }
+            Spacer(minLength: 0)
+            if model.settings.analysisEnabled || model.recent.contains(where: { $0.analysis?.status == .analyzed }) {
+                if model.isAnalyzing {
+                    ProgressView().controlSize(.small)
+                    Button("Stop") { model.cancelAnalysis() }
+                } else {
+                    Button("Re-analyze listed") { model.reanalyzeListed() }
+                        .controlSize(.small)
+                        .help("Runs the LLM pass again over up to 25 of the sessions listed.")
+                }
+            }
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+    }
+}
+
+private struct RecentSessionRow: View {
+    let item: InsightsSessionItem
+    @ObservedObject var model: InsightsModel
+    let query: String
+    @State private var hovering = false
+    @State private var tab: InsightsSessionText.Tab = .pasted
+    @State private var copied = false
+
+    private var expanded: Bool { model.expandedSession == item.id }
+    private var hovered: Bool { hovering || model.previewHover == item.id }
+
+    var body: some View {
+        Group {
+            if expanded { expandedBody } else { collapsedBody }
+        }
+        .onAppear { if let preview = model.previewTab, expanded { tab = preview } }
+    }
+
+    // MARK: Collapsed
+
+    private var collapsedBody: some View {
+        HStack(alignment: .top, spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                leadText
+                SessionMeta(item: item)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if hovered, let text = item.text {
+                CopyButton(copied: copied) { copy(text.pasted) }
+            }
+        }
+        .padding(.vertical, 7)
+        .padding(.horizontal, 8)
+        .background(RoundedRectangle(cornerRadius: 6).fill(hovered ? Color.primary.opacity(0.06) : .clear))
+        .overlay(alignment: .bottom) {
+            if !hovered { Divider().padding(.horizontal, 8) }
+        }
+        .padding(.horizontal, -8)
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .onTapGesture { toggle() }
+        .contextMenu { contextMenu }
+        .help(item.analysis?.summary ?? "")
+    }
+
+    @ViewBuilder
+    private var leadText: some View {
+        if let text = item.text {
+            Text(InsightsHighlight.attributed(InsightsFormat.oneLine(text.pasted), query: query))
+                .lineLimit(2)
+                .truncationMode(.tail)
+                .fixedSize(horizontal: false, vertical: true)
+        } else if item.textMissing != nil {
+            HStack(spacing: 5) {
+                Image(systemName: "eye.slash").imageScale(.small)
+                Text("Text not kept").italic()
+                if let summary = item.analysis?.summary { Text("· " + summary).lineLimit(1) }
+            }
+            .foregroundStyle(.secondary)
+        } else {
+            // Session history not read yet.
+            Text(item.analysis?.summary ?? " ").foregroundStyle(.secondary).lineLimit(1)
+        }
+    }
+
+    @ViewBuilder
+    private var contextMenu: some View {
+        if let text = item.text {
+            Button("Copy") { copy(text.pasted) }
+            if text.showsSwitch { Button("Copy Original Transcript") { copy(text.text(for: .original)) } }
+        }
+        Button(expanded ? "Collapse" : "Show Details") { toggle() }
+    }
+
+    // MARK: Expanded
+
+    private var expandedBody: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                SessionMeta(item: item)
+                Spacer(minLength: 8)
+                Button { toggle() } label: { Image(systemName: "chevron.up") }
+                    .buttonStyle(.borderless)
+                    .help("Collapse")
+            }
+            if let text = item.text {
+                textBlock(text)
+            } else {
+                notKept
+            }
+            HStack(spacing: 8) {
+                if let summary = item.analysis?.summary {
+                    Text(summary).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                }
+                if let topic = item.analysis?.topic, !topic.isEmpty {
+                    Text(topic)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1)
+                        .overlay(Capsule().strokeBorder(.secondary.opacity(0.4)))
+                        .fixedSize()
+                }
+                Spacer(minLength: 8)
+                if item.analysis?.status == .analyzed {
+                    Menu {
+                        ForEach(model.settings.categoryList, id: \.self) { name in
+                            Button {
+                                model.setCategory(item.id, to: name)
+                            } label: {
+                                if name == item.category { Label(name, systemImage: "checkmark") } else { Text(name) }
+                            }
+                        }
+                    } label: {
+                        Label("Move to category…", systemImage: "folder")
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .help("Fixes your stats. If the LLM chose the category, it also counts as the model's miss.")
+                }
+            }
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.05)))
+        .overlay(alignment: .leading) {
+            RoundedRectangle(cornerRadius: 2)
+                .fill(InsightsCategoryColor.color(item.category))
+                .frame(width: 3)
+                .padding(.vertical, 10)
+        }
+        .padding(.horizontal, -8)
+        .padding(.vertical, 4)
+    }
+
+    private func textBlock(_ text: InsightsSessionText) -> some View {
+        let shown: InsightsSessionText.Tab = text.showsSwitch ? tab : .pasted
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                if text.showsSwitch {
+                    Picker("", selection: $tab) {
+                        Text("Pasted text").tag(InsightsSessionText.Tab.pasted)
+                        Text("Original transcript").tag(InsightsSessionText.Tab.original)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                } else {
+                    Text(text.modeFailure != nil ? "Pasted text · original transcript" : "Pasted text")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                        .textCase(.uppercase)
+                }
+                Spacer(minLength: 8)
+                CopyButton(copied: copied, title: shown == .original ? "Copy original" : "Copy") {
+                    copy(text.text(for: shown))
+                }
+            }
+            Text(InsightsHighlight.attributed(text.text(for: shown), query: query))
+                .foregroundStyle(shown == .original ? .secondary : .primary)
+                .lineSpacing(2)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .textBackgroundColor)))
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.secondary.opacity(0.25)))
+            if let failure = text.modeFailure {
+                Label("\(failure). Vox pasted the original transcript instead.", systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            } else if !text.showsSwitch {
+                Text(item.row.modeKind == .raw || item.row.mode == "raw"
+                    ? "Raw mode pastes the transcript as is."
+                    : "Only the pasted text is in session history for this dictation.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if shown == .original {
+                Text("What whisper heard, before the \(InsightsFormat.modeName(item.row.mode ?? "selected")) mode cleaned it up.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var notKept: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "eye.slash").foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Text not kept").font(.callout.weight(.medium))
+                Text(item.textMissing?.message ?? "").font(.caption).foregroundStyle(.secondary)
+                Text("Vox still has the summary, category and stats; there's nothing to copy.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 6)
+                .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                .foregroundStyle(Color.secondary.opacity(0.5))
+        )
+    }
+
+    // MARK: Actions
+
+    private func toggle() {
+        withAnimation(.easeOut(duration: 0.15)) {
+            model.expandedSession = expanded ? nil : item.id
+        }
+        tab = .pasted
+    }
+
+    private func copy(_ text: String) {
+        model.copy(text)
+        copied = true
+        Task {
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            copied = false
+        }
+    }
+}
+
+/// time · app · mode · category dot (or why there's no category).
+private struct SessionMeta: View {
+    let item: InsightsSessionItem
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Text(parts.joined(separator: " · "))
+            if let category = item.category {
+                Text("·")
+                Circle().fill(InsightsCategoryColor.color(category)).frame(width: 7, height: 7)
+                Text(category)
+                if item.analysis?.categorySource == .user {
+                    Image(systemName: "pencil").imageScale(.small).help("Set by you")
+                }
+            } else if let note = analysisNote {
+                Text("· " + note)
+            }
+            if item.text?.modeFailure != nil {
+                Text("·")
+                Label("original pasted", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.orange)
+            }
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
+    }
+
+    private var parts: [String] {
+        var parts = [InsightsFormat.clock(item.row.startedAt)]
+        if let app = item.row.app?.name {
+            parts.append(app)
+        } else if item.row.source == .popover {
+            parts.append("Popover")
+        } else if item.row.source == .cli {
+            parts.append("Command line")
+        }
+        if let mode = item.row.mode { parts.append(InsightsFormat.modeName(mode)) }
+        return parts
+    }
+
+    private var analysisNote: String? {
+        switch item.analysis?.status {
+        case .failed?: "analysis failed"
+        case .analyzed?, .skipped?: nil
+        case .retry?, nil: "not analysed yet"
+        }
+    }
+}
+
+private struct CopyButton: View {
+    let copied: Bool
+    var title = "Copy"
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Label(copied ? "Copied" : title, systemImage: copied ? "checkmark" : "doc.on.doc")
+        }
+        .buttonStyle(.borderedProminent)
+        .controlSize(.small)
+        .fixedSize()
+    }
+}
+
+struct FilterChip: View {
+    let label: String
+    let onClear: () -> Void
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Circle().fill(InsightsCategoryColor.color(label)).frame(width: 7, height: 7)
+            Text(label).lineLimit(1)
+            Button(action: onClear) { Image(systemName: "xmark.circle.fill") }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("Show all categories")
+        }
+        .font(.caption)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(Capsule().fill(Color.accentColor.opacity(0.15)))
+        .fixedSize()
+    }
+}
+
+/// A steady colour per default category; custom ones get the accent.
+enum InsightsCategoryColor {
+    static func color(_ category: String?) -> Color {
+        switch category {
+        case "Coding & tools"?: .blue
+        case "Email & messages"?: .teal
+        case "Planning & tasks"?: .orange
+        case "Docs & writing"?: .purple
+        case "Meetings & notes"?: .pink
+        case "Research"?: .indigo
+        case "Property & business"?: .brown
+        case "Personal"?: .green
+        case "Other"?: .gray
+        case nil: .gray.opacity(0.5)
+        default: .accentColor
+        }
+    }
+}
+
+/// Search matches, highlighted.
+enum InsightsHighlight {
+    static func attributed(_ text: String, query: String) -> AttributedString {
+        var result = AttributedString(text)
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty else { return result }
+        var start = result.startIndex
+        while start < result.endIndex, let range = result[start...].range(of: needle, options: [.caseInsensitive, .diacriticInsensitive]) {
+            result[range].backgroundColor = Color.yellow.opacity(0.4)
+            start = range.upperBound
+        }
+        return result
+    }
+}

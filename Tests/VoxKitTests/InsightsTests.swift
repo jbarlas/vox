@@ -168,7 +168,8 @@ final class InsightsAggregatorTests: XCTestCase {
         ])
     }
 
-    func testAnalysisStatusAndSpotCheckAccuracy() {
+    /// Old ✓/✗ topic and summary marks still decode, and no longer count.
+    func testAnalysisStatusIgnoresOldSpotCheckMarks() {
         let rows = (0..<5).map { _ in row(0) } + [row(0, words: 0)]
         let analyses: [UUID: AnalysisRecord] = [
             rows[0].id: AnalysisRecord(id: rows[0].id, status: .analyzed, topic: "a", topicVerdict: true, summaryVerdict: false),
@@ -181,9 +182,8 @@ final class InsightsAggregatorTests: XCTestCase {
         XCTAssertEqual(status.pending, 2)  // retry + never tried
         XCTAssertEqual(status.failed, 1)
         XCTAssertEqual(status.skipped, 1)  // no words, nothing to analyse
-        XCTAssertEqual(status.topicMarked, 2)
-        XCTAssertEqual(status.topicAccuracy, 0.5)
-        XCTAssertEqual(status.summaryAccuracy, 0)
+        XCTAssertEqual(status.categoryMoved, 0)
+        XCTAssertNil(status.categoryMissRate)
     }
 
     func testReportIncludesPreviousRangeAndTypingComparison() {

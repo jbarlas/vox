@@ -104,7 +104,7 @@ extension Stats {
         @Option(help: "Analyze at most this many sessions.")
         var limit: Int?
 
-        @Flag(help: "Re-analyze the most recent sessions (default 25, or --limit) even if already analyzed, for spot-checking.")
+        @Flag(help: "Re-analyze the most recent sessions (default 25, or --limit) even if already analyzed.")
         var reanalyze = false
 
         @Flag(help: "Only print what would be analyzed.")
@@ -176,7 +176,6 @@ extension Stats {
                 if outcome.retrying > 0 { line += ", \(outcome.retrying) will retry" }
                 if outcome.skipped > 0 { line += ", \(outcome.skipped) skipped (transcript not in history)" }
                 if outcome.keptPrevious > 0 { line += ", \(outcome.keptPrevious) re-analysis failed (previous result kept)" }
-                if outcome.marksReset > 0 { line += ", \(outcome.marksReset) spot-check marks cleared (result changed)" }
                 Stdout.write(line)
             } catch {
                 voxError(from: error).printToStderr()
@@ -194,7 +193,7 @@ extension Stats {
 
         @OptionGroup var configOptions: ConfigOptions
 
-        @Flag(help: "Delete all Insights data (stats, topics, summaries, spot-check marks).")
+        @Flag(help: "Delete all Insights data (stats, categories, topics, summaries).")
         var all = false
 
         @Option(help: "Delete rows for dictations before this local date (YYYY-MM-DD).")
@@ -327,17 +326,9 @@ enum StatsText {
             lines.append("  \(analysis.categoryFromRules) sorted by keyword rules (`vox stats analyze --recategorize` asks the LLM)")
         }
         func percent(_ value: Double) -> String { "\(Int((value * 100).rounded()))%" }
-        var checks: [String] = []
-        if let accuracy = analysis.categoryAccuracy {
-            checks.append("categories \(analysis.categoryCorrect)/\(analysis.categoryMarked) (\(percent(accuracy)))")
+        if let missRate = analysis.categoryMissRate {
+            lines.append("  category moves: you moved \(analysis.categoryMoved) of \(analysis.modelCategorized) the LLM categorised (\(percent(missRate)) missed)")
         }
-        if let accuracy = analysis.topicAccuracy {
-            checks.append("topics \(analysis.topicCorrect)/\(analysis.topicMarked) (\(percent(accuracy)))")
-        }
-        if let accuracy = analysis.summaryAccuracy {
-            checks.append("summaries \(analysis.summaryCorrect)/\(analysis.summaryMarked) (\(percent(accuracy)))")
-        }
-        if !checks.isEmpty { lines.append("  spot-check: " + checks.joined(separator: ", ") + " marked correct") }
         if let agreement = analysis.categoryAgreement {
             lines.append("  category agreement: keyword rules match the LLM on \(analysis.categoryAgreed)/\(analysis.categoryCompared) (\(percent(agreement)))")
         }

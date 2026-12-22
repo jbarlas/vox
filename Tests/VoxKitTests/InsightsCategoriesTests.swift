@@ -104,8 +104,8 @@ final class InsightsCategoriesTests: XCTestCase {
         XCTAssertEqual(categories.map(\.category).sorted(), ["Coding & tools", "Email & messages", "Research"])
 
         let status = InsightsAggregator.analysisStatus(rows, analyses: analyses, categories: list)
-        XCTAssertEqual(status.categoryMarked, 1)
-        XCTAssertEqual(status.categoryCorrect, 1)
+        XCTAssertEqual(status.categoryMoved, 0, "old ✓/✗ marks are not moves")
+        XCTAssertEqual(status.modelCategorized, 3)
         XCTAssertEqual(status.categoryCompared, 3)
         XCTAssertEqual(status.categoryAgreed, 2, "dinner plans: the LLM said Research, the rules say Personal")
         XCTAssertEqual(status.categoryFromRules, 1)
@@ -144,14 +144,22 @@ final class InsightsCategoriesTests: XCTestCase {
         record.category = "Coding & tools"
         record.categorySource = .user
         var status = InsightsAggregator.analysisStatus([row], analyses: [row.id: record], categories: list)
-        XCTAssertEqual(status.categoryMarked, 1)
-        XCTAssertEqual(status.categoryCorrect, 0)
+        XCTAssertEqual(status.categoryMoved, 1)
+        XCTAssertEqual(status.modelCategorized, 1)
+        XCTAssertEqual(status.categoryMissRate, 1)
 
-        // A ✓ on a category the user picked says nothing about the model.
+        // An old ✓ on a category the user picked says nothing about the model.
         record.categoryVerdict = true
         record.categoryJudged = "Coding & tools"
         status = InsightsAggregator.analysisStatus([row], analyses: [row.id: record], categories: list)
-        XCTAssertEqual(status.categoryMarked, 0)
+        XCTAssertEqual(status.categoryMoved, 0)
+        XCTAssertEqual(status.modelCategorized, 0)
+
+        // Set by hand over the keyword fallback (no LLM category): not a miss.
+        record.categoryVerdict = nil
+        record.categoryJudged = nil
+        status = InsightsAggregator.analysisStatus([row], analyses: [row.id: record], categories: list)
+        XCTAssertEqual(status.categoryMoved, 0)
     }
 
     /// The pane's "N sessions sorted by keyword rules", the progress total

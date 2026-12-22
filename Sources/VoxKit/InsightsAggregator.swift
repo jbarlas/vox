@@ -103,16 +103,11 @@ public struct InsightsAnalysisStatus: Codable, Sendable, Equatable {
     public var pending: Int = 0
     public var failed: Int = 0
     public var skipped: Int = 0
-    /// Spot-check: marks given, and how many said "correct". Topic and
-    /// summary marks are counted separately.
-    public var topicMarked: Int = 0
-    public var topicCorrect: Int = 0
-    public var summaryMarked: Int = 0
-    public var summaryCorrect: Int = 0
-    /// Category marks that still apply (given to the session's current
-    /// category), and how many said "correct".
-    public var categoryMarked: Int = 0
-    public var categoryCorrect: Int = 0
+    /// Sessions the model put in a category (from the LLM, or moved by hand
+    /// away from the LLM's category), and how many of those the user moved:
+    /// the model's category misses. Older ✓/✗ marks are no longer counted.
+    public var modelCategorized: Int = 0
+    public var categoryMoved: Int = 0
     /// Sessions whose category came from the LLM, and how many of those the
     /// keyword rules over topic and summary put in the same category: a
     /// cheap, automatic agreement signal next to the hand marks.
@@ -124,11 +119,9 @@ public struct InsightsAnalysisStatus: Codable, Sendable, Equatable {
 
     public init() {}
 
-    public var categoryAccuracy: Double? { categoryMarked > 0 ? Double(categoryCorrect) / Double(categoryMarked) : nil }
+    /// Share of the model's categories the user moved.
+    public var categoryMissRate: Double? { modelCategorized > 0 ? Double(categoryMoved) / Double(modelCategorized) : nil }
     public var categoryAgreement: Double? { categoryCompared > 0 ? Double(categoryAgreed) / Double(categoryCompared) : nil }
-
-    public var topicAccuracy: Double? { topicMarked > 0 ? Double(topicCorrect) / Double(topicMarked) : nil }
-    public var summaryAccuracy: Double? { summaryMarked > 0 ? Double(summaryCorrect) / Double(summaryMarked) : nil }
 }
 
 public struct InsightsTypingComparison: Codable, Sendable, Equatable {
@@ -169,7 +162,22 @@ public struct InsightsSessionItem: Sendable, Equatable, Identifiable {
     public var analysis: AnalysisRecord?
     /// The category it counts under with the current list.
     public var category: String?
+    /// The dictated text from session history, when it's there.
+    public var text: InsightsSessionText?
+    /// Why there's no text, once session history has been read.
+    public var textMissing: InsightsTextMissing?
     public var id: UUID { row.id }
+
+    public init(
+        row: InsightsRow, analysis: AnalysisRecord?, category: String?,
+        text: InsightsSessionText? = nil, textMissing: InsightsTextMissing? = nil
+    ) {
+        self.row = row
+        self.analysis = analysis
+        self.category = category
+        self.text = text
+        self.textMissing = textMissing
+    }
     public var wpm: Double? { InsightsAggregator.wpm(of: row) }
 }
 
@@ -446,15 +454,16 @@ public enum InsightsAggregator {
                 status.analyzed += 1
                 if let record = analyses[row.id] {
                     let stored = record.category.flatMap { InsightsCategories.match($0, in: list) }
-                    // Only a marked session needs its effective category (the
-                    // keyword classifier is the costly part).
-                    if record.categoryVerdict != nil,
-                        let verdict = InsightsCategories.countedVerdict(
-                            record, effective: stored ?? memo.effective(record)
-                        )
-                    {
-                        status.categoryMarked += 1
-                        if verdict { status.categoryCorrect += 1 }
+                    if record.categorySource == .user {
+                        // Moved by hand away from the model's category: a miss.
+                        if record.categoryJudged != nil,
+                            InsightsCategories.countedVerdict(record, effective: stored ?? memo.effective(record)) == false
+                        {
+                            status.modelCategorized += 1
+                            status.categoryMoved += 1
+                        }
+                    } else if stored != nil {
+                        status.modelCategorized += 1
                     }
                     if let stored, record.categorySource == .llm || record.categorySource == .llmFromSummary {
                         status.categoryCompared += 1
@@ -463,14 +472,6 @@ public enum InsightsAggregator {
                         }
                     }
                     if stored == nil { status.categoryFromRules += 1 }
-                }
-                if let verdict = analyses[row.id]?.topicVerdict {
-                    status.topicMarked += 1
-                    if verdict { status.topicCorrect += 1 }
-                }
-                if let verdict = analyses[row.id]?.summaryVerdict {
-                    status.summaryMarked += 1
-                    if verdict { status.summaryCorrect += 1 }
                 }
             case .failed?: status.failed += 1
             case .skipped?: status.skipped += 1
@@ -531,23 +532,41 @@ public enum InsightsAggregator {
 
     /// Newest first, optionally narrowed by a case-insensitive search over the
     /// LLM topic and summary and the app name.
+    /// Why a session has no text in Recent sessions.
+    public static func textMissing(_ row: InsightsRow, history: InsightsSessionText.Index, config: InsightsConfig) -> InsightsTextMissing {
+        if history.ids.contains(row.id) { return .noText }
+        if let app = row.app, config.exclusion(for: app.bundleID)?.skipSessionHistory == true {
+            return .appSkipsHistory(appName: app.name ?? app.bundleID ?? "This app")
+        }
+        return .notInHistory
+    }
+
     public static func recent(
         _ rows: [InsightsRow],
         analyses: [UUID: AnalysisRecord],
         matching query: String = "",
         categories list: [String] = InsightsCategories.defaultList,
         inCategory: String? = nil,
+        history: InsightsSessionText.Index? = nil,
+        config: InsightsConfig = .default,
         limit: Int? = nil
     ) -> [InsightsSessionItem] {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let memo = InsightsCategories.Memo(list: list)
         let items = rows.sorted { $0.startedAt > $1.startedAt }
             .map { row -> InsightsSessionItem in
                 let analysis = analyses[row.id]
-                return InsightsSessionItem(row: row, analysis: analysis, category: analysis.flatMap { InsightsCategories.effective($0, in: list) })
+                let text = history?.texts[row.id]
+                return InsightsSessionItem(
+                    row: row, analysis: analysis, category: analysis.flatMap { memo.effective($0) },
+                    text: text,
+                    textMissing: history.flatMap { text == nil ? textMissing(row, history: $0, config: config) : nil }
+                )
             }
             .filter { item in inCategory.map { $0 == item.category } ?? true }
             .filter { item in
                 guard !needle.isEmpty else { return true }
+                if item.text?.contains(needle) == true { return true }
                 let haystack = [item.category, item.analysis?.topic, item.analysis?.summary, item.row.app?.name, item.row.mode]
                     .compactMap { $0?.lowercased() }
                 return haystack.contains { $0.contains(needle) }

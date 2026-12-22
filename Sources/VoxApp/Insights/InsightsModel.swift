@@ -28,6 +28,12 @@ final class InsightsModel: ObservableObject {
     @Published var categoryFilter: String? {
         didSet { if oldValue != categoryFilter { recompute() } }
     }
+    /// The Recent sessions row shown expanded.
+    @Published var expandedSession: UUID?
+    /// Offscreen renders only: draw this row as hovered, and open the
+    /// expanded row on this tab.
+    var previewHover: UUID?
+    var previewTab: InsightsSessionText.Tab?
     @Published private(set) var report: InsightsReport
     @Published private(set) var todayReport: InsightsReport
     @Published private(set) var recent: [InsightsSessionItem] = []
@@ -51,6 +57,9 @@ final class InsightsModel: ObservableObject {
 
     private var rows: [InsightsRow] = []
     private var analyses: [UUID: AnalysisRecord] = [:]
+    /// Session history's text per session, for Recent sessions (read on
+    /// refresh, off the main actor; never leaves this Mac).
+    private var history: InsightsSessionText.Index?
     private var analysisTask: Task<Void, Never>?
     private var idleTimer: Task<Void, Never>?
     private var lastCompaction: Date?
@@ -158,12 +167,15 @@ final class InsightsModel: ObservableObject {
 
     func refresh() {
         let store = store
+        let paths = paths
         Task.detached(priority: .userInitiated) {
             let rows = store.rows()
             let analyses = store.analyses()
+            let history = InsightsSessionText.Index((try? SessionHistory(paths: paths, limit: nil).entries()) ?? [])
             await MainActor.run {
                 self.rows = rows
                 self.analyses = analyses
+                self.history = history
                 self.recompute()
             }
         }
@@ -180,9 +192,11 @@ final class InsightsModel: ObservableObject {
         let settings = settings
         let query = searchQuery
         let category = categoryFilter
+        let history = history
         Task.detached(priority: .userInitiated) {
             let computed = Self.compute(
-                rows: rows, analyses: analyses, range: range, settings: settings, query: query, category: category
+                rows: rows, analyses: analyses, range: range, settings: settings, query: query, category: category,
+                history: history
             )
             await MainActor.run {
                 guard generation == self.computeGeneration else { return }
@@ -212,6 +226,7 @@ final class InsightsModel: ObservableObject {
         settings: InsightsConfig,
         query: String,
         category: String? = nil,
+        history: InsightsSessionText.Index? = nil,
         now: Date = Date(),
         calendar: Calendar = .current
     ) -> Computed {
@@ -221,7 +236,8 @@ final class InsightsModel: ObservableObject {
         )
         let inRange = InsightsAggregator.rows(rows, in: range, now: now, calendar: calendar)
         let recent = InsightsAggregator.recent(
-            inRange, analyses: analyses, matching: query, categories: settings.categoryList, inCategory: category, limit: 200
+            inRange, analyses: analyses, matching: query, categories: settings.categoryList, inCategory: category,
+            history: history, config: settings, limit: 200
         )
         var seen = Set<String>()
         let apps = rows.reversed().compactMap { row -> AppRef? in
@@ -431,35 +447,26 @@ final class InsightsModel: ObservableObject {
         if outcome.failed > 0 { parts.append("\(outcome.failed) failed") }
         if outcome.skipped > 0 { parts.append("\(outcome.skipped) skipped (no transcript)") }
         if outcome.keptPrevious > 0 { parts.append("\(outcome.keptPrevious) re-analysis failed, previous result kept") }
-        if outcome.marksReset > 0 { parts.append("\(outcome.marksReset) spot-check marks cleared (result changed)") }
         if outcome.cancelled { parts.append("paused for dictation") }
         return parts.joined(separator: " · ")
     }
 
-    // MARK: Spot-check
+    // MARK: Recent sessions
 
-    /// Records a ✓/✗ mark. Updates the in-memory copy at once and appends
-    /// the record off the main actor (append-only, latest line wins).
-    func mark(_ id: UUID, topic: Bool?? = nil, summary: Bool?? = nil, category: Bool?? = nil) {
-        guard var record = analyses[id], record.status == .analyzed else { return }
-        if let topic { record.topicVerdict = topic }
-        if let summary { record.summaryVerdict = summary }
-        if let category {
-            // A category the user chose isn't the model's to be judged on.
-            guard record.categorySource != .user else { return }
-            record.categoryVerdict = category
-            record.categoryJudged = category == nil ? nil : InsightsCategories.effective(record, in: settings.categoryList)
-        }
-        save(record)
+    /// Puts a session's text on the clipboard (Copy on a row, or a tab).
+    func copy(_ text: String) {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
     }
 
-    /// Moves a session to another category by hand. If the previous category
-    /// was the model's, that counts as a ✗ for it (even over an earlier ✓).
+    /// Moves a session to another category by hand: fixes the stats, and if
+    /// the previous category was the LLM's, counts as its miss.
     func setCategory(_ id: UUID, to category: String) {
         guard var record = analyses[id], record.status == .analyzed else { return }
         let previous = InsightsCategories.effective(record, in: settings.categoryList)
         guard previous != category else { return }
-        if record.categorySource != .user {
+        if record.categorySource == .llm || record.categorySource == .llmFromSummary {
             record.categoryVerdict = false
             record.categoryJudged = previous
         }

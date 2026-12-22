@@ -70,11 +70,11 @@ public enum InsightsCategories {
         return (0...(haystack.count - needle.count)).contains { Array(haystack[$0..<($0 + needle.count)]) == needle }
     }
 
-    /// The spot-check mark that counts toward the model's category accuracy,
-    /// if any. A mark counts while the session is still in the category it
-    /// judged. Moving a session by hand records a ✗ on the model's category,
-    /// and that ✗ keeps counting after the move. A mark on a category the
-    /// user chose never counts: it says nothing about the model.
+    /// Whether a session counts as a model miss or hit on its category.
+    /// Moving a session by hand records a ✗ on the model's category
+    /// (`categoryJudged`), which keeps counting after the move. Marks from
+    /// the old ✓/✗ spot-check still decode and count only while they apply
+    /// to the session's current, model-given category.
     public static func countedVerdict(_ record: AnalysisRecord, effective: String?) -> Bool? {
         guard let verdict = record.categoryVerdict else { return nil }
         if record.categorySource == .user {

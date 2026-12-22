@@ -44,7 +44,7 @@ struct InsightsPrivacyView: View {
         ) {
             Button("Delete Insights data", role: .destructive) { model.deleteAll() }
         } message: {
-            Text("Removes insights.jsonl and insights-analysis.jsonl (stats, topics, summaries and spot-check marks). Session history is not touched; clear it separately from the menu bar.")
+            Text("Removes insights.jsonl and insights-analysis.jsonl (stats, categories, topics and summaries). Session history is not touched; clear it separately from the menu bar.")
         }
         .confirmationDialog(
             "Also delete existing Insights data for \(forgetCandidate?.name ?? forgetCandidate?.bundleID ?? "this app")?",

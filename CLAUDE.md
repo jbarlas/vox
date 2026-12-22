@@ -18,7 +18,9 @@ coverage — verify changes there by actually running the CLI or the app.
 For the Settings → Insights pane, `scripts/render-insights-snapshots.sh [DIR]`
 renders it offscreen from synthetic data in a throwaway `VOX_HOME` (default and
 minimum window size, light and dark, every range) without showing a window or
-starting the hotkey/microphone.
+starting the hotkey/microphone. `--recent` renders just Recent sessions in each
+state (hover Copy, expanded, original transcript, raw and failed modes, text
+not kept, search); its demo session history is synthetic too.
 
 ## Things that will bite you
 
