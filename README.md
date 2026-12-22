@@ -42,7 +42,7 @@ latency/accuracy tradeoff for dictation; swap it any time:
 make setup MODEL=large-v3-turbo-q5_0   # at setup time
 vox models list                        # see everything, and what is installed
 vox models download large-v3-turbo     # fetch another one
-vox models set large-v3-turbo          # and use it (also in Settings → General)
+vox models set large-v3-turbo          # and use it (also in the app: General)
 ```
 
 `make sign` (run by `make app` and `vox update`) chooses a signing identity in
@@ -138,21 +138,32 @@ and re-add Vox in Accessibility if necessary).
 
 `dist/Vox.app` runs as a menu bar item (no Dock icon). The icon reflects idle,
 recording, and transcribing; the popover has start/stop, a level meter, the mode
-picker, and the last transcript; Settings covers model, language, hotkey,
-recording limits, vocabulary, modes, output, and feedback. Settings → Modes
+picker, today's numbers, the last transcript, and **Open Vox**, **History…**,
+**Insights…** and **Settings…**. The Vox window has a sidebar in three groups:
+*Activity* (History, Insights), *Writing* (Vocabulary, Modes, and App modes and
+Snippets, both marked Soon) and *Settings* (General, LLM,
+Output, Privacy & data). While the window is open Vox shows in the Dock and
+the app switcher, with its own menu bar (⌘, opens Settings, ⌘W closes the
+window); closing it goes back to menu bar only and hands focus to the next
+app. **⌘Q there quits Vox itself** (hotkey and menu bar item included, after
+any dictation in progress finishes), as in any app; use ⌘W to just close
+the window. On macOS 26 and later the
+window and popover use Liquid Glass (a floating glass sidebar, glass cards
+and buttons); on macOS 13–15 they use a translucent fallback of the same
+layout. Modes
 creates, renames, edits, and deletes modes; a new mode starts from a prompt
 skeleton that already has the `<transcript>` framing described under [Modes](#modes).
 
 Default hotkey is **⌃⌥Space**. In the default activation, *Hold, or
 double-tap to lock*, holding it is push-to-talk (release to transcribe), and
 double-tapping it within ~300 ms records hands-free (a lock shows in the HUD)
-until the next press; a single quick tap is discarded. Settings → General can
+until the next press; a single quick tap is discarded. General can
 switch to plain press-and-hold or toggle (`vox config set hotkey.activation
 holdOrDoubleTap|pressAndHold|toggle`); configs written before this mode
 existed keep the activation they already had. After upgrading, run
 `make install` (or `vox update`) as well as rebuilding the app: a `vox` CLI
 older than this mode can't read `holdOrDoubleTap` from the shared config.
-Settings → General has a "Record new shortcut…" button that
+General has a "Record new shortcut…" button that
 captures the next chord you press (must include at least one modifier); the
 same key/modifiers are settable directly with `vox config set hotkey.key_code`
 and `vox config set hotkey.modifiers`. It is registered through Carbon's
@@ -168,14 +179,14 @@ that the raw transcript was delivered instead. It respects Reduce Motion.
 `VOX_HUD_DEMO=1 dist/Vox.app/Contents/MacOS/Vox` loops it through every phase
 without a microphone or LLM. Stock macOS sounds mark four events:
 recording started, recording stopped, dictation finished, and failure. The
-overlay and each sound are configurable in Settings → Feedback, or under
+overlay and each sound are configurable in General (Sounds, On screen), or under
 `feedback.*` via `vox config set`.
 
-**Insights.** Settings → Insights shows words dictated, speaking speed (WPM,
+**Insights.** Insights shows words dictated, speaking speed (WPM,
 compared with an average typing speed of 40 WPM, or your own: enter it or take
 the quick typing test), filler words, your daily streak, a 30-day WPM chart,
-the apps you dictate into, and your recent sessions. The
-popover has a compact "Today" card with an "Open Insights…" link. Stats rows
+and the apps you dictate into; it is read-only. History lists the sessions
+behind it. The popover has a compact "Today" card. Stats rows
 (`insights.jsonl`) hold counts and the frontmost app only, never transcript
 text, and are kept forever unless you pick a retention period. Optional, off by
 default: an LLM pass that puts each dictation in a **category** from a short
@@ -185,17 +196,21 @@ specific free-form **topic** under it, plus a one-line summary (shown in Recent
 sessions and searchable). It uses the same endpoint and model as your modes
 unless you set an analysis override. When that endpoint is not on this Mac,
 Privacy & data says so. Top categories expands each category into its topics,
-and "Show these sessions" filters the list to it. Edit the list with "Edit…"
-there, in Privacy & data, or with `vox config set insights.categories "A, B, C"`
+and "Show these sessions" opens History filtered to it. Edit the list with
+"Edit…" in Privacy & data, or with `vox config set insights.categories "A, B, C"`
 (`default` restores it). "Other" is always kept, and a model's answer outside
 the list never creates a category. Sessions analysed before categories existed,
 or in a category you removed, are sorted by keyword rules over their stored
 topic and summary. "Re-categorise with the LLM" (`vox stats analyze
 --recategorize`) asks the model using only that topic and summary, never the
-transcript. "Re-analyze listed" reruns the full pass over historic sessions
-still in history.
+transcript. "Re-analyze listed" (Privacy & data, with LLM analysis on)
+reruns the full pass over up to 25 of the sessions History lists for its
+range, search, category and app (the card spells that scope out), while
+they are still in session history. "Export JSON…" there asks which
+range to export.
 
-**Recent sessions** is a history of what you dictated, read from session
+**History** is a history of what you dictated (narrow it by range, search,
+**All categories ⌄** and **All apps ⌄**), read from session
 history on this Mac, grouped by day. Each row leads with the text that was
 pasted or copied, then the time, app, mode and category. Hover a row for
 **Copy**; click it to expand the full text. When a mode changed the text, a
@@ -208,11 +223,12 @@ Sessions whose text isn't in session history (an app set to "Don't keep in
 session history", history turned off, or cleared or past its limit) say
 "Text not kept" and the likely reason. The expanded row's **Move to category…** fixes your stats; when the
 LLM had chosen the category, `vox stats` counts the move as the model's miss,
-next to how often the keyword rules agree with the LLM's category. Insights →
-Privacy & data also has
-per-app rules ("Exclude from Insights", "Don't keep in session history"), the
-retention setting, and "Delete all…", which removes the Insights files but
-not session history.
+next to how often the keyword rules agree with the LLM's category. Privacy &
+data holds every control over this data: Export JSON, Re-analyze,
+Re-categorise, the category list, session history, collection and LLM
+analysis, per-app rules ("Exclude from Insights", "Don't keep in session
+history"), the retention setting, and "Delete…", which removes the Insights
+files but not session history.
 
 ## CLI
 
@@ -227,7 +243,7 @@ not session history.
 | `vox modes list/add/remove/set-default/test` | Manage post-processing modes |
 | `vox permissions` | Check microphone and Accessibility access |
 | `vox devices` | List microphones and which one the next recording uses |
-| `vox stats [--range today\|week\|month\|year\|all] [--since DATE] [--app ID] [--json]` | Dictation stats (same numbers as Settings → Insights) |
+| `vox stats [--range today\|week\|month\|year\|all] [--since DATE] [--app ID] [--json]` | Dictation stats (same numbers as the app's Insights) |
 | `vox stats analyze [--limit N] [--reanalyze] [--recategorize] [--dry-run]` | Run the LLM category/topic/summary pass now; `--recategorize` sorts already-analysed sessions from their stored topic and summary only |
 | `vox stats forget (--all \| --before DATE \| --app ID) [--summaries-only]` | Delete Insights data (never session history) |
 
@@ -351,7 +367,7 @@ built-in mic is skipped while a MacBook's lid is closed.
 - `vox config set recording.prefer_built_in_mic false` always uses the system
   default.
 
-Both are also in Settings → General → Microphone.
+Both are also in the app: General → Microphone.
 
 ### Custom vocabulary
 
@@ -435,7 +451,7 @@ times slower.
   don't need the link, just the paragraphs") to your final intent, and formats
   enumerated steps as a list. It never adds or answers anything. Existing
   configs get it added once; deleting it sticks.
-- your own: Settings → Modes (`+`), or `vox modes add <name> --prompt "..."`
+- your own: the app's Modes ("New mode"), or `vox modes add <name> --prompt "..."`
 
 A mode's prompt is the system message; the transcript arrives as the user
 message wrapped in `<transcript>…</transcript>`, which keeps a small model from
@@ -587,7 +603,7 @@ export OPENAI_API_KEY=…
 ```
 
 Anything not in that list works by setting `llm.base_url` and
-`llm.api_key_env_var` directly. Settings → LLM edits the same fields, and shows
+`llm.api_key_env_var` directly. The app's LLM pane edits the same fields, and shows
 whether the key variable is visible to the app. The menu bar app inherits the
 login environment, not your shell's, so a hosted key usually needs
 `launchctl setenv OPENAI_API_KEY …` (or a login item) rather than a line in
@@ -600,7 +616,7 @@ rewrites, a hosted one for `email`.
 vox modes add email-pro --prompt "..." --provider openai --model gpt-4o
 ```
 
-The same fields are per-mode in Settings → Modes. A mode's endpoint does not
+The same fields are per-mode in the app's Modes. A mode's endpoint does not
 inherit the global key variable or the `llm.allow_insecure_http` opt-in, both of
 which were chosen for the global endpoint: give the mode its own
 `--api-key-env`. Modes that override nothing keep using `llm.*`.
@@ -619,19 +635,22 @@ vox config set output.keep_session_history false      # turn logging off
 vox config set output.session_history_limit 200        # cap it instead of keeping everything
 ```
 
-In the app, Settings → Output → History has the same controls plus "View
-session data" (opens the file) and "Clear history now".
+In the app, Privacy & data → Session history has the same controls plus "View
+session data" (opens the file) and "Clear history now…" (asks first).
 
 ### Kept recordings
 
 Off by default. With `output.keep_recordings` set to `7d`, `30d` or `forever`
-(Settings → Insights → Privacy & data → Recordings), each dictation's audio is
+(the Vox window → Privacy & data → Recordings), each dictation's audio is
 saved as `recordings/<session id>.aac` in the support directory: AAC, 16 kHz
 mono at 24 kbit/s, about 3 KB per second of speech (6 MB is a little over half
 an hour of dictation). Recordings never leave the Mac.
 
 - The folder is owner-only (0700) and every recording 0600, whatever
   `VOX_HOME` points at; files from before that are tightened at the next sweep.
+  It is excluded from Time Machine (a local snapshot taken before can still
+  hold a copy until macOS removes it). A symlink in place of `recordings/` is
+  refused, never followed.
 - A recording lives only as long as its session history entry: trimmed past
   `output.session_history_limit` or cleared, its audio goes too. With session
   history off, nothing is recorded, and an app set to "Don't keep in session
@@ -644,10 +663,26 @@ an hour of dictation). Recordings never leave the Mac.
   a running app re-reads the setting from `config.json` before saving each
   recording (a save still encoding when recordings go off, or when history is
   cleared or recordings deleted, is dropped).
-- A value written by a newer Vox (say `90d`) is kept as written: this version
-  records nothing and deletes nothing for age until you pick a period.
-- In Insights → Recent sessions, an expanded row with a recording has Play and
-  "Re-transcribe with…" (any installed model). The result shows under the text
+- Fail safe: only a setting this version understands deletes anything.
+  - "off" is written out explicitly. A missing key (never set, or dropped by
+    an older `vox` rewriting `config.json`) records nothing and deletes
+    nothing.
+  - A `config.json` that can't be read (a value from a newer Vox, a typo)
+    records nothing and deletes nothing; the app never falls back to its
+    cached or default config for this.
+  - A value written by a newer Vox (say `90d`) is kept as written: this
+    version records nothing and deletes nothing until you pick a period.
+  - A `sessions.json` that can't be decoded is moved aside as
+    `sessions.corrupt-<time>.json` (0600) instead of being overwritten by the
+    next dictation, and recordings are then never treated as orphans of the
+    new history until you clear history (which deletes that copy too).
+  - A clock change doesn't block saves: delete-all bumps a counter in
+    `recordings.generation` rather than stamping a time. Expiry does follow
+    the wall clock, so a clock set far ahead expires 7- and 30-day recordings
+    early.
+- In History, an expanded row with a recording has Play and
+  "Re-transcribe with…" (any installed model). One re-transcription runs at a
+  time, and starting a dictation stops it. The result shows under the text
   with the words that differ marked. "Replace original transcript…" (confirmed)
   makes it the session's original transcript in history and marks the entry
   re-transcribed; the pasted text always stays what was pasted.
@@ -655,7 +690,7 @@ an hour of dictation). Recordings never leave the Mac.
 ```bash
 vox config set output.keep_recordings 30d
 vox recordings list                                  # sessions with a recording (id prefix, length, model)
-vox transcribe --session 3f2a9c1e --model base.en    # re-run one through the normal pipeline; history is untouched
+vox transcribe --session 3f2a9c1e --model base.en    # re-run one; raw mode to stdout, installed models only; history is untouched
 vox recordings eval small.en base.en                 # WER of base.en against small.en + a word diff per session
 vox recordings eval small.en base.en --changed-only --limit 50 --json
 vox recordings clear --yes                           # delete them all (history stays)

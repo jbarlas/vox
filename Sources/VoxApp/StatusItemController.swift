@@ -3,21 +3,24 @@ import Combine
 import SwiftUI
 import VoxKit
 
-/// Owns the menu bar icon, the popover, and the settings window.
+/// Owns the menu bar icon, the popover, and the Vox window.
 @MainActor
 final class StatusItemController: NSObject {
     private let state: AppState
     private let statusItem: NSStatusItem
     private let popover = NSPopover()
     private let popoverContent: NSHostingController<PopoverView>
-    private var settingsWindow: NSWindow?
+    let activationHost = AppActivationHost()
+    private lazy var windowController = VoxWindowController(host: activationHost) { [state] in
+        NSHostingController(rootView: VoxWindowView(state: state))
+    }
     private var cancellables = Swift.Set<AnyCancellable>()
 
     init(state: AppState) {
         self.state = state
         self.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         self.popoverContent = NSHostingController(
-            rootView: PopoverView(state: state, openSettings: {})
+            rootView: PopoverView(state: state)
         )
         super.init()
         // PopoverView's height genuinely varies (the level meter and "Last
@@ -34,8 +37,7 @@ final class StatusItemController: NSObject {
         }
         popoverContent.rootView = PopoverView(
             state: state,
-            openSettings: { [weak self] in self?.openSettings() },
-            openInsights: { [weak self] in self?.openSettings(section: .insights) }
+            openWindow: { [weak self] section in self?.openWindow(section: section) }
         )
         popover.behavior = .transient
         popover.contentViewController = popoverContent
@@ -98,39 +100,19 @@ final class StatusItemController: NSObject {
         button.toolTip = description
     }
 
-    /// Opens Settings, optionally on a given section (the popover's "Open
-    /// Insights…"). The sidebar selection is persisted in UserDefaults and
-    /// observed by `SettingsView`, so writing it also moves an open window.
-    func openSettings(section: SettingsSection? = nil) {
-        if let section {
-            UserDefaults.standard.set(section.rawValue, forKey: SettingsView.sectionKey)
-        }
+    /// Opens the Vox window, optionally on a given section (the popover's
+    /// "History…"). The sidebar selection is persisted in UserDefaults and
+    /// observed by `VoxWindowView`, so writing it also moves an open window.
+    /// While the window is open Vox is a regular app (`VoxWindowController`).
+    func openWindow(section: VoxSection? = nil) {
         popover.performClose(nil)
-        if let settingsWindow {
-            settingsWindow.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
-            return
-        }
-        let window = NSWindow(
-            contentRect: NSRect(origin: .zero, size: SettingsWindow.defaultSize),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
-            backing: .buffered,
-            defer: false
-        )
-        window.title = "Vox Settings"
-        window.contentMinSize = SettingsWindow.minimumSize
-        window.center()
-        window.isReleasedWhenClosed = false
-        window.contentViewController = NSHostingController(rootView: SettingsView(state: state))
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-        settingsWindow = window
+        windowController.open(section: section)
     }
 }
 
-/// The Settings window's sizes, shared with `SettingsView`'s minimum frame and
-/// the offscreen Insights renders.
-enum SettingsWindow {
+/// The Vox window's sizes, shared with `VoxWindowView`'s minimum frame and
+/// the offscreen renders.
+enum VoxWindow {
     /// Wide enough for Insights' four stat cards in one row and a chart.
     static let defaultSize = CGSize(width: 900, height: 640)
     /// Below this the sidebar and a two-column card layout stop fitting.

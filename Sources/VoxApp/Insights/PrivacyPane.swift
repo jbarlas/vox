@@ -1,10 +1,19 @@
+import AppKit
 import SwiftUI
 import VoxKit
 
-/// Insights › Privacy & data. Takes only an `InsightsModel`.
-struct InsightsPrivacyView: View {
+/// Vox window › Privacy & data: every control over what Vox keeps — session
+/// history, Insights collection, the optional LLM analysis and its
+/// categories, per-app rules, retention — and the actions on that data
+/// (export, re-analyze, delete). The History feed and Insights stay
+/// read-only. Every config change here goes through
+/// `InsightsModel.updateConfig`/`updateSettings` (one save path, one place a
+/// failure shows); `state` is read for session history and its actions.
+struct PrivacyPane: View {
+    @ObservedObject var state: AppState
     @ObservedObject var model: InsightsModel
-    let onBack: () -> Void
+    /// Opens History, where Re-analyze's scope is set.
+    var showHistory: () -> Void = {}
 
     @State private var overrideBaseURL = ""
     @State private var overrideModel = ""
@@ -16,26 +25,25 @@ struct InsightsPrivacyView: View {
     /// what was already recorded for it.
     @State private var forgetCandidate: AppExclusion?
     @State private var showingCategories = false
+    @State private var confirmingClearHistory = false
     @State private var confirmingDeleteRecordings = false
     @State private var confirmingRecordingsOff = false
 
     private var settings: InsightsConfig { model.settings }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Insights › Privacy & data").font(.title2.bold())
-                Spacer()
-                Button("Back to dashboard", action: onBack)
-            }
-            Form {
-                collection
-                analysis
-                exclusions
-                recordings
-                retention
-            }
-            .formStyle(.grouped)
+        VoxPane(
+            title: "Privacy & data",
+            subtitle: "Everything here is stored only on this Mac. Stats keep no text; session history keeps what you dictated."
+        ) {
+            yourData
+            categories
+            sessionHistory
+            recordings
+            collection
+            analysis
+            exclusions
+            retention
         }
         .onAppear(perform: loadOverrideFields)
         .sheet(isPresented: $showingCategories) {
@@ -47,7 +55,7 @@ struct InsightsPrivacyView: View {
         ) {
             Button("Delete Insights data", role: .destructive) { model.deleteAll() }
         } message: {
-            Text("Removes insights.jsonl and insights-analysis.jsonl (stats, categories, topics and summaries). Session history is not touched; clear it separately from the menu bar.")
+            Text("Removes insights.jsonl and insights-analysis.jsonl (stats, categories, topics and summaries). Session history is not touched; clear it under Session history.")
         }
         .confirmationDialog(
             "Also delete existing Insights data for \(forgetCandidate?.name ?? forgetCandidate?.bundleID ?? "this app")?",
@@ -59,10 +67,15 @@ struct InsightsPrivacyView: View {
         } message: { _ in
             Text("New dictations in this app are no longer recorded, and existing ones are never sent for analysis. Their stats, topics and summaries stay until you delete them here.")
         }
+        .confirmationDialog("Clear session history?", isPresented: $confirmingClearHistory) {
+            Button("Clear history", role: .destructive) { state.clearHistory() }
+        } message: {
+            Text("Removes every transcript from sessions.json, and the audio of any kept recordings. History then shows \"Text not kept\" for those sessions; their stats stay.")
+        }
         .confirmationDialog("Delete all recordings?", isPresented: $confirmingDeleteRecordings) {
             Button("Delete \(recordingCount)", role: .destructive) { model.deleteAllRecordings() }
         } message: {
-            Text("Removes the audio of every kept dictation from this Mac. Session history, its text and Insights are not touched. This can't be undone.")
+            Text("Removes the audio of every kept dictation from this Mac. Session history, its text and Insights are not touched. This can't be undone. Recordings are kept out of Time Machine backups, but a local snapshot taken earlier can hold a copy until macOS removes it.")
         }
         .confirmationDialog("Stop keeping recordings?", isPresented: $confirmingRecordingsOff) {
             Button("Turn off and delete \(recordingCount)", role: .destructive) { model.setKeepRecordings(.off) }
@@ -76,17 +89,136 @@ struct InsightsPrivacyView: View {
         }
     }
 
+    // MARK: Your data
+
+    private var yourData: some View {
+        SettingsCard("Your Insights data") {
+            HStack(spacing: 8) {
+                // Export asks for its range; Re-analyze works on what History
+                // lists, and says so below.
+                Menu {
+                    ForEach([InsightsRange.today, .week, .month, .all]) { range in
+                        Button(range.title) { model.exportJSON(range: range) }
+                    }
+                } label: {
+                    Label("Export JSON…", systemImage: "square.and.arrow.up")
+                }
+                .menuStyle(.button)
+                .fixedSize()
+                .help("Saves the Insights report for the range you pick as JSON")
+                if model.isAnalyzing {
+                    ProgressView().controlSize(.small)
+                    Button("Stop") { model.cancelAnalysis() }
+                } else {
+                    Button { model.reanalyzeListed() } label: {
+                        Label("Re-analyze listed", systemImage: "arrow.clockwise")
+                    }
+                    // Manual runs bypass the analysis switch, so the button
+                    // is off while that switch is: it never sends text then.
+                    .disabled(!settings.analysisEnabled || model.recent.isEmpty)
+                    .help(
+                        settings.analysisEnabled
+                            ? "Runs the LLM pass again over up to 25 of the sessions History lists."
+                            : "Turn on LLM analysis below to re-analyze sessions."
+                    )
+                    if model.uncategorized > 0, settings.analysisEnabled {
+                        Button { model.recategorize() } label: {
+                            Label("Re-categorise with the LLM", systemImage: "tag")
+                        }
+                        .help("\(InsightsFormat.count(model.uncategorized, "session")) (all time) were sorted by keyword rules. Sends only the stored topic and summary of each, never the transcript.")
+                    }
+                }
+                Spacer(minLength: 8)
+                Button(role: .destructive) { confirmingDeleteAll = true } label: {
+                    Label("Delete…", systemImage: "trash")
+                }
+                .help("Delete all Insights data")
+            }
+            .voxGlassButton()
+            .controlSize(.small)
+            Text(dataLine).font(.caption).foregroundStyle(.secondary)
+            if settings.analysisEnabled {
+                HStack(spacing: 4) {
+                    Text("Re-analyze runs on up to 25 sessions History lists: \(model.historyScope).")
+                    Button("Change in History") { showHistory() }
+                        .buttonStyle(.link)
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+            if let message = model.statusMessage {
+                Text(message).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var dataLine: String {
+        let status = model.report.analysis
+        var line = "Stored only on this Mac · \(status.analyzed) analyzed · \(status.pending) pending"
+        if status.failed > 0 { line += " · \(status.failed) failed" }
+        if settings.analysisEnabled { line += " · \(model.analysisLLM.model)" }
+        return line
+    }
+
+    // MARK: Categories
+
+    private var categories: some View {
+        SettingsCard("Categories") {
+            HStack(alignment: .top) {
+                Text(settings.categoryList.joined(separator: " · "))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 12)
+                Button("Edit…") { showingCategories = true }
+                    .voxGlassButton()
+                    .controlSize(.small)
+                    .help("Edit the category list the LLM chooses from")
+            }
+        }
+    }
+
+    // MARK: Session history
+
+    private var sessionHistory: some View {
+        SettingsCard("Session history") {
+            Toggle(isOn: historyBinding) {
+                RowLabel(title: "Keep a local transcript history", detail: "What History lists, and what search and the LLM analysis read.")
+            }
+            Toggle("Keep every entry (no limit)", isOn: sessionHistoryUnlimitedBinding)
+            if state.config.output.sessionHistoryLimit != nil {
+                LabeledContent("Entries kept") {
+                    Stepper(
+                        "\(sessionHistoryLimitBinding.wrappedValue)",
+                        value: sessionHistoryLimitBinding,
+                        in: 10...500,
+                        step: 10
+                    )
+                }
+            }
+            HStack {
+                Button("View session data") {
+                    NSWorkspace.shared.open(state.sessionsFileURL)
+                }
+                .buttonStyle(.link)
+                .font(.caption)
+                Spacer()
+                Button("Clear history now…") { confirmingClearHistory = true }
+                    .voxGlassButton()
+                    .controlSize(.small)
+                    .disabled(state.history.isEmpty)
+            }
+        }
+    }
+
     // MARK: Collection
 
     private var collection: some View {
-        Section("Collection") {
+        SettingsCard("Collection") {
             Toggle(isOn: binding(\.enabled, default: true)) {
-                Text("Collect usage stats")
-                Text("App, word count, speaking time and filler count per dictation. No audio and no transcript text.")
+                RowLabel(title: "Collect usage stats", detail: "App, word count, speaking time and filler count per dictation. No audio and no transcript text.")
             }
             Toggle(isOn: binding(\.recordApp, default: true)) {
-                Text("Record the frontmost app")
-                Text("Bundle ID and name of the app in front when you pressed the hotkey. Popover dictations record no app.")
+                RowLabel(title: "Record the frontmost app", detail: "Bundle ID and name of the app in front when you pressed the hotkey. Popover dictations record no app.")
             }
             .disabled(!settings.isEnabled)
         }
@@ -95,22 +227,15 @@ struct InsightsPrivacyView: View {
     // MARK: LLM analysis
 
     private var analysis: some View {
-        Section("LLM analysis") {
+        SettingsCard("LLM analysis") {
             Toggle(isOn: binding(\.llmAnalysis, default: false)) {
-                Text("Analyze transcripts with an LLM")
-                Text("Puts each dictation in a category from your list, with a short specific topic and a one-line summary. These are what Top categories, the Recent sessions list and search show.")
-            }
-            LabeledContent("Categories") {
-                HStack {
-                    Text(settings.categoryList.joined(separator: ", "))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                        .truncationMode(.tail)
-                    Button("Edit…") { showingCategories = true }
-                }
+                RowLabel(
+                    title: "Analyze transcripts with an LLM",
+                    detail: "Puts each dictation in a category from your list, with a short specific topic and a one-line summary. These are what Top categories, History and search show."
+                )
             }
             destinationNote
-            LabeledContent("Endpoint override") {
+            LabeledContent {
                 VStack(alignment: .trailing, spacing: 4) {
                     TextField("Base URL (default: the modes' endpoint)", text: $overrideBaseURL)
                     TextField("Model (default: \(model.analysisLLM.model))", text: $overrideModel)
@@ -127,16 +252,23 @@ struct InsightsPrivacyView: View {
                         }
                         Button("Apply", action: applyOverride)
                     }
+                    .controlSize(.small)
                 }
                 .textFieldStyle(.roundedBorder)
-                .frame(maxWidth: 360)
+                .frame(width: 320)
+            } label: {
+                Text("Endpoint override")
             }
-            Picker("When to run", selection: scheduleBinding) {
-                Text("When idle").tag(InsightsConfig.Schedule.idle)
-                Text("After each dictation").tag(InsightsConfig.Schedule.afterEach)
-                Text("Only on demand").tag(InsightsConfig.Schedule.manual)
+            LabeledContent("When to run") {
+                Picker("When to run", selection: scheduleBinding) {
+                    Text("When idle").tag(InsightsConfig.Schedule.idle)
+                    Text("After each dictation").tag(InsightsConfig.Schedule.afterEach)
+                    Text("Only on demand").tag(InsightsConfig.Schedule.manual)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
             }
-            .pickerStyle(.segmented)
             LabeledContent("Status") {
                 HStack {
                     Text(statusLine).foregroundStyle(.secondary)
@@ -146,11 +278,11 @@ struct InsightsPrivacyView: View {
                         Button("Analyze now") { model.analyzeNow() }
                     }
                 }
-            }
-            if let message = model.statusMessage {
-                Text(message).font(.caption).foregroundStyle(.secondary)
+                .controlSize(.small)
             }
             Button("Delete all topics and summaries…") { confirmingDeleteSummaries = true }
+                .buttonStyle(.link)
+                .font(.caption)
         }
     }
 
@@ -207,7 +339,7 @@ struct InsightsPrivacyView: View {
     // MARK: Exclusions
 
     private var exclusions: some View {
-        Section {
+        SettingsCard("Per-app rules") {
             if settings.exclusions.isEmpty {
                 Text("No app rules.").foregroundStyle(.secondary)
             }
@@ -236,12 +368,9 @@ struct InsightsPrivacyView: View {
                     .fixedSize()
                 }
             }
-        } header: {
-            Text("Per-app rules")
+            .controlSize(.small)
         } footer: {
             Text("Matched on the app in front when the hotkey was pressed. Dictations started from the menu bar popover have no app, so these rules don't apply to them. \"Exclude from Insights\" writes no stats row and never sends the transcript for analysis (including dictations recorded before the rule). \"Don't keep in session history\" keeps the transcript out of sessions.json.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
         }
     }
 
@@ -253,14 +382,20 @@ struct InsightsPrivacyView: View {
     }
 
     private var recordings: some View {
-        Section {
-            Picker(selection: keepRecordingsBinding) {
-                ForEach(retentionChoices, id: \.self) { retention in
-                    Text(retention.label).tag(retention)
+        SettingsCard("Recordings") {
+            LabeledContent {
+                Picker("Keep recordings", selection: keepRecordingsBinding) {
+                    ForEach(retentionChoices, id: \.self) { retention in
+                        Text(retention.label).tag(retention)
+                    }
                 }
+                .labelsHidden()
+                .fixedSize()
             } label: {
-                Text("Keep recordings")
-                Text("Saves each dictation's audio on this Mac, so you can play it back or re-transcribe it with another model from Recent sessions. Compressed (AAC), about 3 KB per second of speech.")
+                RowLabel(
+                    title: "Keep recordings",
+                    detail: "Saves each dictation's audio on this Mac, so you can play it back or re-transcribe it with another model from History. Compressed (AAC), about 3 KB per second of speech."
+                )
             }
             if !model.keepRecordings.isKnown {
                 Label("Set by a newer version of Vox. This version doesn't record and deletes nothing until you pick a period.", systemImage: "info.circle")
@@ -276,18 +411,15 @@ struct InsightsPrivacyView: View {
                 HStack {
                     Text(usageLine).foregroundStyle(.secondary).monospacedDigit()
                     Button("Delete all recordings…", role: .destructive) { confirmingDeleteRecordings = true }
+                        .voxGlassButton()
+                        .controlSize(.small)
                         .disabled(model.recordingUsage.count == 0)
                 }
             } label: {
-                Text("Kept recordings")
-                Text("A recording never outlives its session history entry.")
+                RowLabel(title: "Kept recordings", detail: "A recording never outlives its session history entry.")
             }
-        } header: {
-            Text("Recordings")
         } footer: {
             Text(recordingsFooter)
-                .font(.caption)
-                .foregroundStyle(.secondary)
         }
     }
 
@@ -304,7 +436,7 @@ struct InsightsPrivacyView: View {
 
     private var recordingsFooter: String {
         var parts = [
-            "Off by default. Stored only in Vox's recordings folder on this Mac and never sent anywhere.",
+            "Off by default. Stored only in Vox's recordings folder on this Mac (owner-only, kept out of Time Machine) and never sent anywhere.",
             "Deleting a session from history deletes its recording, and apps set to \"Don't keep in session history\" never keep audio.",
         ]
         if let limit = model.historyLimit {
@@ -330,21 +462,21 @@ struct InsightsPrivacyView: View {
     // MARK: Retention
 
     private var retention: some View {
-        Section("Retention") {
-            Picker(selection: retentionBinding) {
-                Text("Forever").tag(0)
-                Text("30 days").tag(30)
-                Text("90 days").tag(90)
-                Text("1 year").tag(365)
-            } label: {
-                Text("Keep Insights data for")
-                Text("Stats rows carry no transcript text. LLM topics and summaries do describe what you said: they stay, even after the transcript leaves session history, until this period ends or you delete them. Session history has its own limit.")
-            }
+        SettingsCard("Retention") {
             LabeledContent {
-                Button("Delete all…", role: .destructive) { confirmingDeleteAll = true }
+                Picker("Keep Insights data for", selection: retentionBinding) {
+                    Text("Forever").tag(0)
+                    Text("30 days").tag(30)
+                    Text("90 days").tag(90)
+                    Text("1 year").tag(365)
+                }
+                .labelsHidden()
+                .fixedSize()
             } label: {
-                Text("Delete Insights data")
-                Text("Removes insights.jsonl and insights-analysis.jsonl. Session history is cleared separately from the menu bar.")
+                RowLabel(
+                    title: "Keep Insights data for",
+                    detail: "Stats rows carry no transcript text. LLM topics and summaries do describe what you said: they stay, even after the transcript leaves session history, until this period ends or you delete them. Session history has its own limit."
+                )
             }
         }
     }
@@ -378,6 +510,27 @@ struct InsightsPrivacyView: View {
         Binding(
             get: { model.settings.retentionDays ?? 0 },
             set: { newValue in model.updateSettings { $0.retentionDays = newValue == 0 ? nil : newValue } }
+        )
+    }
+
+    private var historyBinding: Binding<Bool> {
+        Binding(
+            get: { state.config.output.keepSessionHistory },
+            set: { newValue in model.updateConfig { $0.output.keepSessionHistory = newValue } }
+        )
+    }
+
+    private var sessionHistoryLimitBinding: Binding<Int> {
+        Binding(
+            get: { state.config.output.sessionHistoryLimit ?? 50 },
+            set: { newValue in model.updateConfig { $0.output.sessionHistoryLimit = newValue } }
+        )
+    }
+
+    private var sessionHistoryUnlimitedBinding: Binding<Bool> {
+        Binding(
+            get: { state.config.output.sessionHistoryLimit == nil },
+            set: { unlimited in model.updateConfig { $0.output.sessionHistoryLimit = unlimited ? nil : 50 } }
         )
     }
 }

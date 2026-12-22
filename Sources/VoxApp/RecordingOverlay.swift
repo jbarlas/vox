@@ -310,7 +310,7 @@ struct HUDCapsule: View {
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.white)
                         .frame(width: 22, height: 22)
-                        .background(Circle().fill(Color.accentColor))
+                        .background(Circle().fill(VoxTheme.accent))
                         .help("Hands-free — press the hotkey to stop")
                 }
             }
@@ -505,7 +505,7 @@ struct Waveform: View {
             let rect = CGRect(x: x - barWidth / 2, y: midY - height / 2, width: barWidth, height: height)
             context.fill(
                 Path(roundedRect: rect, cornerRadius: barWidth / 2),
-                with: .color(Color.accentColor.opacity(0.25 + 0.75 * Double(min(1, age * 1.6))))
+                with: .color(VoxTheme.accent.opacity(0.25 + 0.75 * Double(min(1, age * 1.6))))
             )
         }
     }
@@ -515,6 +515,6 @@ struct Waveform: View {
         context.fill(Path(roundedRect: track, cornerRadius: 3), with: .color(Color.secondary.opacity(0.25)))
         var fill = track
         fill.size.width = max(6, size.width * CGFloat(meter.meter.level))
-        context.fill(Path(roundedRect: fill, cornerRadius: 3), with: .color(.accentColor))
+        context.fill(Path(roundedRect: fill, cornerRadius: 3), with: .color(VoxTheme.accent))
     }
 }

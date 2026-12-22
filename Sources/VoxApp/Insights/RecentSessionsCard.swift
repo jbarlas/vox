@@ -1,7 +1,7 @@
 import SwiftUI
 import VoxKit
 
-/// Settings → Insights › Recent sessions: a history of what you dictated.
+/// Vox window › History: what you dictated.
 /// Each row leads with the text that was pasted or copied, with Copy on
 /// hover; clicking a row expands it to the full text, whisper's original
 /// transcript when it differs, the summary and topic, and "Move to
@@ -12,11 +12,17 @@ struct RecentSessionsCard: View {
     let width: CGFloat
     /// Rows listed (offscreen renders show fewer).
     var shown = Self.shown
+    /// History: offer "Show more", which calls `onShowMore`.
+    var showsMore = false
+    var onShowMore: () -> Void = {}
+    /// History puts the title and search in its own header instead.
+    var showsHeader = true
 
     static let shown = 50
 
     var body: some View {
         InsightsCard {
+            if showsHeader {
             HStack(spacing: 12) {
                 Text("Recent sessions").font(.headline).lineLimit(1).fixedSize()
                 Spacer(minLength: 0)
@@ -28,8 +34,9 @@ struct RecentSessionsCard: View {
                     .frame(minWidth: 120, maxWidth: 220)
                     .onChange(of: model.searchQuery) { _ in model.searchChanged() }
             }
+            }
             if model.recent.isEmpty {
-                Text(model.searchQuery.isEmpty && model.categoryFilter == nil ? "No dictations in this range." : "No matches.")
+                Text(model.searchQuery.isEmpty && model.categoryFilter == nil && model.appFilter == nil ? "No dictations in this range." : "No matches.")
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 8)
             } else {
@@ -55,19 +62,19 @@ struct RecentSessionsCard: View {
 
     private var footer: some View {
         HStack(spacing: 10) {
-            if model.recent.count > shown {
-                Text("Showing \(shown) of \(InsightsFormat.number(model.recent.count))")
+            if model.listedCount > shown {
+                Text("Showing \(min(shown, model.recent.count)) of \(InsightsFormat.number(model.listedCount))")
+                if showsMore, model.recent.count > shown {
+                    Button("Show more") { onShowMore() }
+                        .buttonStyle(.link)
+                } else if showsMore {
+                    Text("· narrow the range or search to see older ones")
+                }
             }
             Spacer(minLength: 0)
-            if model.settings.analysisEnabled || model.recent.contains(where: { $0.analysis?.status == .analyzed }) {
-                if model.isAnalyzing {
-                    ProgressView().controlSize(.small)
-                    Button("Stop") { model.cancelAnalysis() }
-                } else {
-                    Button("Re-analyze listed") { model.reanalyzeListed() }
-                        .controlSize(.small)
-                        .help("Runs the LLM pass again over up to 25 of the sessions listed.")
-                }
+            if model.isAnalyzing {
+                ProgressView().controlSize(.small)
+                Text("Analyzing…")
             }
         }
         .font(.caption)
@@ -594,9 +601,9 @@ private struct CopyIconButton: View {
         Button(action: action) {
             Image(systemName: copied ? "checkmark" : "doc.on.doc")
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(copied ? Color.green : Color.accentColor)
+                .foregroundStyle(copied ? Color.green : VoxTheme.accent)
                 .frame(width: Self.size, height: Self.size)
-                .background(RoundedRectangle(cornerRadius: 5).fill(Color.accentColor.opacity(0.15)))
+                .background(RoundedRectangle(cornerRadius: 5).fill(VoxTheme.accent.opacity(0.15)))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -638,7 +645,7 @@ private struct RowKeys: ViewModifier {
                     // The row's hover/expanded background extends 8pt
                     // past its text on each side; the ring follows it.
                     RoundedRectangle(cornerRadius: expanded ? 8 : 6)
-                        .strokeBorder(Color.accentColor.opacity(0.8), lineWidth: 2)
+                        .strokeBorder(VoxTheme.accent.opacity(0.8), lineWidth: 2)
                         .padding(.horizontal, -8)
                         .opacity((focused && showsRing) || previewRing ? 1 : 0)
                         .allowsHitTesting(false)
@@ -698,11 +705,12 @@ struct FilterChip: View {
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
                 .help("Show all categories")
+                .accessibilityLabel("Clear the \(label) filter")
         }
         .font(.caption)
         .padding(.horizontal, 8)
         .padding(.vertical, 3)
-        .background(Capsule().fill(Color.accentColor.opacity(0.15)))
+        .background(Capsule().fill(VoxTheme.accent.opacity(0.15)))
         .fixedSize()
     }
 }
@@ -721,7 +729,7 @@ enum InsightsCategoryColor {
         case "Personal"?: .green
         case "Other"?: .gray
         case nil: .gray.opacity(0.5)
-        default: .accentColor
+        default: VoxTheme.accent
         }
     }
 }

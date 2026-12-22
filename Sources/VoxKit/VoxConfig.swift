@@ -32,9 +32,13 @@ public struct VoxConfig: Codable, Sendable, Equatable {
     /// Whether vocabulary seeded from the user's notes may go to an LLM
     /// endpoint that isn't on this Mac (see `LLMGlossary`). `nil`/false sends
     /// them only to a loopback endpoint; hand-added terms are sent either way.
-    public var sendSeededVocabToRemoteLLM: Bool?
+    ///
+    /// Spelled `Llm`, not `LLM`: the snake_case key strategy writes
+    /// `send_seeded_vocab_to_remote_llm` either way, but reads it back as
+    /// `…Llm`, so an `LLM` spelling never decoded (it always read back off).
+    public var sendSeededVocabToRemoteLlm: Bool?
 
-    public var sendsSeededVocabToRemoteLLM: Bool { sendSeededVocabToRemoteLLM ?? false }
+    public var sendsSeededVocabToRemoteLLM: Bool { sendSeededVocabToRemoteLlm ?? false }
 
     public init(
         schemaVersion: Int = VoxConfig.currentSchemaVersion,
@@ -90,7 +94,7 @@ public struct VoxConfig: Codable, Sendable, Equatable {
         modes = try container.decodeIfPresent([ModeDefinition].self, forKey: .modes)
             ?? ModeDefinition.builtIns
         insights = try container.decodeIfPresent(InsightsConfig.self, forKey: .insights)
-        sendSeededVocabToRemoteLLM = try container.decodeIfPresent(Bool.self, forKey: .sendSeededVocabToRemoteLLM)
+        sendSeededVocabToRemoteLlm = try container.decodeIfPresent(Bool.self, forKey: .sendSeededVocabToRemoteLlm)
         let offered = try container.decodeIfPresent([String].self, forKey: .offeredBuiltInModes)
             ?? ModeDefinition.originalBuiltInNames
         for builtIn in ModeDefinition.builtIns
