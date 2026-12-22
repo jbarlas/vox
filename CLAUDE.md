@@ -21,6 +21,9 @@ minimum window size, light and dark, every range) without showing a window or
 starting the hotkey/microphone. `--recent` renders just Recent sessions in each
 state (hover Copy, expanded, original transcript, raw and failed modes, text
 not kept, search); its demo session history is synthetic too.
+`--check-hover-layout` lays the card out with each row hovered in turn and
+exits non-zero if any row's text frame differs from the unhovered layout (the
+script runs it).
 
 ## Things that will bite you
 

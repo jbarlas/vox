@@ -25,5 +25,7 @@ VOX_HOME="$SCRATCH/demo" "$BIN" --render-insights-snapshots "$OUT" --range month
 # Recent sessions on its own, in each state (hover Copy, expanded, original
 # transcript, raw mode, failed mode, text not kept, search).
 VOX_HOME="$SCRATCH/demo" "$BIN" --render-insights-snapshots "$OUT/recent" --recent
+# Hovering a row must not move or re-wrap its text (exits non-zero if it does).
+VOX_HOME="$SCRATCH/demo" "$BIN" --render-insights-snapshots "$OUT" --check-hover-layout
 # Just upgraded: every session backfilled from history, none with an app.
 VOX_HOME="$SCRATCH/upgrade" "$BIN" --render-insights-snapshots "$OUT/upgrade" --seed-legacy
