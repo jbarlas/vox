@@ -567,7 +567,8 @@ Rules are stored in `config.json` as `app_modes`, a list of
 `{"bundle_id", "mode", "app_name"}`. An entry Vox can't read (no mode, say,
 or a second rule for the same app) is skipped rather than making the whole
 file unreadable: Vox warns on stderr and in the App modes pane, and keeps the
-entry in the file unchanged when it saves. A Vox or `vox` from before App
+entry in the file unchanged when it saves. (A second rule for an app goes
+when that app's rule is removed, so the removal sticks.) A Vox or `vox` from before App
 modes doesn't know `app_modes` and deletes it when it saves a setting, so
 update the app and the CLI together.
 

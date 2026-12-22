@@ -45,7 +45,11 @@ final class AppState: ObservableObject {
 
     let paths: VoxPaths
     private let store: ConfigStore
-    private let sessionHistory: SessionHistory
+    /// Rebuilt by `apply(_:)` whenever the config changes, so its limit is
+    /// always the current one: one built from an old config (the fallback's
+    /// 50, or a limit since raised) would trim sessions.json on the next
+    /// append.
+    private var sessionHistory: SessionHistory
     /// Held across runs so the model stays resident on the GPU between
     /// dictations.
     private let engine = WhisperEngine()
@@ -185,11 +189,7 @@ final class AppState: ObservableObject {
             let fresh = try store.updateIfReadable(mutate)
             configLoadError = nil
             usingFallbackConfig = false
-            config = fresh
-            feedback.config = fresh.feedback
-            activation.activation = fresh.hotkey.activation
-            onConfigChange?(fresh)
-            insights?.configDidChange(fresh)
+            apply(fresh)
             return nil
         } catch let error as UnreadableConfigError {
             configLoadError = error.description
@@ -233,15 +233,35 @@ final class AppState: ObservableObject {
     func reloadConfig() {
         do {
             let loaded = try store.load()
-            config = loaded
-            feedback.config = loaded.feedback
-            activation.activation = loaded.hotkey.activation
             configLoadError = nil
             usingFallbackConfig = false
-            insights?.configDidChange(loaded)
+            apply(loaded)
         } catch {
             configLoadError = voxMessage(for: error)
         }
+    }
+
+    /// While running on the fallback, try the file again: the user may have
+    /// fixed it in an editor without ever opening the Vox window. Called when
+    /// a dictation starts and when the popover opens.
+    func retryConfigIfOnFallback() {
+        guard usingFallbackConfig, !status.isBusy else { return }
+        reloadConfig()
+        if !usingFallbackConfig, case .failed = status { status = .idle }
+    }
+
+    /// Everything that follows the config, in one place, for a save, a
+    /// reload and a reset alike (reload used to skip the hotkey and the
+    /// session history limit).
+    private func apply(_ newConfig: VoxConfig) {
+        config = newConfig
+        feedback.config = newConfig.feedback
+        activation.activation = newConfig.hotkey.activation
+        if newConfig.output.sessionHistoryLimit != sessionHistory.limit {
+            sessionHistory = SessionHistory(paths: paths, limit: newConfig.output.sessionHistoryLimit)
+        }
+        onConfigChange?(newConfig)
+        insights?.configDidChange(newConfig)
     }
 
     // MARK: - Hotkey
@@ -330,6 +350,7 @@ final class AppState: ObservableObject {
     @discardableResult
     func startDictation(modeName: String? = nil, source: InsightsSource = .popover, app: AppRef? = nil) -> Bool {
         guard dictationLifecycle.canStart else { return false }
+        retryConfigIfOnFallback()
         let startedAt = Date()
         // The app the text goes to. A hotkey start reads the frontmost app,
         // which is nil when that is Vox itself (its window): the text goes

@@ -220,7 +220,7 @@ final class AppModesReviewTests: XCTestCase {
         _ = try store.update { try $0.setAppMode(bundleId: "com.example.U", appName: nil, mode: "raw") }
         let object = try rawFile()
         XCTAssertEqual((object["app_modes"] as? [[String: Any]])?.count, 1)
-        XCTAssertEqual((object["app_modes_unreadable"] as? [String: String])?["com.example.T"], "raw", "moved aside, not deleted")
+        XCTAssertEqual(((object["app_modes_unreadable"] as? [Any])?.first as? [String: String])?["com.example.T"], "raw", "moved aside, not deleted")
         _ = try store.update { $0.language = "de" }
         XCTAssertNotNil(try rawFile()["app_modes_unreadable"], "and kept from then on")
     }
@@ -232,5 +232,66 @@ final class AppModesReviewTests: XCTestCase {
         XCTAssertFalse(config.insightsSettings.analysisEnabled)
         XCTAssertNil(config.appModes)
         XCTAssertNoThrow(try config.validate())
+    }
+
+    // MARK: Round 4
+
+    func testRemovingARuleAlsoRemovesItsCaseOnlyDuplicate() throws {
+        try Data(#"{"app_modes": [{"bundle_id": "com.apple.mail", "mode": "raw"}, {"bundle_id": "com.apple.Mail", "mode": "cleanup"}, {"bundle_id": "com.example.T"}]}"#.utf8)
+            .write(to: store.paths.configFile)
+
+        // While the app has a rule, the superseded duplicate is kept.
+        _ = try store.update { try $0.setAppMode(bundleId: "com.apple.mail", appName: nil, mode: "smooth") }
+        XCTAssertEqual((try rawFile()["app_modes"] as? [Any])?.count, 3)
+        XCTAssertEqual(try store.load().appModeRule(for: "com.apple.mail")?.mode, "smooth")
+
+        // Removing it removes the duplicate too, so the removal sticks; the
+        // broken entry for another app is still kept.
+        _ = try store.update { XCTAssertTrue($0.removeAppMode(bundleId: "com.apple.mail")) }
+        XCTAssertNil(try store.load().appModeRule(for: "com.apple.mail"), "the duplicate didn't take over")
+        let left = try rawFile()["app_modes"] as? [[String: Any]]
+        XCTAssertEqual(left?.count, 1)
+        XCTAssertEqual(left?.first?["bundle_id"] as? String, "com.example.T")
+    }
+
+    func testDeletingAModeAlsoDropsADuplicateOfItsRule() throws {
+        var config = VoxConfig()
+        config.modes.append(ModeDefinition(name: "Memo", kind: .llm, prompt: "Write a memo."))
+        try store.save(config)
+        var object = try rawFile()
+        object["app_modes"] = [["bundle_id": "com.u", "mode": "Memo"], ["bundle_id": "COM.U", "mode": "raw"]]
+        try JSONSerialization.data(withJSONObject: object).write(to: store.paths.configFile)
+
+        _ = try store.update { try $0.removeMode(named: "Memo") }
+        XCTAssertNil(try rawFile()["app_modes"], "the app goes back to the default mode")
+        XCTAssertNil(try store.load().appModeRule(for: "com.u"))
+    }
+
+    func testASecondNonListValueIsAddedToTheAsideList() throws {
+        try Data(#"{"app_modes": {"com.t": "raw"}}"#.utf8).write(to: store.paths.configFile)
+        _ = try store.update { try $0.setAppMode(bundleId: "com.u", appName: nil, mode: "raw") }
+        var object = try rawFile()
+        object["app_modes"] = "garbage2"
+        try JSONSerialization.data(withJSONObject: object).write(to: store.paths.configFile)
+
+        _ = try store.update { try $0.setAppMode(bundleId: "com.v", appName: nil, mode: "raw") }
+        let aside = try rawFile()["app_modes_unreadable"] as? [Any]
+        XCTAssertEqual(aside?.count, 2)
+        XCTAssertEqual(aside?.last as? String, "garbage2")
+        XCTAssertEqual(try store.load().appModeRules.map(\.bundleId), ["com.v"])
+        XCTAssertEqual(store.unreadableAppModeEntries().map(\.message), ["app_modes_unreadable holds 2 values moved out of app_modes"],
+                       "the pane points at it")
+    }
+
+    func testAHistoryWithARaisedLimitDoesNotTrim() throws {
+        let paths = store.paths
+        let small = SessionHistory(paths: paths, limit: nil)
+        for index in 0..<120 {
+            try small.append(SessionEntry(transcript: "synthetic \(index)", mode: "raw", model: "tiny.en"))
+        }
+        XCTAssertNil(SessionHistory(paths: paths, limit: nil).limit)
+        XCTAssertEqual(SessionHistory(paths: paths, limit: 0).limit, 1, "clamped")
+        try SessionHistory(paths: paths, limit: nil).append(SessionEntry(transcript: "synthetic new", mode: "raw", model: "tiny.en"))
+        XCTAssertEqual(try SessionHistory(paths: paths).entries().count, 121)
     }
 }

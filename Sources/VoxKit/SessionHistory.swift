@@ -119,7 +119,8 @@ public struct SessionEntry: Codable, Sendable, Equatable, Identifiable {
 /// (`limit == nil`); set `output.session_history_limit` to cap it.
 public final class SessionHistory {
     private let paths: VoxPaths
-    private let limit: Int?
+    /// The most entries kept; `nil` keeps every entry.
+    public let limit: Int?
     private let lock = NSLock()
 
     public init(paths: VoxPaths = VoxPaths(), limit: Int? = OutputConfig.default.sessionHistoryLimit) {

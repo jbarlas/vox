@@ -67,9 +67,12 @@ public final class ConfigStore {
     /// - top-level keys this build doesn't know (e.g. a setting written by a
     ///   newer Vox, read by an older `vox` on `$PATH`);
     /// - `app_modes` entries it skips (`AppModeRule.unreadableEntries`), put
-    ///   back unchanged after the rules it writes. A whole `app_modes` value
-    ///   that isn't a list is kept as is when there are no rules to write,
-    ///   otherwise moved to `app_modes_unreadable`.
+    ///   back unchanged after the rules it writes. A second rule for an app
+    ///   is kept only while that app still has a rule: once the rule is
+    ///   removed (or its mode deleted), the duplicate goes too, or it would
+    ///   become the rule and undo the removal. A whole `app_modes` value that
+    ///   isn't a list is kept as is when there are no rules to write,
+    ///   otherwise appended to the `app_modes_unreadable` list.
     /// A key this build knows is otherwise written as this build has it,
     /// including leaving it out. With nothing to carry over the encoded bytes
     /// are returned unchanged.
@@ -88,15 +91,31 @@ public final class ConfigStore {
             if skipped.contains(where: { $0.index == nil }) {
                 if merged[Self.appModesKey] == nil {
                     merged[Self.appModesKey] = oldRules
-                } else if merged[Self.appModesUnreadableKey] == nil {
-                    merged[Self.appModesUnreadableKey] = oldRules
+                } else {
+                    // A list, so a second moved value never replaces the first.
+                    var aside: [Any]
+                    switch merged[Self.appModesUnreadableKey] {
+                    case nil, is NSNull: aside = []
+                    case let list as [Any]: aside = list
+                    case let other?: aside = [other]
+                    }
+                    aside.append(oldRules)
+                    merged[Self.appModesUnreadableKey] = aside
                 }
                 changed = true
             } else if let list = oldRules as? [Any], !skipped.isEmpty {
                 var rules = merged[Self.appModesKey] as? [Any] ?? []
-                rules += skipped.compactMap(\.index).filter { list.indices.contains($0) }.map { list[$0] }
-                merged[Self.appModesKey] = rules
-                changed = true
+                let ruled = Set(rules.compactMap { (($0 as? [String: Any])?["bundle_id"] as? String)?.lowercased() })
+                let kept = skipped.filter { entry in
+                    guard let index = entry.index, list.indices.contains(index) else { return false }
+                    guard let repeated = entry.repeats else { return true }
+                    return ruled.contains(repeated.lowercased())
+                }
+                if !kept.isEmpty {
+                    rules += kept.compactMap(\.index).map { list[$0] }
+                    merged[Self.appModesKey] = rules
+                    changed = true
+                }
             }
         }
         guard changed else { return encoded }
@@ -112,10 +131,20 @@ public final class ConfigStore {
     /// the file), for the App modes pane and `vox modes app`.
     public func unreadableAppModeEntries() -> [AppModeRule.Unreadable] {
         guard let data = try? Data(contentsOf: paths.configFile),
-            let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-            let value = object[Self.appModesKey], !(value is NSNull)
+            let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         else { return [] }
-        return AppModeRule.unreadableEntries(inRawValue: value)
+        var entries: [AppModeRule.Unreadable] = []
+        if let value = object[Self.appModesKey], !(value is NSNull) {
+            entries = AppModeRule.unreadableEntries(inRawValue: value)
+        }
+        if let aside = object[Self.appModesUnreadableKey], !(aside is NSNull) {
+            let count = (aside as? [Any])?.count ?? 1
+            entries.append(AppModeRule.Unreadable(
+                index: nil,
+                message: "\(Self.appModesUnreadableKey) holds \(count == 1 ? "a value" : "\(count) values") moved out of app_modes"
+            ))
+        }
+        return entries
     }
 
     private static let backupTimestamp: DateFormatter = {

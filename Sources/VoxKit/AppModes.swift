@@ -29,10 +29,14 @@ public struct AppModeRule: Codable, Sendable, Equatable, Hashable, Identifiable 
     public struct Unreadable: Sendable, Equatable {
         public var index: Int?
         public var message: String
+        /// Set when the entry is a readable rule for an app that already has
+        /// one (superseded, not broken): the bundle id it repeats.
+        public var repeats: String?
 
-        public init(index: Int?, message: String) {
+        public init(index: Int?, message: String, repeats: String? = nil) {
             self.index = index
             self.message = message
+            self.repeats = repeats
         }
     }
 
@@ -69,7 +73,10 @@ public struct AppModeRule: Codable, Sendable, Equatable, Hashable, Identifiable 
                 continue
             }
             guard seen.insert(bundleId.lowercased()).inserted else {
-                onDrop(Unreadable(index: position, message: "entry \(position + 1) repeats \(bundleId); the first is used"))
+                onDrop(Unreadable(
+                    index: position, message: "entry \(position + 1) repeats \(bundleId); the first is used",
+                    repeats: bundleId
+                ))
                 continue
             }
             rules.append(AppModeRule(bundleId: bundleId, appName: rule.appName, mode: mode))
