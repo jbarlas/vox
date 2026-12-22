@@ -156,7 +156,7 @@ public enum ConfigKeys {
             }
             config.output.destination = destination
         case "vocab.send_seeded_to_remote_llm":
-            config.sendSeededVocabToRemoteLLM = try bool(value, key) ? true : nil
+            config.sendSeededVocabToRemoteLlm = try bool(value, key) ? true : nil
         case "output.keep_session_history":
             config.output.keepSessionHistory = try bool(value, key)
         case "output.session_history_limit":

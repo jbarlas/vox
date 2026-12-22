@@ -601,7 +601,7 @@ extension VocabularySettings {
                 .fixedSize(horizontal: false, vertical: true)
                 Toggle(isOn: Binding(
                     get: { state.config.sendsSeededVocabToRemoteLLM },
-                    set: { on in state.save { $0.sendSeededVocabToRemoteLLM = on ? true : nil } }
+                    set: { on in state.save { $0.sendSeededVocabToRemoteLlm = on ? true : nil } }
                 )) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Also send seeded terms to that endpoint")
