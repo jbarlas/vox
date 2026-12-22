@@ -171,7 +171,10 @@ enum InsightsSnapshot {
                             case .retranscribeFailed: .failed("Model 'medium.en' is not installed. Run `vox models download medium.en` first.")
                             default: nil
                             }
-                            if let state { model.retranscriptions[item.id] = Retranscription(model: "small.en", state: state) }
+                            if let state {
+                                let name = if case .failed = state { "medium.en" } else { "small.en" }
+                                model.retranscriptions[item.id] = Retranscription(model: name, state: state)
+                            }
                         }
                     case .search:
                         model.searchQuery = "branch"
