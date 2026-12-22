@@ -709,7 +709,7 @@ final class InsightsConfigTests: XCTestCase {
     }
 
     func testInsightsSectionIsInActivityGroup() {
-        XCTAssertEqual(SettingsSection.insights.group, .activity)
-        XCTAssertEqual(SettingsSection.Group.activity.sections, [.insights])
+        XCTAssertEqual(VoxSection.insights.group, .activity)
+        XCTAssertEqual(VoxSection.Group.activity.sections, [.history, .insights])
     }
 }

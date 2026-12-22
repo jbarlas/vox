@@ -15,7 +15,7 @@ make install  # rebuilds + installs vox to $(brew --prefix)/bin
 
 `VoxCore`/`VoxCLI`/`VoxApp` are macOS-only/GUI and have no automated test
 coverage — verify changes there by actually running the CLI or the app.
-For the Settings → Insights pane, `scripts/render-insights-snapshots.sh [DIR]`
+For the Vox window's Insights pane, `scripts/render-insights-snapshots.sh [DIR]`
 renders it offscreen from synthetic data in a throwaway `VOX_HOME` (default and
 minimum window size, light and dark, every range) without showing a window or
 starting the hotkey/microphone. `--recent` renders just Recent sessions in each
@@ -26,6 +26,12 @@ expanded, in turn, and exits non-zero if hovering moves a row's text or if
 Copy isn't in the same slot hovered and expanded (the script runs it).
 Offscreen windows don't deliver clicks to SwiftUI gestures, so click routing
 in the expanded row isn't covered by it.
+It also renders every pane of the Vox window and the popover into `DIR/window`
+(`--window`). Real Liquid Glass (`glassEffect`, the system sidebar) never
+draws offscreen — not with `ImageRenderer`, an unshown window's
+`cacheDisplay`, or `CALayer.render` — so those renders set `VOX_NO_GLASS=1`
+(the macOS 13–15 fallback look) and draw a stand-in for the sidebar. Check
+real glass on screen after installing.
 
 ## Things that will bite you
 

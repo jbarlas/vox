@@ -38,6 +38,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         state.prepareToTerminate { sender.terminate(nil) } ? .terminateNow : .terminateCancel
     }
 
+    /// Clicking the Dock icon (shown only while the window is open, or
+    /// minimised) brings the window back.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag { statusItemController?.openWindow() }
+        return true
+    }
+
+    /// The app menu's "Settings…" (⌘,), reached through the responder chain.
+    @objc func showSettings(_ sender: Any?) {
+        statusItemController?.openWindow(section: .general)
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         hotkeyManager?.unregister()
     }

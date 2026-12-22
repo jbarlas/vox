@@ -3,10 +3,12 @@ import SwiftUI
 import VoxCore
 import VoxKit
 
+/// The menu bar popover. On macOS 26+ NSPopover is itself Liquid Glass, so
+/// the content inside uses quiet insets rather than a second layer of glass;
+/// the one prominent button is glass too.
 struct PopoverView: View {
     @ObservedObject var state: AppState
-    let openSettings: () -> Void
-    var openInsights: () -> Void = {}
+    var openWindow: (VoxSection?) -> Void = { _ in }
     /// One-time hint for configs from before hold-or-double-tap existed,
     /// which keep press-and-hold rather than switching silently.
     @AppStorage("doubleTapHintDismissed") private var doubleTapHintDismissed = false
@@ -15,17 +17,17 @@ struct PopoverView: View {
         VStack(alignment: .leading, spacing: 12) {
             header
 
-            HStack(spacing: 8) {
-                Button(action: { state.toggleDictation() }) {
-                    Label(
-                        state.status == .recording ? "Stop" : "Start dictation",
-                        systemImage: state.status == .recording ? "stop.fill" : "mic.fill"
-                    )
-                    .frame(maxWidth: .infinity)
-                }
-                .keyboardShortcut(.defaultAction)
-                .disabled(state.status == .processing)
+            Button(action: { state.toggleDictation() }) {
+                Label(
+                    state.status == .recording ? "Stop" : "Start dictation",
+                    systemImage: state.status == .recording ? "stop.fill" : "mic.fill"
+                )
+                .frame(maxWidth: .infinity)
             }
+            .voxProminentButton()
+            .controlSize(.large)
+            .keyboardShortcut(.defaultAction)
+            .disabled(state.status == .processing)
 
             if state.status == .recording {
                 LevelMeter(levelDB: state.inputLevelDB)
@@ -36,6 +38,7 @@ struct PopoverView: View {
                 Text("Copy").tag(OutputConfig.Destination.clipboard)
             }
             .pickerStyle(.segmented)
+            .labelsHidden()
             .help("Paste into the frontmost app, or only copy to the clipboard")
             if state.config.output.destination == .autoPaste, !OutputRouter.hasAccessibilityPermission {
                 HStack {
@@ -48,25 +51,23 @@ struct PopoverView: View {
                 }
             }
 
-            Picker("Mode", selection: modeBinding) {
-                ForEach(state.config.modes, id: \.name) { mode in
-                    Text(mode.name).tag(mode.name)
-                }
-            }
-
             if state.config.insightsSettings.isEnabled {
-                InsightsTodayCard(model: state.insights, openInsights: openInsights)
+                InsightsTodayCard(model: state.insights)
             }
 
             if let transcript = state.lastTranscript, !transcript.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Last transcript").font(.caption).foregroundStyle(.secondary)
+                    Text("LAST DICTATION")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .tracking(0.6)
+                        .foregroundStyle(.secondary)
                     Text(transcript)
                         .lineLimit(4)
                         .textSelection(.enabled)
                         .font(.callout)
                     Button("Copy again") { state.copyToClipboard(transcript) }
                         .buttonStyle(.link)
+                        .font(.caption)
                 }
             }
 
@@ -74,22 +75,28 @@ struct PopoverView: View {
                 doubleTapHint
             }
 
-            Divider()
+            VStack(spacing: 1) {
+                PopoverRow(title: "Open Vox", systemImage: "macwindow") { openWindow(nil) }
+                PopoverRow(title: "History…", systemImage: VoxSection.history.systemImage) { openWindow(.history) }
+                PopoverRow(title: "Insights…", systemImage: VoxSection.insights.systemImage) { openWindow(.insights) }
+                PopoverRow(title: "Settings…", systemImage: VoxSection.general.systemImage) { openWindow(.general) }
+            }
+            .padding(4)
+            .voxInset()
 
             HStack {
-                Button("Settings…", action: openSettings)
-                Spacer()
                 Button("Clear history") { state.clearHistory() }
                     .disabled(state.history.isEmpty)
+                Spacer()
+                Button("Quit Vox") { NSApp.terminate(nil) }
             }
             .buttonStyle(.link)
-
-            Button("Quit Vox") { NSApp.terminate(nil) }
-                .buttonStyle(.link)
-                .foregroundStyle(.secondary)
+            .font(.caption)
+            .foregroundStyle(.secondary)
         }
-        .padding(14)
+        .padding(16)
         .frame(width: 320)
+        .tint(VoxTheme.accent)
     }
 
     private var doubleTapHint: some View {
@@ -111,18 +118,31 @@ struct PopoverView: View {
             .controlSize(.small)
         }
         .padding(10)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color.accentColor.opacity(0.08)))
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(VoxTheme.accent.opacity(0.10)))
     }
 
     private var header: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(statusText).font(.headline)
+        HStack(spacing: 10) {
+            Image(systemName: "waveform")
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 30, height: 30)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(VoxTheme.accent))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(statusText).font(.system(size: 14, weight: .semibold)).lineLimit(2)
                 Text("\(state.config.model) · \(HotkeyManager.displayString(state.config.hotkey))")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            Spacer()
+            Spacer(minLength: 6)
+            Picker("Mode", selection: modeBinding) {
+                ForEach(state.config.modes, id: \.name) { mode in
+                    Text(mode.name).tag(mode.name)
+                }
+            }
+            .labelsHidden()
+            .fixedSize()
+            .help("Mode")
         }
     }
 
@@ -163,6 +183,33 @@ struct PopoverView: View {
     }
 }
 
+/// A menu-like row: icon, title, accent highlight on hover.
+private struct PopoverRow: View {
+    let title: String
+    let systemImage: String
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: systemImage).frame(width: 18)
+                    .foregroundStyle(hovering ? Color.white : VoxTheme.accent)
+                Text(title)
+                Spacer()
+            }
+            .font(.system(size: 13))
+            .foregroundStyle(hovering ? Color.white : Color.primary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(hovering ? VoxTheme.accent : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+    }
+}
+
 /// Maps dBFS onto a bar so the user can tell the mic is actually picking them
 /// up before they finish a sentence.
 struct LevelMeter: View {
@@ -171,10 +218,10 @@ struct LevelMeter: View {
     var body: some View {
         GeometryReader { geometry in
             ZStack(alignment: .leading) {
-                RoundedRectangle(cornerRadius: 3)
+                Capsule()
                     .fill(Color.secondary.opacity(0.2))
-                RoundedRectangle(cornerRadius: 3)
-                    .fill(Color.accentColor)
+                Capsule()
+                    .fill(VoxTheme.accent)
                     .frame(width: geometry.size.width * fraction)
             }
         }

@@ -66,12 +66,16 @@ enum InsightsSnapshot {
             renderRecentSessions(paths: paths, config: config, to: output)
             exit(0)
         }
+        if arguments.contains("--window") {
+            renderWindow(paths: paths, to: output)
+            exit(0)
+        }
         let sizes = [
-            Size(name: "default", width: SettingsWindow.defaultSize.width, height: SettingsWindow.defaultSize.height),
-            Size(name: "minimum", width: SettingsWindow.minimumSize.width, height: SettingsWindow.minimumSize.height),
+            Size(name: "default", width: VoxWindow.defaultSize.width, height: VoxWindow.defaultSize.height),
+            Size(name: "minimum", width: VoxWindow.minimumSize.width, height: VoxWindow.minimumSize.height),
             // The whole scrollable pane at the default width, for review.
-            Size(name: "default-full", width: SettingsWindow.defaultSize.width, height: 1500),
-            Size(name: "minimum-full", width: SettingsWindow.minimumSize.width, height: 1700),
+            Size(name: "default-full", width: VoxWindow.defaultSize.width, height: 1500),
+            Size(name: "minimum-full", width: VoxWindow.minimumSize.width, height: 1700),
         ]
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             for size in sizes {
@@ -164,6 +168,30 @@ enum InsightsSnapshot {
         }
     }
 
+    /// The whole Vox window on each section, and the popover, light and
+    /// dark. Real Liquid Glass only draws on screen, so the script sets
+    /// `VOX_NO_GLASS=1` and these show the macOS 13–15 fallback look.
+    private static func renderWindow(paths: VoxPaths, to output: URL) {
+        let state = AppState(paths: paths)
+        state.insights.range = .month
+        state.insights.refresh()
+        waitUntil(timeout: 5) { state.insights.recent.contains { $0.text != nil } }
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            let scheme = appearance == .darkAqua ? "dark" : "light"
+            for section in VoxSection.allCases {
+                let url = output.appendingPathComponent("window-\(section.rawValue)-\(scheme).png")
+                render(WindowStandIn(state: state, section: section), size: VoxWindow.defaultSize, appearance: appearance, to: url, hiddenTitleBar: true)
+                print(url.path)
+            }
+            let popover = PopoverView(state: state)
+            let probe = NSHostingView(rootView: popover)
+            probe.frame = NSRect(x: 0, y: 0, width: 320, height: 10)
+            let url = output.appendingPathComponent("popover-\(scheme).png")
+            render(popover, size: CGSize(width: 320, height: probe.fittingSize.height), appearance: appearance, to: url)
+            print(url.path)
+        }
+    }
+
     /// Offscreen layout checks for Recent sessions rows, at the default,
     /// minimum and wide widths; prints each failure.
     /// - Hovering a row never moves or re-wraps its text.
@@ -231,13 +259,17 @@ enum InsightsSnapshot {
         RunLoop.main.run(until: Date().addingTimeInterval(0.3))
     }
 
-    private static func render<V: View>(_ view: V, size: CGSize, appearance: NSAppearance.Name, to url: URL) {
+    private static func render<V: View>(_ view: V, size: CGSize, appearance: NSAppearance.Name, to url: URL, hiddenTitleBar: Bool = false) {
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
-            styleMask: [.titled, .closable, .resizable],
+            styleMask: hiddenTitleBar ? [.titled, .closable, .resizable, .fullSizeContentView] : [.titled, .closable, .resizable],
             backing: .buffered,
             defer: false
         )
+        if hiddenTitleBar {
+            window.titleVisibility = .hidden
+            window.titlebarAppearsTransparent = true
+        }
         window.appearance = NSAppearance(named: appearance)
         let host = NSHostingView(rootView: view.frame(width: size.width, height: size.height))
         host.frame = NSRect(origin: .zero, size: size)
@@ -354,8 +386,8 @@ private struct SnapshotChrome: View {
 
     var body: some View {
         NavigationSplitView(columnVisibility: .constant(.all)) {
-            List(selection: .constant(SettingsSection.insights as SettingsSection?)) {
-                ForEach(SettingsSection.Group.allCases) { group in
+            List(selection: .constant(VoxSection.insights as VoxSection?)) {
+                ForEach(VoxSection.Group.allCases) { group in
                     Section(group.title) {
                         ForEach(group.sections) { section in
                             Label(section.title, systemImage: section.systemImage).tag(section)
@@ -369,6 +401,47 @@ private struct SnapshotChrome: View {
             InsightsPane(model: model)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
+    }
+}
+
+/// The Vox window for offscreen renders: the real detail pane, beside a
+/// plain stand-in for the sidebar. The real sidebar is a system list whose
+/// glass (macOS 26+) never draws offscreen; this one only shows where it is.
+private struct WindowStandIn: View {
+    @ObservedObject var state: AppState
+    let section: VoxSection
+
+    var body: some View {
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(VoxSection.Group.allCases) { group in
+                    Text(group.title)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.leading, 10)
+                        .padding(.top, 10)
+                        .padding(.bottom, 2)
+                    ForEach(group.sections) { item in
+                        let selected = item == section
+                        SidebarRow(section: item)
+                            .foregroundStyle(selected ? Color.white : Color.primary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(selected ? VoxTheme.accent : .clear))
+                    }
+                }
+                Spacer()
+            }
+            .padding(.top, 40)
+            .padding(.horizontal, 10)
+            .frame(width: 200)
+            .frame(maxHeight: .infinity)
+            .background(Color.primary.opacity(0.04))
+            Divider()
+            VoxWindowView.pane(for: section, state: state, show: { _ in })
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .tint(VoxTheme.accent)
     }
 }
 

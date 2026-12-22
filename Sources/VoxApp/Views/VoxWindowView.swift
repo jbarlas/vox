@@ -4,19 +4,21 @@ import SwiftUI
 import VoxCore
 import VoxKit
 
-/// System-Settings-style layout: a fixed sidebar listing every section
-/// (grouped per `SettingsSection.Group`) and a detail pane for the selected
-/// one. Unlike a `TabView`, a sidebar list scrolls instead of silently folding
-/// overflow tabs into a "»" menu, so adding a section is just a new
-/// `SettingsSection` case plus a `detail` arm.
-struct SettingsView: View {
+/// The Vox window: a sidebar of sections (grouped per `VoxSection.Group`)
+/// and a detail pane for the selected one. On macOS 26+ the sidebar is a
+/// Liquid Glass panel floating over the content, which runs underneath it
+/// (`backgroundExtensionEffect`); before that it is the standard sidebar.
+struct VoxWindowView: View {
     /// UserDefaults key for the selected section; written directly by
-    /// `StatusItemController.openSettings(section:)` to open on a pane.
+    /// `StatusItemController.openWindow(section:)` to open on a pane. Keeps
+    /// the old Settings window's key, so it reopens where it was.
     static let sectionKey = "settings.section"
     @ObservedObject var state: AppState
+    /// Offscreen renders pin a section instead of reading the stored one.
+    var pinned: VoxSection?
     // Persisted by identifier so the window reopens on the last section
     // across launches; `resolve` tolerates a stale value.
-    @AppStorage(SettingsView.sectionKey) private var storedSection = SettingsSection.initial.rawValue
+    @AppStorage(VoxWindowView.sectionKey) private var storedSection = VoxSection.initial.rawValue
     // `.all` and never anything else: the sidebar is the only way to reach a
     // section, so it must not be collapsible.
     @State private var columnVisibility = NavigationSplitViewVisibility.all
@@ -24,50 +26,107 @@ struct SettingsView: View {
     var body: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
             List(selection: selection) {
-                ForEach(SettingsSection.Group.allCases) { group in
+                ForEach(VoxSection.Group.allCases) { group in
                     Section(group.title) {
                         ForEach(group.sections) { section in
-                            Label(section.title, systemImage: section.systemImage)
-                                .tag(section)
+                            SidebarRow(section: section).tag(section)
                         }
                     }
                 }
             }
             .listStyle(.sidebar)
-            .navigationSplitViewColumnWidth(min: 170, ideal: 190, max: 240)
+            .navigationSplitViewColumnWidth(min: 180, ideal: 200, max: 240)
         } detail: {
-            detail(for: selection.wrappedValue)
+            Self.pane(for: selection.wrappedValue ?? .initial, state: state, show: show)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                // Insights scrolls edge to edge and pads its own content.
-                .padding(selection.wrappedValue == .insights ? 0 : 16)
+                .background { backdrop }
         }
+        .modifier(NoSidebarToggle())
         .onChange(of: columnVisibility) { visibility in
             if visibility != .all { columnVisibility = .all }
         }
-        .frame(minWidth: SettingsWindow.minimumSize.width, minHeight: SettingsWindow.minimumSize.height)
+        .tint(VoxTheme.accent)
+        .frame(minWidth: VoxWindow.minimumSize.width, minHeight: VoxWindow.minimumSize.height)
+    }
+
+    /// The desktop behind the window, blurred; on macOS 26+ it also extends
+    /// under the floating glass sidebar.
+    @ViewBuilder private var backdrop: some View {
+        if #available(macOS 26, *), VoxTheme.usesGlass {
+            WindowBackdrop().backgroundExtensionEffect().ignoresSafeArea()
+        } else {
+            WindowBackdrop().ignoresSafeArea()
+        }
     }
 
     /// `List(selection:)` wants an optional and clears it on some deselect
     /// gestures; a section is always shown, so `nil` keeps the current one.
-    private var selection: Binding<SettingsSection?> {
+    private var selection: Binding<VoxSection?> {
         Binding(
-            get: { SettingsSection.resolve(storedSection) },
+            get: { pinned ?? VoxSection.resolve(storedSection) },
             set: { newValue in
                 if let newValue { storedSection = newValue.rawValue }
             }
         )
     }
 
+    private func show(_ section: VoxSection) {
+        storedSection = section.rawValue
+    }
+
+    /// The detail pane for a section (also used by the offscreen renders).
     @ViewBuilder
-    private func detail(for section: SettingsSection?) -> some View {
-        switch section ?? .initial {
-        case .general: GeneralSettings(state: state)
+    static func pane(for section: VoxSection, state: AppState, show: @escaping (VoxSection) -> Void) -> some View {
+        switch section {
+        case .history: HistoryPane(model: state.insights)
+        case .insights: InsightsPane(model: state.insights, showHistory: { show(.history) })
         case .vocabulary: VocabularySettings(state: state)
-        case .feedback: FeedbackSettings(state: state)
         case .modes: ModesSettings(state: state)
+        case .appModes:
+            ComingSoonPane(
+                section: "App modes", systemImage: section.systemImage,
+                message: "Pick the mode Vox uses in each app. Until then, the default mode and the mode switcher apply everywhere."
+            )
+        case .snippets:
+            ComingSoonPane(
+                section: "Snippets", systemImage: section.systemImage,
+                message: "Short phrases you say that expand into text you dictate often."
+            )
+        case .general: GeneralSettings(state: state)
         case .llm: LLMSettings(state: state)
         case .output: OutputSettings(state: state)
-        case .insights: InsightsPane(model: state.insights)
+        case .privacy: PrivacyPane(state: state, model: state.insights)
+        }
+    }
+}
+
+struct SidebarRow: View {
+    let section: VoxSection
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Label(section.title, systemImage: section.systemImage)
+            Spacer(minLength: 4)
+            if let badge = section.badge {
+                Text(badge)
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1.5)
+                    .background(Capsule().fill(Color.primary.opacity(0.08)))
+            }
+        }
+    }
+}
+
+/// The sidebar can't be collapsed, so it gets no toggle button (macOS 14+;
+/// on 13 the toggle shows but the sidebar re-opens itself).
+private struct NoSidebarToggle: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 14, *) {
+            content.toolbar(removing: .sidebarToggle)
+        } else {
+            content
         }
     }
 }
@@ -78,12 +137,16 @@ private struct GeneralSettings: View {
     @State private var downloadingModel: String?
 
     var body: some View {
-        Form {
-            Section("Transcription") {
-                Picker("Model", selection: binding(\.model)) {
-                    ForEach(ModelCatalog.all, id: \.id) { model in
-                        Text("\(model.id) — \(sizeLabel(model))").tag(model.id)
+        VoxPane(title: "General") {
+            SettingsCard("Transcription") {
+                LabeledContent("Model") {
+                    Picker("Model", selection: binding(\.model)) {
+                        ForEach(ModelCatalog.all, id: \.id) { model in
+                            Text("\(model.id) — \(sizeLabel(model))").tag(model.id)
+                        }
                     }
+                    .labelsHidden()
+                    .fixedSize()
                 }
                 if let downloadingModel {
                     Text("Downloading \(downloadingModel)…").font(.caption).foregroundStyle(
@@ -94,25 +157,33 @@ private struct GeneralSettings: View {
                         Button("Download now") { download() }
                     }
                 }
-                Picker("Language", selection: languageBinding) {
-                    Text("Auto-detect").tag("auto")
-                    Text("English").tag("en")
-                    Text("Spanish").tag("es")
-                    Text("French").tag("fr")
-                    Text("German").tag("de")
-                    Text("Portuguese").tag("pt")
+                LabeledContent("Language") {
+                    Picker("Language", selection: languageBinding) {
+                        Text("Auto-detect").tag("auto")
+                        Text("English").tag("en")
+                        Text("Spanish").tag("es")
+                        Text("French").tag("fr")
+                        Text("German").tag("de")
+                        Text("Portuguese").tag("pt")
+                    }
+                    .labelsHidden()
+                    .fixedSize()
                 }
             }
 
-            Section("Hotkey") {
+            SettingsCard("Hotkey") {
                 Toggle("Enable global hotkey", isOn: binding(\.hotkey.enabled))
                 LabeledContent("Shortcut") {
                     HotkeyRecorderButton(state: state)
                 }
-                Picker("Activation", selection: activationBinding) {
-                    Text("Hold, or double-tap to lock").tag(HotkeyConfig.Activation.holdOrDoubleTap)
-                    Text("Press and hold").tag(HotkeyConfig.Activation.pressAndHold)
-                    Text("Toggle").tag(HotkeyConfig.Activation.toggle)
+                LabeledContent("Activation") {
+                    Picker("Activation", selection: activationBinding) {
+                        Text("Hold, or double-tap to lock").tag(HotkeyConfig.Activation.holdOrDoubleTap)
+                        Text("Press and hold").tag(HotkeyConfig.Activation.pressAndHold)
+                        Text("Toggle").tag(HotkeyConfig.Activation.toggle)
+                    }
+                    .labelsHidden()
+                    .fixedSize()
                 }
                 Text(activationHelp)
                     .font(.caption)
@@ -121,7 +192,7 @@ private struct GeneralSettings: View {
 
             MicrophoneSection(state: state)
 
-            Section("Recording") {
+            SettingsCard("Recording") {
                 LabeledContent("Max duration") {
                     Stepper(
                         "\(Int(state.config.recording.maxDurationSeconds))s",
@@ -158,12 +229,13 @@ private struct GeneralSettings: View {
                 }
             }
 
-            Section {
+            FeedbackSettings(state: state)
+
+            SettingsCard {
                 Toggle("Launch at login", isOn: $launchAtLogin)
                     .onChange(of: launchAtLogin) { enabled in setLaunchAtLogin(enabled) }
             }
         }
-        .formStyle(.grouped)
     }
 
     private var modelInstalled: Bool {
@@ -267,18 +339,22 @@ private struct MicrophoneSection: View {
     private static let systemDefaultTag = ""
 
     var body: some View {
-        Section("Microphone") {
-            Picker("Input", selection: inputBinding) {
-                Text("System default (\(devices.defaultInputName ?? "none"))")
-                    .tag(Self.systemDefaultTag)
-                ForEach(devices.inputs, id: \.uid) { device in
-                    Text(device.name).tag(device.uid)
+        SettingsCard("Microphone") {
+            LabeledContent("Input") {
+                Picker("Input", selection: inputBinding) {
+                    Text("System default (\(devices.defaultInputName ?? "none"))")
+                        .tag(Self.systemDefaultTag)
+                    ForEach(devices.inputs, id: \.uid) { device in
+                        Text(device.name).tag(device.uid)
+                    }
+                    if let configured = state.config.recording.inputDeviceUID,
+                        !devices.inputs.contains(where: { $0.uid == configured })
+                    {
+                        Text("\(configured) (not connected)").tag(configured)
+                    }
                 }
-                if let configured = state.config.recording.inputDeviceUID,
-                    !devices.inputs.contains(where: { $0.uid == configured })
-                {
-                    Text("\(configured) (not connected)").tag(configured)
-                }
+                .labelsHidden()
+                .fixedSize()
             }
             if state.config.recording.inputDeviceUID == nil {
                 Toggle(
@@ -452,8 +528,8 @@ private struct FeedbackSettings: View {
     @ObservedObject var state: AppState
 
     var body: some View {
-        Form {
-            Section("Sounds") {
+        Group {
+            SettingsCard("Sounds") {
                 Toggle("Play sounds", isOn: binding(\.feedback.soundsEnabled))
                 Group {
                     soundPicker("Recording starts", keyPath: \.feedback.startSound)
@@ -464,7 +540,7 @@ private struct FeedbackSettings: View {
                 .disabled(!state.config.feedback.soundsEnabled)
             }
 
-            Section("On screen") {
+            SettingsCard("On screen") {
                 Toggle(
                     "Show waveform at the top of the screen", isOn: binding(\.feedback.showOverlay))
                 Text(
@@ -474,20 +550,22 @@ private struct FeedbackSettings: View {
                 .foregroundStyle(.secondary)
             }
         }
-        .formStyle(.grouped)
     }
 
     private func soundPicker(
         _ label: String,
         keyPath: WritableKeyPath<VoxConfig, String?>
     ) -> some View {
-        HStack {
+        LabeledContent(label) {
+            HStack(spacing: 6) {
             Picker(label, selection: soundBinding(keyPath)) {
                 Text("None").tag("")
                 ForEach(FeedbackConfig.systemSoundNames, id: \.self) { name in
                     Text(name).tag(name)
                 }
             }
+            .labelsHidden()
+            .fixedSize()
             Button {
                 if let name = state.config[keyPath: keyPath] { NSSound(named: name)?.play() }
             } label: {
@@ -495,6 +573,7 @@ private struct FeedbackSettings: View {
             }
             .buttonStyle(.borderless)
             .disabled(state.config[keyPath: keyPath] == nil)
+            }
         }
     }
 
@@ -522,20 +601,23 @@ private struct VocabularySettings: View {
     @State private var text: String = ""
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(
-                "One term per line. Terms are injected as whisper.cpp's initial prompt, biasing the decode itself rather than replacing text afterwards."
-            )
-            .font(.caption)
-            .foregroundStyle(.secondary)
+        VoxPane(
+            title: "Vocabulary",
+            subtitle: "Names and terms Vox should spell your way, one per line. They steer the transcription itself rather than replacing text afterwards.",
+            scrolls: false,
+            trailing: {
+                Button("Save") { save() }
+                    .voxProminentButton()
+                    .disabled(text == state.config.vocabulary.joined(separator: "\n"))
+            }
+        ) {
             TextEditor(text: $text)
                 .font(.system(.body, design: .monospaced))
-                .border(Color.secondary.opacity(0.3))
-            HStack {
-                Text(promptPreview).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                Spacer()
-                Button("Save") { save() }
-            }
+                .scrollContentBackground(.hidden)
+                .padding(10)
+                .frame(maxHeight: .infinity)
+                .voxCard()
+            Text(promptPreview).font(.caption).foregroundStyle(.secondary).lineLimit(2)
         }
         .onAppear { text = state.config.vocabulary.joined(separator: "\n") }
     }
@@ -587,28 +669,51 @@ private struct ModesSettings: View {
         // the tab's much taller, fixed 440pt content area instead of filling
         // it — this is what looked like the content starting far down the
         // window.
-        HSplitView {
+        VoxPane(
+            title: "Modes",
+            scrolls: false,
+            trailing: {
+                Button { addMode() } label: { Label("New mode", systemImage: "plus") }
+                    .voxProminentButton()
+                    .help("New LLM mode")
+            }
+        ) {
+          HStack(alignment: .top, spacing: 14) {
             VStack(spacing: 0) {
                 List(state.config.modes, id: \.name, selection: $selection) { mode in
-                    VStack(alignment: .leading) {
-                        Text(mode.name)
-                        Text(mode.kind.rawValue).font(.caption).foregroundStyle(.secondary)
+                    HStack {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(mode.name).fontWeight(.medium)
+                            Text(mode.kind.rawValue).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 4)
+                        if mode.name == state.config.defaultMode {
+                            Text("Default")
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(VoxTheme.accent)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 1.5)
+                                .background(Capsule().fill(VoxTheme.accent.opacity(0.14)))
+                        }
                     }
+                    .padding(.vertical, 2)
                     .tag(mode.name)
                 }
+                .scrollContentBackground(.hidden)
                 .frame(maxHeight: .infinity)
                 HStack(spacing: 2) {
-                    Button { addMode() } label: { Image(systemName: "plus") }
-                        .help("New LLM mode")
-                    Button { removeSelectedMode() } label: { Image(systemName: "minus") }
+                    Button { removeSelectedMode() } label: { Label("Delete", systemImage: "minus") }
                         .help("Delete the selected mode")
                         .disabled(selection == nil)
                     Spacer()
                 }
                 .buttonStyle(.borderless)
-                .padding(6)
+                .font(.caption)
+                .padding(10)
             }
-            .frame(minWidth: 160, maxHeight: .infinity)
+            .frame(width: 210)
+            .frame(maxHeight: .infinity)
+            .voxCard()
 
             VStack(alignment: .leading, spacing: 0) {
                 if let mode = state.config.modes.first(where: { $0.name == selection }) {
@@ -622,6 +727,8 @@ private struct ModesSettings: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .voxCard()
+          }
         }
     }
 
@@ -662,17 +769,22 @@ private struct ModeDetail: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             TextField("Name", text: $name)
-                .font(.headline)
+                .font(.system(size: 17, weight: .semibold))
                 .textFieldStyle(.plain)
             Text(mode.description ?? "").font(.caption).foregroundStyle(.secondary)
 
             if mode.kind == .llm {
-                Text("System prompt").font(.caption)
+                Text("System prompt").font(.caption).foregroundStyle(.secondary)
                 TextEditor(text: $prompt)
                     .font(.system(.body, design: .monospaced))
-                    .border(Color.secondary.opacity(0.3))
+                    .scrollContentBackground(.hidden)
+                    .padding(6)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.04)))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
                 TextField("Model (blank uses \(state.config.llm.model))", text: $model)
+                    .textFieldStyle(.roundedBorder)
                 Toggle("Send this mode to its own endpoint", isOn: $overridesEndpoint)
+                    .toggleStyle(VoxSwitchStyle())
                 if overridesEndpoint {
                     Picker("Provider", selection: providerBinding) {
                         ForEach(LLMProviderCatalog.all) { provider in
@@ -680,8 +792,11 @@ private struct ModeDetail: View {
                         }
                         Text("Custom endpoint").tag("")
                     }
+                    .fixedSize()
                     TextField("URL", text: $baseURL, prompt: Text("https://…/v1"))
+                        .textFieldStyle(.roundedBorder)
                     TextField("API key variable", text: $apiKeyEnvVar, prompt: Text("none"))
+                        .textFieldStyle(.roundedBorder)
                     Text(
                         "The global key variable is not reused for another endpoint — name "
                             + "this one's own, or it is called without a key."
@@ -701,13 +816,15 @@ private struct ModeDetail: View {
 
             HStack {
                 Button("Make default") { makeDefault() }
+                    .voxGlassButton()
                     .disabled(state.config.defaultMode == mode.name)
                 Spacer()
                 Button("Save changes") { saveEdits() }
+                    .voxProminentButton()
                     .disabled(!hasEdits)
             }
         }
-        .padding(12)
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .onAppear { load() }
         .onChange(of: mode.name) { _ in load() }
@@ -802,39 +919,41 @@ private struct LLMSettings: View {
     private static let customProvider = ""
 
     var body: some View {
-        Form {
-            Section("Endpoint") {
-                Picker("Provider", selection: providerBinding) {
-                    ForEach(LLMProviderCatalog.all) { provider in
-                        Text(provider.displayName).tag(provider.id)
+        VoxPane(title: "LLM", subtitle: "The endpoint every LLM mode uses unless it overrides it. A single mode can run somewhere else entirely — see Modes.") {
+            SettingsCard("Endpoint") {
+                LabeledContent("Provider") {
+                    Picker("Provider", selection: providerBinding) {
+                        ForEach(LLMProviderCatalog.all) { provider in
+                            Text(provider.displayName).tag(provider.id)
+                        }
+                        Text("Custom endpoint").tag(Self.customProvider)
                     }
-                    Text("Custom endpoint").tag(Self.customProvider)
+                    .labelsHidden()
+                    .fixedSize()
                 }
-                TextField("URL", text: $baseURL, prompt: Text("https://…/v1"))
-                TextField("Default model", text: $model)
-                TextField("API key variable", text: $apiKeyEnvVar, prompt: Text("none"))
+                LabeledContent("URL") {
+                    TextField("URL", text: $baseURL, prompt: Text("https://…/v1")).fieldStyle()
+                }
+                LabeledContent("Default model") {
+                    TextField("Default model", text: $model).fieldStyle()
+                }
+                LabeledContent("API key variable") {
+                    TextField("API key variable", text: $apiKeyEnvVar, prompt: Text("none")).fieldStyle()
+                }
                 keyStatus
                 HStack {
                     if let error {
                         Text(error).font(.caption).foregroundStyle(.orange)
                     }
                     Spacer()
-                    Button("Apply") { apply() }.disabled(!hasEdits)
+                    Button("Apply") { apply() }
+                        .voxProminentButton()
+                        .disabled(!hasEdits)
                 }
             }
 
             modelsSection
-
-            Section("Per-mode overrides") {
-                Text(
-                    "A single mode can run somewhere else entirely — see Modes. Modes "
-                        + "without an override of their own use the endpoint above."
-                )
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            }
         }
-        .formStyle(.grouped)
         .onAppear { load() }
         .task(id: state.config.llm) { load() }
         // Runs on appear and whenever the endpoint changes, and is cancelled
@@ -863,21 +982,9 @@ private struct LLMSettings: View {
         let active = state.config.llm.model
         let host = URL(string: baseURL)?.host ?? baseURL
         if provider != nil || isLocalEndpoint {
-            Section {
-                // Providers share no model ids, so switching provider leaves
-                // the old model behind; these fill the field in one click.
-                ForEach(ModelListSource.rows(models: listed, active: active), id: \.self) { name in
-                    modelRow(name, isActive: name == active, isListed: listed.contains(name))
-                }
-                if listed.isEmpty && active.isEmpty {
-                    Text("No models reported.").font(.caption).foregroundStyle(.secondary)
-                }
-                Text(modelListFooter(source: source, host: host))
-                    .font(.caption)
-                    .foregroundStyle(source == .examples && isLocalEndpoint ? Color.orange : Color.secondary)
-            } header: {
+            SettingsCard(nil) {
                 HStack {
-                    Text("Models on \(provider?.displayName ?? host)")
+                    Text("Models on \(provider?.displayName ?? host)").font(VoxTheme.sectionFont)
                     Spacer()
                     if isLocalEndpoint {
                         if isLoadingModels {
@@ -889,6 +996,18 @@ private struct LLMSettings: View {
                         }
                     }
                 }
+                // Providers share no model ids, so switching provider leaves
+                // the old model behind; these fill the field in one click.
+                ForEach(ModelListSource.rows(models: listed, active: active), id: \.self) { name in
+                    modelRow(name, isActive: name == active, isListed: listed.contains(name))
+                }
+                if listed.isEmpty && active.isEmpty {
+                    Text("No models reported.").font(.caption).foregroundStyle(.secondary)
+                }
+                Text(modelListFooter(source: source, host: host))
+                    .font(.caption)
+                    .foregroundStyle(source == .examples && isLocalEndpoint ? Color.orange : Color.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -1012,14 +1131,18 @@ private struct OutputSettings: View {
     @ObservedObject var state: AppState
 
     var body: some View {
-        Form {
-            Section("Destination") {
-                Picker("After dictating", selection: destinationBinding) {
-                    Text("Paste").tag(OutputConfig.Destination.autoPaste)
-                    Text("Copy").tag(OutputConfig.Destination.clipboard)
-                    Text("Keep in history").tag(OutputConfig.Destination.none)
+        VoxPane(title: "Output") {
+            SettingsCard("Destination") {
+                LabeledContent("After dictating") {
+                    Picker("After dictating", selection: destinationBinding) {
+                        Text("Paste").tag(OutputConfig.Destination.autoPaste)
+                        Text("Copy").tag(OutputConfig.Destination.clipboard)
+                        Text("Keep in history").tag(OutputConfig.Destination.none)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
                 }
-                .pickerStyle(.segmented)
                 Text(destinationHelp)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -1038,31 +1161,12 @@ private struct OutputSettings: View {
                 }
             }
 
-            Section("History") {
-                Toggle("Keep a local transcript history", isOn: historyBinding)
-                Toggle("Keep every entry (no limit)", isOn: sessionHistoryUnlimitedBinding)
-                if state.config.output.sessionHistoryLimit != nil {
-                    LabeledContent("Entries kept") {
-                        Stepper(
-                            "\(sessionHistoryLimitBinding.wrappedValue)",
-                            value: sessionHistoryLimitBinding,
-                            in: 10...500,
-                            step: 10
-                        )
-                    }
-                }
-                HStack {
-                    Button("View session data") {
-                        NSWorkspace.shared.open(state.sessionsFileURL)
-                    }
+            SettingsCard("History") {
+                Text("Transcript history and how much of it Vox keeps are in Privacy & data.")
                     .font(.caption)
-                    Spacer()
-                    Button("Clear history now") { state.clearHistory() }
-                        .disabled(state.history.isEmpty)
-                }
+                    .foregroundStyle(.secondary)
             }
         }
-        .formStyle(.grouped)
     }
 
     private var destinationBinding: Binding<OutputConfig.Destination> {
@@ -1096,31 +1200,11 @@ private struct OutputSettings: View {
             }
         )
     }
+}
 
-    private var historyBinding: Binding<Bool> {
-        Binding(
-            get: { state.config.output.keepSessionHistory },
-            set: { newValue in
-                state.save { $0.output.keepSessionHistory = newValue }
-            }
-        )
-    }
-
-    private var sessionHistoryLimitBinding: Binding<Int> {
-        Binding(
-            get: { state.config.output.sessionHistoryLimit ?? 50 },
-            set: { newValue in
-                state.save { $0.output.sessionHistoryLimit = newValue }
-            }
-        )
-    }
-
-    private var sessionHistoryUnlimitedBinding: Binding<Bool> {
-        Binding(
-            get: { state.config.output.sessionHistoryLimit == nil },
-            set: { unlimited in
-                state.save { $0.output.sessionHistoryLimit = unlimited ? nil : 50 }
-            }
-        )
+private extension TextField {
+    /// A rounded field of a settings row's usual width.
+    func fieldStyle() -> some View {
+        labelsHidden().textFieldStyle(.roundedBorder).frame(width: 300)
     }
 }
