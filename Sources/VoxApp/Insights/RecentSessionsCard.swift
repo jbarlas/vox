@@ -311,7 +311,7 @@ private struct RecentSessionRow: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else if shown == .original {
-                Text("What whisper heard, before the \(InsightsFormat.modeName(item.row.mode ?? "selected")) mode cleaned it up.")
+                Text("What Vox heard, before the \(InsightsFormat.modeName(item.row.mode ?? "selected")) mode cleaned it up.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
