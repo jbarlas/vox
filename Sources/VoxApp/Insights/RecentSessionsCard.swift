@@ -450,7 +450,7 @@ private struct RetranscriptionBox: View {
                 }
                 Spacer(minLength: 0)
                 Button(action: onDismiss) { Image(systemName: "xmark") }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(VoxIconButtonStyle())
                     .help("Dismiss")
                     .accessibilityLabel("Dismiss")
             }
@@ -496,7 +496,7 @@ private struct RetranscriptionBox: View {
     private var box: some View {
         RoundedRectangle(cornerRadius: 6)
             .fill(Color(nsColor: .textBackgroundColor))
-            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.accentColor.opacity(0.45), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(VoxTheme.accent.opacity(0.45), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
     }
 
     static func summary(_ score: WordDiff.Score) -> String {

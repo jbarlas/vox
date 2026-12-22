@@ -452,6 +452,7 @@ struct PrivacyPane: View {
                     Text(usageLine).foregroundStyle(.secondary).monospacedDigit()
                     Button("Delete all recordings…", role: .destructive) { confirmingDeleteRecordings = true }
                         .voxButton(.destructive, size: .small)
+                        .fixedSize()
                         .disabled(model.recordingUsage.count == 0)
                 }
             } label: {

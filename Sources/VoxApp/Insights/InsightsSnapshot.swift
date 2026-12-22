@@ -210,14 +210,13 @@ enum InsightsSnapshot {
     /// the scratch `VOX_HOME`'s config.json (the pane reads `AppState`).
     private static func renderPrivacy(paths: VoxPaths, config: VoxConfig, to output: URL) {
         try? ConfigStore(paths: paths).save(config)
-        VoxTheme.offscreenRender = true
-        defer { VoxTheme.offscreenRender = false }
         let state = AppState(paths: paths, tracksApps: false)
         state.insights.refresh()
         waitUntil(timeout: 5) { state.insights.recordingUsage.count > 0 }
+        VoxTheme.offscreenRender = true
+        defer { VoxTheme.offscreenRender = false }
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             let url = output.appendingPathComponent("privacy-\(appearance == .darkAqua ? "dark" : "light").png")
-            // The real window (#58 removed the old stand-in this used).
             render(
                 VoxWindowView(state: state, pinned: .privacy),
                 size: CGSize(width: VoxWindow.defaultSize.width, height: 2000),
