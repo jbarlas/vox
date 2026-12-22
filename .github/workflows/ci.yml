@@ -24,9 +24,12 @@ jobs:
   build-test:
     # Stable required-check name: "ci / build-test".
     name: build-test
-    # macOS 26 runner: VoxApp uses the macOS 26 SDK (Liquid Glass,
-    # `glassEffect`), so it needs Xcode 26 (Swift 6.2+).
-    runs-on: macos-26
+    # VoxApp uses the macOS 26 SDK (Liquid Glass, `glassEffect`), so it needs
+    # Xcode 26 (Swift 6.2+), selected below. The macos-15 image ships it, and
+    # its pool is far larger: macos-26 jobs repeatedly sat unassigned until
+    # GitHub cancelled them ("not acquired by Runner ... capacity"). The
+    # renders use the macOS 13-15 fallback look anyway (VOX_NO_GLASS=1).
+    runs-on: macos-15
     timeout-minutes: 45
     env:
       # Never touch a real Vox home; the render script makes its own too.
@@ -37,7 +40,12 @@ jobs:
 
       - name: Select Xcode 26
         run: |
-          xcode="$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+          xcode="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)"
+          if [ -z "$xcode" ]; then
+            echo "::error::No Xcode 26 on this runner image; VoxApp needs the macOS 26 SDK."
+            ls -d /Applications/Xcode*.app
+            exit 1
+          fi
           sudo xcode-select -s "$xcode/Contents/Developer"
           xcodebuild -version
           swift --version
