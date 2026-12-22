@@ -44,7 +44,8 @@ final class VoxSectionTests: XCTestCase {
         XCTAssertEqual(VoxSection.Group.writing.sections, [.vocabulary, .modes, .appModes, .snippets])
         XCTAssertEqual(VoxSection.Group.settings.sections, [.general, .llm, .output, .privacy])
         XCTAssertEqual(VoxSection.snippets.badge, "Soon")
-        XCTAssertEqual(VoxSection.allCases.filter { $0.badge != nil }, [.snippets])
+        XCTAssertEqual(VoxSection.appModes.badge, "Soon")
+        XCTAssertEqual(VoxSection.allCases.filter { $0.badge != nil }, [.appModes, .snippets])
     }
 
     /// The old Settings window persisted its own identifiers; each one that
@@ -52,6 +53,8 @@ final class VoxSectionTests: XCTestCase {
     func testLegacySettingsIdentifiersResolve() {
         XCTAssertEqual(VoxSection.resolve("general"), .general)
         XCTAssertEqual(VoxSection.resolve("feedback"), .general)
+        XCTAssertEqual(VoxSection.resolve("appModes"), .appModes)
+        XCTAssertEqual(VoxSection.resolve("app-modes"), .appModes)
         XCTAssertEqual(VoxSection.resolve("insights"), .insights)
         XCTAssertEqual(VoxSection.resolve("output"), .output)
     }

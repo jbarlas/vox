@@ -12,6 +12,9 @@ struct RecentSessionsCard: View {
     let width: CGFloat
     /// Rows listed (offscreen renders show fewer).
     var shown = Self.shown
+    /// History: offer "Show more", which calls `onShowMore`.
+    var showsMore = false
+    var onShowMore: () -> Void = {}
     /// History puts the title and search in its own header instead.
     var showsHeader = true
 
@@ -33,7 +36,7 @@ struct RecentSessionsCard: View {
             }
             }
             if model.recent.isEmpty {
-                Text(model.searchQuery.isEmpty && model.categoryFilter == nil ? "No dictations in this range." : "No matches.")
+                Text(model.searchQuery.isEmpty && model.categoryFilter == nil && model.appFilter == nil ? "No dictations in this range." : "No matches.")
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 8)
             } else {
@@ -59,8 +62,14 @@ struct RecentSessionsCard: View {
 
     private var footer: some View {
         HStack(spacing: 10) {
-            if model.recent.count > shown {
-                Text("Showing \(shown) of \(InsightsFormat.number(model.recent.count))")
+            if model.listedCount > shown {
+                Text("Showing \(min(shown, model.recent.count)) of \(InsightsFormat.number(model.listedCount))")
+                if showsMore, model.recent.count > shown {
+                    Button("Show more") { onShowMore() }
+                        .buttonStyle(.link)
+                } else if showsMore {
+                    Text("· narrow the range or search to see older ones")
+                }
             }
             Spacer(minLength: 0)
             if model.isAnalyzing {

@@ -597,6 +597,7 @@ struct RangePills: View {
 
     var body: some View {
         PillPicker(
+            label: "Range",
             items: [InsightsRange.today, .week, .month, .all].map { ($0, $0.title) },
             selection: $model.range
         )

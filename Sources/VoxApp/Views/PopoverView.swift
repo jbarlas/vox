@@ -130,6 +130,7 @@ struct PopoverView: View {
                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(VoxTheme.accent))
             VStack(alignment: .leading, spacing: 1) {
                 Text(statusText).font(.system(size: 14, weight: .semibold)).lineLimit(2)
+                    .layoutPriority(1)
                 Text("\(state.config.model) · \(HotkeyManager.displayString(state.config.hotkey))")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -141,7 +142,9 @@ struct PopoverView: View {
                 }
             }
             .labelsHidden()
-            .fixedSize()
+            // Wide enough for a usual mode name; a long one truncates in the
+            // button rather than squeezing the status text.
+            .frame(maxWidth: 130)
             .help("Mode")
         }
     }

@@ -6,12 +6,10 @@ import VoxKit
 /// drives NSApp; the offscreen check (`--check-window-presence`) records.
 @MainActor
 protocol ActivationHost: AnyObject {
-    var ownPID: Int32 { get }
-    var frontmostPID: Int32? { get }
     var isActive: Bool { get }
     func setActivationPolicy(_ policy: WindowPresence.Policy)
     func activateSelf()
-    func activate(pid: Int32)
+    func yieldActivation()
     func closeAuxiliaryWindows()
 }
 
@@ -20,8 +18,6 @@ final class AppActivationHost: ActivationHost {
     /// The standard About panel, once shown (AppDelegate.showAbout).
     weak var aboutPanel: NSWindow?
 
-    var ownPID: Int32 { ProcessInfo.processInfo.processIdentifier }
-    var frontmostPID: Int32? { NSWorkspace.shared.frontmostApplication?.processIdentifier }
     var isActive: Bool { NSApp.isActive }
 
     func setActivationPolicy(_ policy: WindowPresence.Policy) {
@@ -35,8 +31,12 @@ final class AppActivationHost: ActivationHost {
         DispatchQueue.main.async { NSApp.activate(ignoringOtherApps: true) }
     }
 
-    func activate(pid: Int32) {
-        NSRunningApplication(processIdentifier: pid)?.activate(options: [])
+    /// Hiding makes the window server activate the next app in its order
+    /// (what closing any app's last window does). Unhidden again a turn later
+    /// without activating, so the menu bar popover keeps working normally.
+    func yieldActivation() {
+        NSApp.hide(nil)
+        DispatchQueue.main.async { NSApp.unhideWithoutActivation() }
     }
 
     func closeAuxiliaryWindows() {
@@ -72,7 +72,7 @@ final class VoxWindowController: NSObject, NSWindowDelegate {
         let window = self.window ?? makeWindow()
         // Regular before the window comes up, so it opens as a normal app
         // window (in the app switcher, with the menu bar).
-        apply(presence.show(Self.windowID, frontmost: host.frontmostPID, ownPID: host.ownPID))
+        apply(presence.show(Self.windowID))
         if ordersFront { window.makeKeyAndOrderFront(nil) }
     }
 
@@ -116,7 +116,7 @@ final class VoxWindowController: NSObject, NSWindowDelegate {
             switch action {
             case .setPolicy(let policy): host.setActivationPolicy(policy)
             case .activateSelf: host.activateSelf()
-            case .activate(let pid): host.activate(pid: pid)
+            case .yieldActivation: host.yieldActivation()
             case .closeAuxiliaryWindows: host.closeAuxiliaryWindows()
             }
         }

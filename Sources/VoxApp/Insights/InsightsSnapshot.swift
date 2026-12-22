@@ -207,13 +207,11 @@ enum InsightsSnapshot {
     /// saved frame survives a reopen. Prints each failure.
     private static func checkWindowPresence(paths: VoxPaths) -> Bool {
         final class RecordingHost: ActivationHost {
-            var ownPID: Int32 = 100
-            var frontmostPID: Int32? = 200
             var isActive = true
             var calls: [String] = []
             func setActivationPolicy(_ policy: WindowPresence.Policy) { calls.append("policy \(policy)") }
             func activateSelf() { calls.append("activate self") }
-            func activate(pid: Int32) { calls.append("activate \(pid)") }
+            func yieldActivation() { calls.append("yield activation") }
             func closeAuxiliaryWindows() { calls.append("close auxiliary") }
         }
         var ok = true
@@ -265,17 +263,18 @@ enum InsightsSnapshot {
             expect(false, "window created")
         }
 
+        // Back to the open window (popover, Cmd-Tab, Dock), then Cmd-W: Vox
+        // yields to whatever macOS picks next and never raises an app it
+        // remembered from opening — that one may be stale or have quit.
         host.calls = []
-        host.frontmostPID = host.ownPID
         controller?.open()
         expect(host.calls, ["activate self"], "reopen while open")
 
         host.calls = []
         closeAndSettle()
-        expect(host.calls, ["close auxiliary", "policy accessory", "activate 200"], "close, Vox active")
+        expect(host.calls, ["close auxiliary", "policy accessory", "yield activation"], "close, Vox active")
 
         host.calls = []
-        host.frontmostPID = 300
         controller?.open()
         host.isActive = false
         closeAndSettle()

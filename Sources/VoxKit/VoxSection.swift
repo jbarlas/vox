@@ -85,7 +85,11 @@ public enum VoxSection: String, CaseIterable, Codable, Hashable, Identifiable, S
     /// A short tag shown after the title in the sidebar ("Soon" for a
     /// section that is only a placeholder so far).
     public var badge: String? {
-        self == .snippets ? "Soon" : nil
+        switch self {
+        // App modes lands with #57, which drops its badge.
+        case .appModes, .snippets: return "Soon"
+        default: return nil
+        }
     }
 
     /// The section shown when the window first opens.
@@ -99,6 +103,8 @@ public enum VoxSection: String, CaseIterable, Codable, Hashable, Identifiable, S
         if let section = VoxSection(rawValue: rawValue) { return section }
         switch rawValue {
         case "feedback": return .general
+        // The old Settings window's App modes section (#57) stored this.
+        case "appModes": return .appModes
         default: return initial
         }
     }

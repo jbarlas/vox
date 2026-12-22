@@ -35,7 +35,11 @@ real glass on screen after installing. `--check-window-presence` drives the
 real `VoxWindowController` (window never ordered in) through open/close
 cycles with a recording `ActivationHost` and fails on a wrong
 activation-policy call or a lost window frame; the rules themselves are
-`WindowPresence` in VoxKit, unit-tested. The accessibility tree of an
+`WindowPresence` in VoxKit, unit-tested. On the last close it never
+activates a remembered app (it may be stale or quit); it yields activation
+and lets macOS pick. Each window pane lives in `Sources/VoxApp/Panes/` (or
+`Insights/` for History, Insights and Privacy & data); `VoxWindowView` is
+only the sidebar and the section switch. The accessibility tree of an
 offscreen SwiftUI view is empty, so VoiceOver labels can't be checked there.
 
 ## Things that will bite you

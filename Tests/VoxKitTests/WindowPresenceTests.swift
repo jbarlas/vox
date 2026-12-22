@@ -3,10 +3,6 @@ import XCTest
 @testable import VoxKit
 
 final class WindowPresenceTests: XCTestCase {
-    let own: Int32 = 100
-    let finder: Int32 = 200
-    let mail: Int32 = 300
-
     func testStartsMenuBarOnly() {
         let presence = WindowPresence()
         XCTAssertEqual(presence.policy, .accessory)
@@ -15,56 +11,63 @@ final class WindowPresenceTests: XCTestCase {
 
     func testOpeningBecomesRegularThenActivates() {
         var presence = WindowPresence()
-        XCTAssertEqual(presence.show("main", frontmost: finder, ownPID: own), [.setPolicy(.regular), .activateSelf])
+        XCTAssertEqual(presence.show("main"), [.setPolicy(.regular), .activateSelf])
         XCTAssertEqual(presence.policy, .regular)
-        XCTAssertEqual(presence.returnTo, finder)
     }
 
     func testReopeningAnOpenWindowOnlyActivates() {
         var presence = WindowPresence()
-        _ = presence.show("main", frontmost: finder, ownPID: own)
-        XCTAssertEqual(presence.show("main", frontmost: own, ownPID: own), [.activateSelf])
-        // Vox itself in front doesn't replace where focus goes back to.
-        XCTAssertEqual(presence.returnTo, finder)
+        _ = presence.show("main")
+        XCTAssertEqual(presence.show("main"), [.activateSelf])
     }
 
-    func testClosingTheLastWindowGoesBackToMenuBarAndReturnsFocus() {
+    func testClosingTheLastWindowWhileActiveYieldsToTheSystem() {
         var presence = WindowPresence()
-        _ = presence.show("main", frontmost: mail, ownPID: own)
+        _ = presence.show("main")
         XCTAssertEqual(
             presence.closed("main", isActive: true),
-            [.closeAuxiliaryWindows, .setPolicy(.accessory), .activate(pid: mail)]
+            [.closeAuxiliaryWindows, .setPolicy(.accessory), .yieldActivation]
         )
         XCTAssertEqual(presence.policy, .accessory)
-        XCTAssertNil(presence.returnTo)
+    }
+
+    /// Opened from Safari, Cmd-Tab to Terminal and back, Cmd-W: the closing
+    /// rule doesn't know or care where the window was opened from, so it
+    /// can't raise Safari over Terminal. Same when the window was opened
+    /// while Vox itself was in front, or the app it came from has quit:
+    /// nothing is remembered, so nothing stale is activated, and Vox still
+    /// stops being active.
+    func testClosingNeverActivatesAnAppRememberedFromOpening() {
+        for _ in 0..<3 {
+            var presence = WindowPresence()
+            _ = presence.show("main")
+            _ = presence.show("main")  // switched back via Cmd-Tab / Dock
+            let actions = presence.closed("main", isActive: true)
+            XCTAssertEqual(actions.last, .yieldActivation)
+            XCTAssertFalse(actions.contains(.activateSelf))
+        }
     }
 
     func testClosingWhileAnotherAppIsActiveLeavesFocusAlone() {
         var presence = WindowPresence()
-        _ = presence.show("main", frontmost: mail, ownPID: own)
+        _ = presence.show("main")
         XCTAssertEqual(presence.closed("main", isActive: false), [.closeAuxiliaryWindows, .setPolicy(.accessory)])
-    }
-
-    func testNoFocusHandBackWhenOpenedFromVoxItself() {
-        var presence = WindowPresence()
-        _ = presence.show("main", frontmost: own, ownPID: own)
-        XCTAssertEqual(presence.closed("main", isActive: true), [.closeAuxiliaryWindows, .setPolicy(.accessory)])
     }
 
     func testStaysRegularUntilEveryWindowCloses() {
         var presence = WindowPresence()
-        _ = presence.show("main", frontmost: finder, ownPID: own)
-        XCTAssertEqual(presence.show("sheet", frontmost: own, ownPID: own), [.activateSelf])
+        _ = presence.show("main")
+        XCTAssertEqual(presence.show("sheet"), [.activateSelf])
         XCTAssertEqual(presence.closed("main", isActive: true), [])
         XCTAssertEqual(presence.policy, .regular)
-        XCTAssertEqual(presence.closed("sheet", isActive: true).first, .closeAuxiliaryWindows)
+        XCTAssertEqual(presence.closed("sheet", isActive: true), [.closeAuxiliaryWindows, .setPolicy(.accessory), .yieldActivation])
         XCTAssertEqual(presence.policy, .accessory)
     }
 
     func testClosingAnUnknownOrAlreadyClosedWindowDoesNothing() {
         var presence = WindowPresence()
         XCTAssertEqual(presence.closed("main", isActive: true), [])
-        _ = presence.show("main", frontmost: finder, ownPID: own)
+        _ = presence.show("main")
         _ = presence.closed("main", isActive: true)
         XCTAssertEqual(presence.closed("main", isActive: true), [])
         XCTAssertEqual(presence.policy, .accessory)
@@ -72,9 +75,9 @@ final class WindowPresenceTests: XCTestCase {
 
     func testOpenCloseOpenCycles() {
         var presence = WindowPresence()
-        for frontmost in [finder, mail, finder] {
-            XCTAssertEqual(presence.show("main", frontmost: frontmost, ownPID: own), [.setPolicy(.regular), .activateSelf])
-            XCTAssertEqual(presence.closed("main", isActive: true).last, .activate(pid: frontmost))
+        for _ in 0..<3 {
+            XCTAssertEqual(presence.show("main"), [.setPolicy(.regular), .activateSelf])
+            XCTAssertEqual(presence.closed("main", isActive: true).last, .yieldActivation)
         }
     }
 }

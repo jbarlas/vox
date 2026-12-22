@@ -140,11 +140,14 @@ and re-add Vox in Accessibility if necessary).
 recording, and transcribing; the popover has start/stop, a level meter, the mode
 picker, today's numbers, the last transcript, and **Open Vox**, **History…**,
 **Insights…** and **Settings…**. The Vox window has a sidebar in three groups:
-*Activity* (History, Insights), *Writing* (Vocabulary, Modes, App modes —
-coming soon — and Snippets, marked Soon) and *Settings* (General, LLM,
+*Activity* (History, Insights), *Writing* (Vocabulary, Modes, and App modes and
+Snippets, both marked Soon) and *Settings* (General, LLM,
 Output, Privacy & data). While the window is open Vox shows in the Dock and
 the app switcher, with its own menu bar (⌘, opens Settings, ⌘W closes the
-window); closing it goes back to menu bar only. On macOS 26 and later the
+window); closing it goes back to menu bar only and hands focus to the next
+app. **⌘Q there quits Vox itself** (hotkey and menu bar item included, after
+any dictation in progress finishes), as in any app; use ⌘W to just close
+the window. On macOS 26 and later the
 window and popover use Liquid Glass (a floating glass sidebar, glass cards
 and buttons); on macOS 13–15 they use a translucent fallback of the same
 layout. Modes
@@ -200,9 +203,10 @@ the list never creates a category. Sessions analysed before categories existed,
 or in a category you removed, are sorted by keyword rules over their stored
 topic and summary. "Re-categorise with the LLM" (`vox stats analyze
 --recategorize`) asks the model using only that topic and summary, never the
-transcript. "Re-analyze the 25 latest" (Privacy & data) reruns the full
-pass over your 25 most recent sessions, whatever History is filtered to,
-while they are still in session history. "Export JSON…" there asks which
+transcript. "Re-analyze listed" (Privacy & data, with LLM analysis on)
+reruns the full pass over up to 25 of the sessions History lists for its
+range, search, category and app (the card spells that scope out), while
+they are still in session history. "Export JSON…" there asks which
 range to export.
 
 **History** is a history of what you dictated (narrow it by range, search,

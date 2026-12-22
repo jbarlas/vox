@@ -2,12 +2,14 @@ import SwiftUI
 import VoxKit
 
 /// Vox window › History: the feed of what you dictated, with search, a
-/// range and a category filter. Read-only apart from per-row actions;
+/// range, a category and an app filter. Read-only apart from per-row actions;
 /// export, re-analyze and deletion live in Privacy & data.
 struct HistoryPane: View {
     @ObservedObject var model: InsightsModel
     /// Width of the feed column, measured, for the rows' layout.
     @State private var contentWidth: CGFloat = 640
+    /// Rows drawn; "Show more" adds a page, up to what the model holds.
+    @State private var shown = RecentSessionsCard.shown
 
     var body: some View {
         ScrollView {
@@ -24,12 +26,15 @@ struct HistoryPane: View {
                     categoryMenu
                     appMenu
                     Spacer(minLength: 8)
-                    Text(InsightsFormat.count(model.recent.count, "dictation"))
+                    Text(InsightsFormat.count(model.listedCount, "dictation"))
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
                 }
-                RecentSessionsCard(model: model, width: contentWidth, showsHeader: false)
+                RecentSessionsCard(
+                    model: model, width: contentWidth, shown: shown,
+                    showsMore: true, onShowMore: { shown += RecentSessionsCard.shown }, showsHeader: false
+                )
             }
             .background(GeometryReader { geometry in
                 Color.clear

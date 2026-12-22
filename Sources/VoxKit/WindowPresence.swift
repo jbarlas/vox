@@ -7,8 +7,12 @@
 /// encodes:
 /// - Switching to `.regular` doesn't show the menu bar until Vox is
 ///   activated *after* the switch, so every show ends in `.activateSelf`.
-/// - Switching back to `.accessory` can leave Vox active with no menu bar,
-///   so focus is handed back to the app that was in front before.
+/// - Switching back to `.accessory` can leave Vox active with no window and
+///   no menu bar, where the next hotkey paste would land nowhere. So Vox
+///   gives activation up (`.yieldActivation`) and lets the window server pick
+///   the next app, as it would after closing any app's last window. It never
+///   names an app to activate: one remembered from when the window opened
+///   can have been switched away from (Cmd-Tab) or quit since.
 /// - A panel opened from the window (About) would outlive the Dock icon, so
 ///   closing the last window closes it too.
 public struct WindowPresence: Equatable, Sendable {
@@ -21,8 +25,8 @@ public struct WindowPresence: Equatable, Sendable {
         case setPolicy(Policy)
         /// Bring Vox (and its menu bar) to the front.
         case activateSelf
-        /// Hand focus back to this process.
-        case activate(pid: Int32)
+        /// Stop being the active app and let macOS activate the next one.
+        case yieldActivation
         /// Close auxiliary panels (About) that belong to the open window.
         case closeAuxiliaryWindows
     }
@@ -30,15 +34,11 @@ public struct WindowPresence: Equatable, Sendable {
     public private(set) var policy: Policy = .accessory
     /// Identifiers of the windows that keep Vox regular.
     public private(set) var openWindows: Set<String> = []
-    /// The app that was in front before Vox's window came up.
-    public private(set) var returnTo: Int32?
 
     public init() {}
 
-    /// A window is about to be shown. `frontmost` is the frontmost app's
-    /// process ID right now.
-    public mutating func show(_ window: String, frontmost: Int32?, ownPID: Int32) -> [Action] {
-        if let frontmost, frontmost != ownPID { returnTo = frontmost }
+    /// A window is about to be shown.
+    public mutating func show(_ window: String) -> [Action] {
         openWindows.insert(window)
         var actions: [Action] = []
         if policy != .regular {
@@ -59,8 +59,7 @@ public struct WindowPresence: Equatable, Sendable {
             policy = .accessory
             actions.append(.setPolicy(.accessory))
         }
-        if isActive, let returnTo { actions.append(.activate(pid: returnTo)) }
-        returnTo = nil
+        if isActive { actions.append(.yieldActivation) }
         return actions
     }
 }

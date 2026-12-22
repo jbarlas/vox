@@ -6,10 +6,14 @@ import VoxKit
 /// history, Insights collection, the optional LLM analysis and its
 /// categories, per-app rules, retention — and the actions on that data
 /// (export, re-analyze, delete). The History feed and Insights stay
-/// read-only.
+/// read-only. Every config change here goes through
+/// `InsightsModel.updateConfig`/`updateSettings` (one save path, one place a
+/// failure shows); `state` is read for session history and its actions.
 struct PrivacyPane: View {
     @ObservedObject var state: AppState
     @ObservedObject var model: InsightsModel
+    /// Opens History, where Re-analyze's scope is set.
+    var showHistory: () -> Void = {}
 
     @State private var overrideBaseURL = ""
     @State private var overrideModel = ""
@@ -77,8 +81,8 @@ struct PrivacyPane: View {
     private var yourData: some View {
         SettingsCard("Your Insights data") {
             HStack(spacing: 8) {
-                // Each action carries its own scope; none inherits a range,
-                // search or filter set on another pane.
+                // Export asks for its range; Re-analyze works on what History
+                // lists, and says so below.
                 Menu {
                     ForEach([InsightsRange.today, .week, .month, .all]) { range in
                         Button(range.title) { model.exportJSON(range: range) }
@@ -92,11 +96,18 @@ struct PrivacyPane: View {
                 if model.isAnalyzing {
                     ProgressView().controlSize(.small)
                     Button("Stop") { model.cancelAnalysis() }
-                } else if settings.analysisEnabled || model.report.analysis.analyzed > 0 {
-                    Button { model.reanalyzeRecent() } label: {
-                        Label("Re-analyze the 25 latest", systemImage: "arrow.clockwise")
+                } else {
+                    Button { model.reanalyzeListed() } label: {
+                        Label("Re-analyze listed", systemImage: "arrow.clockwise")
                     }
-                    .help("Runs the LLM pass again over your 25 most recent sessions, whatever History is filtered to.")
+                    // Manual runs bypass the analysis switch, so the button
+                    // is off while that switch is: it never sends text then.
+                    .disabled(!settings.analysisEnabled || model.recent.isEmpty)
+                    .help(
+                        settings.analysisEnabled
+                            ? "Runs the LLM pass again over up to 25 of the sessions History lists."
+                            : "Turn on LLM analysis below to re-analyze sessions."
+                    )
                     if model.uncategorized > 0, settings.analysisEnabled {
                         Button { model.recategorize() } label: {
                             Label("Re-categorise with the LLM", systemImage: "tag")
@@ -113,6 +124,15 @@ struct PrivacyPane: View {
             .voxGlassButton()
             .controlSize(.small)
             Text(dataLine).font(.caption).foregroundStyle(.secondary)
+            if settings.analysisEnabled {
+                HStack(spacing: 4) {
+                    Text("Re-analyze runs on up to 25 sessions History lists: \(model.historyScope).")
+                    Button("Change in History") { showHistory() }
+                        .buttonStyle(.link)
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
             if let message = model.statusMessage {
                 Text(message).font(.caption).foregroundStyle(.secondary)
             }
@@ -398,21 +418,21 @@ struct PrivacyPane: View {
     private var historyBinding: Binding<Bool> {
         Binding(
             get: { state.config.output.keepSessionHistory },
-            set: { newValue in state.save { $0.output.keepSessionHistory = newValue } }
+            set: { newValue in model.updateConfig { $0.output.keepSessionHistory = newValue } }
         )
     }
 
     private var sessionHistoryLimitBinding: Binding<Int> {
         Binding(
             get: { state.config.output.sessionHistoryLimit ?? 50 },
-            set: { newValue in state.save { $0.output.sessionHistoryLimit = newValue } }
+            set: { newValue in model.updateConfig { $0.output.sessionHistoryLimit = newValue } }
         )
     }
 
     private var sessionHistoryUnlimitedBinding: Binding<Bool> {
         Binding(
             get: { state.config.output.sessionHistoryLimit == nil },
-            set: { unlimited in state.save { $0.output.sessionHistoryLimit = unlimited ? nil : 50 } }
+            set: { unlimited in model.updateConfig { $0.output.sessionHistoryLimit = unlimited ? nil : 50 } }
         )
     }
 }

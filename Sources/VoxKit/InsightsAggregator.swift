@@ -235,12 +235,6 @@ public enum InsightsAggregator {
         return totals
     }
 
-    /// The IDs of the `limit` most recent sessions, newest first, whatever
-    /// any range, search or filter shows.
-    public static func mostRecent(_ rows: [InsightsRow], limit: Int) -> [UUID] {
-        Array(rows.sorted { $0.startedAt > $1.startedAt }.prefix(max(0, limit)).map(\.id))
-    }
-
     public static func rows(
         _ rows: [InsightsRow],
         in range: InsightsRange,

@@ -43,6 +43,10 @@ final class InsightsModel: ObservableObject {
     @Published private(set) var report: InsightsReport
     @Published private(set) var todayReport: InsightsReport
     @Published private(set) var recent: [InsightsSessionItem] = []
+    /// How many sessions match History's range, search and filters; `recent`
+    /// holds at most `recentLimit` of them.
+    @Published private(set) var listedCount = 0
+    static let recentLimit = 200
     /// The WPM chart for the selected range.
     @Published private(set) var chart = InsightsChartSeries.empty
     /// Sessions in the range with no app: recorded before app tracking
@@ -214,6 +218,7 @@ final class InsightsModel: ObservableObject {
                 self.report = computed.report
                 self.todayReport = computed.today
                 self.recent = computed.recent
+                self.listedCount = computed.listedCount
                 self.chart = computed.chart
                 self.appless = computed.appless
                 self.knownApps = computed.apps
@@ -225,6 +230,7 @@ final class InsightsModel: ObservableObject {
         var report: InsightsReport
         var today: InsightsReport
         var recent: [InsightsSessionItem]
+        var listedCount: Int
         var chart: InsightsChartSeries
         var appless: InsightsAppCoverage
         var apps: [AppRef]
@@ -251,7 +257,7 @@ final class InsightsModel: ObservableObject {
         let listed = app == nil ? inRange : InsightsAggregator.rows(rows, in: range, now: now, calendar: calendar, bundleID: app)
         let recent = InsightsAggregator.recent(
             listed, analyses: analyses, matching: query, categories: settings.categoryList, inCategory: category,
-            history: history, config: settings, historyEnabled: keepsHistory, limit: 200
+            history: history, config: settings, historyEnabled: keepsHistory
         )
         var seen = Set<String>()
         let apps = rows.reversed().compactMap { row -> AppRef? in
@@ -259,7 +265,7 @@ final class InsightsModel: ObservableObject {
             return app
         }
         return Computed(
-            report: report, today: today, recent: recent,
+            report: report, today: today, recent: Array(recent.prefix(recentLimit)), listedCount: recent.count,
             chart: InsightsAggregator.wpmSeries(rows, range: range, now: now, calendar: calendar),
             appless: InsightsAppCoverage(inRange),
             apps: apps
@@ -283,16 +289,24 @@ final class InsightsModel: ObservableObject {
 
     // MARK: Settings
 
+    /// The one way Privacy & data writes config (Insights settings, session
+    /// history, and anything else it holds): saved through `AppState.save`,
+    /// with a failure shown in the pane's status line.
+    @discardableResult
+    func updateConfig(_ mutate: @escaping (inout VoxConfig) -> Void) -> String? {
+        let error = saveConfig(mutate)
+        if let error { statusMessage = error }
+        return error
+    }
+
     @discardableResult
     func updateSettings(_ mutate: @escaping (inout InsightsConfig) -> Void) -> String? {
-        let error = saveConfig { config in
+        updateConfig { config in
             var insights = config.insights ?? InsightsConfig()
             mutate(&insights)
             if let override = insights.analysisLLM, override.isEmpty { insights.analysisLLM = nil }
             config.insights = insights
         }
-        if let error { statusMessage = error }
-        return error
     }
 
     func setExclusion(_ exclusion: AppExclusion) {
@@ -341,10 +355,25 @@ final class InsightsModel: ObservableObject {
         startAnalysis(ids: nil, limit: nil, manual: true)
     }
 
-    /// Re-runs the pass over the most recent sessions overall — whatever
-    /// History happens to be filtered to (Privacy & data's button).
-    func reanalyzeRecent(limit: Int = 25) {
-        startAnalysis(ids: InsightsAggregator.mostRecent(rows, limit: limit), limit: nil, manual: true)
+    /// Re-runs the pass over the sessions History lists (its range, search
+    /// and filters), newest first, so one category or app can be re-run.
+    /// Privacy & data shows that scope next to the button (`historyScope`).
+    func reanalyzeListed(limit: Int = 25) {
+        let ids = recent.prefix(limit).map(\.id)
+        startAnalysis(ids: Array(ids), limit: nil, manual: true)
+    }
+
+    /// What History lists now, in words ("Month · Mail · search “boiler”"),
+    /// for actions on another pane that work on that list.
+    var historyScope: String {
+        var parts = [range.title]
+        if let category = categoryFilter { parts.append(category) }
+        if let id = appFilter {
+            parts.append(knownApps.first { $0.bundleID?.caseInsensitiveCompare(id) == .orderedSame }?.name ?? id)
+        }
+        let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !query.isEmpty { parts.append("search “\(query)”") }
+        return parts.joined(separator: " · ")
     }
 
     func cancelAnalysis() {

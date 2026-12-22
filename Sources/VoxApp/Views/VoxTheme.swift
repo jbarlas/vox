@@ -234,6 +234,8 @@ struct VoxSwitchStyle: ToggleStyle {
 
 /// Capsule pills for a small fixed choice (a range, a tab).
 struct PillPicker<Value: Hashable>: View {
+    /// What VoiceOver calls the group ("Range"), read before each pill.
+    let label: String
     let items: [(value: Value, title: String)]
     @Binding var selection: Value
     @Environment(\.colorScheme) private var scheme
@@ -260,6 +262,8 @@ struct PillPicker<Value: Hashable>: View {
         .padding(3)
         .background(Capsule().fill(Color.primary.opacity(scheme == .dark ? 0.08 : 0.05)))
         .fixedSize()
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(label)
     }
 
     @ViewBuilder
@@ -325,5 +329,12 @@ struct ComingSoonPane: View {
             .frame(maxWidth: .infinity)
             .voxCard()
         }
+    }
+}
+
+extension TextField {
+    /// A rounded field of a settings row's usual width.
+    func fieldStyle() -> some View {
+        labelsHidden().textFieldStyle(.roundedBorder).frame(width: 300)
     }
 }
