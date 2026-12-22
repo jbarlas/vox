@@ -174,7 +174,7 @@ overlay and each sound are configurable in Settings → Feedback, or under
 **Insights.** Settings → Insights shows words dictated, speaking speed (WPM,
 compared with an average typing speed of 40 WPM, or your own: enter it or take
 the quick typing test), filler words, your daily streak, a 30-day WPM chart,
-the apps you dictate into, and a searchable list of recent sessions. The
+the apps you dictate into, and your recent sessions. The
 popover has a compact "Today" card with an "Open Insights…" link. Stats rows
 (`insights.jsonl`) hold counts and the frontmost app only, never transcript
 text, and are kept forever unless you pick a retention period. Optional, off by
@@ -192,11 +192,24 @@ the list never creates a category. Sessions analysed before categories existed,
 or in a category you removed, are sorted by keyword rules over their stored
 topic and summary. "Re-categorise with the LLM" (`vox stats analyze
 --recategorize`) asks the model using only that topic and summary, never the
-transcript. The ✓ on each row opens a check: mark the category, topic and
-summary right or wrong, or move the session to another category. `vox stats`
-reports these marks and how often the keyword rules agree with the LLM's
-category. "Re-analyze listed" reruns the full pass over historic sessions still
-in history. Insights → Privacy & data also has
+transcript. "Re-analyze listed" reruns the full pass over historic sessions
+still in history.
+
+**Recent sessions** is a history of what you dictated, read from session
+history on this Mac, grouped by day. Each row leads with the text that was
+pasted or copied, then the time, app, mode and category. Hover a row for
+**Copy**; click it to expand the full text. When a mode changed the text, a
+**Pasted text | Original transcript** switch shows whisper's raw transcript,
+each with its own Copy. If the mode failed, the row says so and that the
+original was delivered. Search covers both texts as well as summaries, apps and
+categories; a match only in the original shows an excerpt of it, and the row
+opens on that tab.
+Sessions whose text isn't in session history (an app set to "Don't keep in
+session history", history turned off, or cleared or past its limit) say
+"Text not kept" and the likely reason. The expanded row's **Move to category…** fixes your stats; when the
+LLM had chosen the category, `vox stats` counts the move as the model's miss,
+next to how often the keyword rules agree with the LLM's category. Insights →
+Privacy & data also has
 per-app rules ("Exclude from Insights", "Don't keep in session history"), the
 retention setting, and "Delete all…", which removes the Insights files but
 not session history.
@@ -546,8 +559,8 @@ In the app, Settings → Output → History has the same controls plus "View
 session data" (opens the file) and "Clear history now".
 
 Insights keeps its own files next to it: `insights.jsonl` (one row of counts
-per dictation, no text) and `insights-analysis.jsonl` (LLM topics, summaries
-and your ✓/✗ marks). On first run it backfills stats from `sessions.json`
+per dictation, no text) and `insights-analysis.jsonl` (LLM categories, topics,
+summaries, and the categories you moved by hand). On first run it backfills stats from `sessions.json`
 (with no app). The LLM pass reads transcripts from session history, so an
 entry already removed from history is skipped. Settings live under
 `insights.*` (`vox config list`).

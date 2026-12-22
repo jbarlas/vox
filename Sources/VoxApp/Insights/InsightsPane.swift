@@ -32,9 +32,6 @@ struct InsightsDashboard: View {
     static let fourAcrossWidth: CGFloat = 560
     /// Apps and Topics side by side from here; stacked below.
     static let twoColumnWidth: CGFloat = 500
-    /// Recent sessions rows show the summary from here; narrower, only the
-    /// category and topic (the summary is in the ✓ popover).
-    static let summaryWidth: CGFloat = 620
 
     var body: some View {
         // The scroll view runs edge to edge (Settings adds no padding around
@@ -317,18 +314,10 @@ struct InsightsDashboard: View {
 
     private var accuracyLine: String? {
         let status = report.analysis
-        var parts: [String] = []
-        if let accuracy = status.categoryAccuracy {
-            parts.append("categories \(status.categoryCorrect)/\(status.categoryMarked) (\(InsightsFormat.percent(accuracy)))")
-        }
-        if let accuracy = status.topicAccuracy {
-            parts.append("topics \(status.topicCorrect)/\(status.topicMarked) (\(InsightsFormat.percent(accuracy)))")
-        }
-        if let accuracy = status.summaryAccuracy {
-            parts.append("summaries \(status.summaryCorrect)/\(status.summaryMarked) (\(InsightsFormat.percent(accuracy)))")
-        }
         var lines: [String] = []
-        if !parts.isEmpty { lines.append("Spot-check: " + parts.joined(separator: ", ") + " marked correct") }
+        if let missRate = status.categoryMissRate, status.categoryMoved > 0 {
+            lines.append("You moved \(status.categoryMoved) of \(status.modelCategorized) sessions the LLM categorised (\(InsightsFormat.percent(missRate)))")
+        }
         if let agreement = status.categoryAgreement {
             lines.append("Keyword rules agree with the LLM's category on \(status.categoryAgreed)/\(status.categoryCompared) (\(InsightsFormat.percent(agreement)))")
         }
@@ -337,59 +326,8 @@ struct InsightsDashboard: View {
 
     // MARK: Recent sessions
 
-    /// Topic/summary column and ✓/✗ only matter once there is analysis.
-    private var showsAnalysis: Bool {
-        model.settings.analysisEnabled || model.recent.contains { $0.analysis?.status == .analyzed }
-    }
-
     private var recentCard: some View {
-        InsightsCard {
-            HStack(spacing: 12) {
-                Text("Recent sessions").font(.headline).lineLimit(1).fixedSize()
-                Spacer(minLength: 0)
-                if let filter = model.categoryFilter {
-                    FilterChip(label: filter) { model.categoryFilter = nil }
-                }
-                TextField(showsAnalysis ? "Search apps, categories, topics" : "Search apps", text: $model.searchQuery)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(minWidth: 120, maxWidth: 220)
-                    .onChange(of: model.searchQuery) { _ in model.searchChanged() }
-            }
-            if showsAnalysis {
-                Text("Each session gets a category from your list, a specific topic and a one-line summary, so past dictations can be scanned and searched without keeping the transcript here. Use ✓ on a row to check the model's work.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if model.recent.isEmpty {
-                Text(model.searchQuery.isEmpty && model.categoryFilter == nil ? "No dictations in this range." : "No matches.")
-                    .foregroundStyle(.secondary)
-                    .padding(.vertical, 8)
-            } else {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(model.recent.prefix(50)) { item in
-                        RecentSessionRow(
-                            item: item, model: model, showsAnalysis: showsAnalysis,
-                            showsSummary: contentWidth >= Self.summaryWidth
-                        )
-                        Divider()
-                    }
-                }
-            }
-            if showsAnalysis {
-                HStack {
-                    if model.isAnalyzing {
-                        ProgressView().controlSize(.small)
-                        Button("Stop") { model.cancelAnalysis() }
-                    } else {
-                        Button("Re-analyze listed") { model.reanalyzeListed() }
-                            .help("Runs the LLM pass again over up to 25 of the sessions listed, so you can spot-check the results.")
-                    }
-                    Spacer()
-                }
-                .font(.caption)
-            }
-        }
+        RecentSessionsCard(model: model, width: contentWidth)
     }
 
     private var footer: some View {
@@ -407,7 +345,7 @@ struct InsightsDashboard: View {
     }
 
     private var footerNote: some View {
-        Label("Stored only on this Mac · no transcript text in stats", systemImage: "lock.fill")
+        Label("Stored only on this Mac · stats keep no text; Recent sessions reads session history", systemImage: "lock.fill")
             .font(.caption)
             .foregroundStyle(.secondary)
             .lineLimit(1)
@@ -499,127 +437,6 @@ private struct WPMChart: View {
     }
 }
 
-private struct RecentSessionRow: View {
-    let item: InsightsSessionItem
-    @ObservedObject var model: InsightsModel
-    let showsAnalysis: Bool
-    var showsSummary = true
-
-    /// One line: time · words · WPM · app · topic and summary.
-    var body: some View {
-        HStack(spacing: 12) {
-            Text(InsightsFormat.time(item.row.startedAt))
-                .monospacedDigit()
-                .lineLimit(1)
-                .frame(width: 136, alignment: .leading)
-            Text(InsightsFormat.count(item.row.words ?? 0, "word"))
-                .monospacedDigit()
-                .lineLimit(1)
-                .frame(width: 72, alignment: .trailing)
-            Text(item.wpm.map { "\(Int($0.rounded())) WPM" } ?? "–")
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .frame(width: 64, alignment: .trailing)
-            Text(appLabel)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .frame(minWidth: 40, maxWidth: showsAnalysis ? 110 : .infinity, alignment: .leading)
-            if showsAnalysis {
-                analysisContent.frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                    .layoutPriority(1)
-            }
-        }
-        .font(.callout)
-        .padding(.vertical, 5)
-    }
-
-    private var appLabel: String {
-        if let name = item.row.app?.name { return name }
-        switch item.row.source {
-        case .popover?: return "Popover"
-        case .cli?: return "Command line"
-        default: return ""
-        }
-    }
-
-    @ViewBuilder
-    private var analysisContent: some View {
-        switch item.analysis?.status {
-        case .analyzed?:
-            HStack(spacing: 6) {
-                if let category = item.category {
-                    CategoryChip(name: category, byHand: item.analysis?.categorySource == .user)
-                        .layoutPriority(2)
-                }
-                if let topic = item.analysis?.topic, !topic.isEmpty {
-                    // The topic wins space over the summary, which is in
-                    // the tooltip and the ✓ popover anyway.
-                    Text(topic).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                        .layoutPriority(1)
-                }
-                if showsSummary, let summary = item.analysis?.summary {
-                    Text(summary).lineLimit(1).truncationMode(.tail).help(summary)
-                }
-                Spacer(minLength: 0)
-                SpotCheckButton(item: item, model: model)
-                    .frame(width: 18, alignment: .trailing)
-                    .layoutPriority(3)
-            }
-        case .failed?:
-            Text("Analysis failed").font(.caption).foregroundStyle(.secondary)
-                .help(item.analysis?.error ?? "unknown error")
-        case .skipped?:
-            Text("Not analyzed: no longer in history").font(.caption).foregroundStyle(.secondary).lineLimit(1)
-        case .retry?, nil:
-            Text(model.settings.analysisEnabled ? "Not analyzed yet" : "").font(.caption).foregroundStyle(.secondary)
-        }
-    }
-}
-
-/// The high-level category, tinted, with a pencil when set by hand.
-private struct CategoryChip: View {
-    let name: String
-    var byHand = false
-
-    var body: some View {
-        HStack(spacing: 3) {
-            Text(name)
-            if byHand { Image(systemName: "pencil").imageScale(.small) }
-        }
-        .font(.caption)
-        .lineLimit(1)
-        .padding(.horizontal, 6)
-        .padding(.vertical, 2)
-        .background(Capsule().fill(Color.accentColor.opacity(0.15)))
-        .fixedSize(horizontal: false, vertical: true)
-        .help(name)
-    }
-}
-
-private struct FilterChip: View {
-    let label: String
-    let clear: () -> Void
-
-    var body: some View {
-        Button(action: clear) {
-            HStack(spacing: 4) {
-                Text(label).lineLimit(1)
-                Image(systemName: "xmark.circle.fill")
-            }
-            .font(.caption)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(Capsule().fill(Color.accentColor.opacity(0.15)))
-        }
-        .buttonStyle(.plain)
-        .help("Show every category")
-        .fixedSize()
-    }
-}
-
-/// One category in Top categories. Clicking it shows the specific topics
-/// under it, and a link that narrows Recent sessions to it.
 private struct CategoryRow: View {
     let category: InsightsCategoryCount
     let fraction: Double
@@ -665,71 +482,6 @@ private struct CategoryRow: View {
 
 /// ✓ in a row: a popover to mark the category, topic and summary right or
 /// wrong, or move the session to another category.
-private struct SpotCheckButton: View {
-    let item: InsightsSessionItem
-    @ObservedObject var model: InsightsModel
-    @State private var open = false
-
-    private var analysis: AnalysisRecord? { item.analysis }
-    private var anyMarked: Bool {
-        analysis?.categoryVerdict != nil || analysis?.topicVerdict != nil || analysis?.summaryVerdict != nil
-    }
-
-    var body: some View {
-        Button { open.toggle() } label: {
-            Image(systemName: anyMarked ? "checkmark.circle.fill" : "checkmark.circle")
-                .foregroundStyle(anyMarked ? Color.accentColor : Color.secondary)
-        }
-        .buttonStyle(.plain)
-        .help("Check the category, topic and summary")
-        .popover(isPresented: $open, arrowEdge: .trailing) {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Is this right?").font(.headline)
-                Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
-                    GridRow {
-                        Text("Category").foregroundStyle(.secondary)
-                        Menu(item.category ?? "–") {
-                            ForEach(model.settings.categoryList, id: \.self) { name in
-                                Button(name) { model.setCategory(item.id, to: name) }
-                            }
-                        }
-                        .menuStyle(.borderlessButton)
-                        .fixedSize()
-                        .help("Move this session to another category")
-                        if analysis?.categorySource == .user {
-                            Text("set by you").font(.caption).foregroundStyle(.secondary)
-                        } else {
-                            VerdictButtons(verdict: categoryVerdict, label: "category") { model.mark(item.id, category: .some($0)) }
-                        }
-                    }
-                    GridRow {
-                        Text("Topic").foregroundStyle(.secondary)
-                        Text(analysis?.topic ?? "–").lineLimit(1)
-                        VerdictButtons(verdict: analysis?.topicVerdict, label: "topic") { model.mark(item.id, topic: .some($0)) }
-                    }
-                    GridRow {
-                        Text("Summary").foregroundStyle(.secondary)
-                        Text(analysis?.summary ?? "–").frame(maxWidth: 260, alignment: .leading)
-                            .fixedSize(horizontal: false, vertical: true)
-                        VerdictButtons(verdict: analysis?.summaryVerdict, label: "summary") { model.mark(item.id, summary: .some($0)) }
-                    }
-                }
-                Text("Marks feed the spot-check accuracy under Top categories.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            .padding(14)
-        }
-    }
-
-    /// A category mark only shows while the session is still in the category
-    /// it was given to.
-    private var categoryVerdict: Bool? {
-        guard let verdict = analysis?.categoryVerdict else { return nil }
-        if let judged = analysis?.categoryJudged, judged != item.category { return nil }
-        return verdict
-    }
-}
-
 /// Lays chips out left to right, wrapping onto new lines.
 struct FlowLayout: Layout {
     var spacing: CGFloat = 4
@@ -766,31 +518,6 @@ struct FlowLayout: Layout {
         }
     }
 }
-
-/// ✓ / ✗ marks for the spot-check eval. Clicking the active mark clears it.
-private struct VerdictButtons: View {
-    let verdict: Bool?
-    let label: String
-    let set: (Bool?) -> Void
-
-    var body: some View {
-        HStack(spacing: 2) {
-            Button { set(verdict == true ? nil : true) } label: {
-                Image(systemName: verdict == true ? "checkmark.circle.fill" : "checkmark.circle")
-                    .foregroundStyle(verdict == true ? Color.green : Color.secondary)
-            }
-            .help("Mark the \(label) correct")
-            Button { set(verdict == false ? nil : false) } label: {
-                Image(systemName: verdict == false ? "xmark.circle.fill" : "xmark.circle")
-                    .foregroundStyle(verdict == false ? Color.red : Color.secondary)
-            }
-            .help("Mark the \(label) wrong")
-        }
-        .buttonStyle(.plain)
-    }
-}
-
-// MARK: - Building blocks
 
 struct InsightsCard<Content: View>: View {
     @ViewBuilder let content: Content
@@ -865,6 +592,32 @@ enum InsightsFormat {
 
     static func percent(_ fraction: Double) -> String {
         "\(Int((fraction * 100).rounded()))%"
+    }
+
+    /// "11:16 PM".
+    static func clock(_ date: Date) -> String {
+        date.formatted(date: .omitted, time: .shortened)
+    }
+
+    /// Recent sessions' day headers: "Today", "Yesterday", "Dec 18".
+    static func dayHeader(_ date: Date, calendar: Calendar = .current) -> String {
+        if calendar.isDateInToday(date) { return "Today" }
+        if calendar.isDateInYesterday(date) { return "Yesterday" }
+        let sameYear = calendar.component(.year, from: date) == calendar.component(.year, from: Date())
+        return sameYear
+            ? date.formatted(.dateTime.weekday(.wide).month(.abbreviated).day())
+            : date.formatted(.dateTime.month(.abbreviated).day().year())
+    }
+
+    /// Paragraphs and list items on one line, for a two-line preview.
+    static func oneLine(_ text: String) -> String {
+        text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
+    /// "smooth" → "Smooth".
+    static func modeName(_ mode: String) -> String {
+        mode.prefix(1).uppercased() + mode.dropFirst()
     }
 
     /// One line: "11:16 PM" today, "Yesterday 11:16 PM", "Dec 18, 11:16 PM".

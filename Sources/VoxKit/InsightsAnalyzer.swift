@@ -144,9 +144,6 @@ public struct InsightsAnalyzer: Sendable {
         public var failed = 0
         public var retrying = 0
         public var skipped = 0
-        /// Re-analyzed sessions whose topic or summary changed, so their
-        /// spot-check marks no longer apply and were cleared.
-        public var marksReset = 0
         /// Re-analyze attempts that failed; the previous result was kept.
         public var keptPrevious = 0
         public var cancelled = false
@@ -275,11 +272,11 @@ public struct InsightsAnalyzer: Sendable {
                             record.category = priorGood.category
                             record.categorySource = .user
                         }
+                        // Old spot-check marks (no longer shown) stay only
+                        // while they still describe this topic and summary.
                         if priorGood.topic == record.topic && priorGood.summary == record.summary {
                             record.topicVerdict = priorGood.topicVerdict
                             record.summaryVerdict = priorGood.summaryVerdict
-                        } else if priorGood.topicVerdict != nil || priorGood.summaryVerdict != nil {
-                            outcome.marksReset += 1
                         }
                         record.categoryVerdict = priorGood.categoryVerdict
                         record.categoryJudged = priorGood.categoryJudged
