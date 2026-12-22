@@ -213,14 +213,17 @@ enum InsightsSnapshot {
         let state = AppState(paths: paths)
         state.insights.refresh()
         waitUntil(timeout: 5) { state.insights.recordingUsage.count > 0 }
+        VoxTheme.offscreenRender = true
+        defer { VoxTheme.offscreenRender = false }
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             let url = output.appendingPathComponent("privacy-\(appearance == .darkAqua ? "dark" : "light").png")
             render(
-                WindowStandIn(state: state, section: .privacy),
+                VoxWindowView(state: state, pinned: .privacy),
                 size: CGSize(width: VoxWindow.defaultSize.width, height: 2000),
                 appearance: appearance,
                 to: url,
-                hiddenTitleBar: true
+                hiddenTitleBar: true,
+                desktop: true
             )
             print(url.path)
         }
