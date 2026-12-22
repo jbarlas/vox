@@ -16,6 +16,8 @@ struct InsightsPrivacyView: View {
     /// what was already recorded for it.
     @State private var forgetCandidate: AppExclusion?
     @State private var showingCategories = false
+    @State private var confirmingDeleteRecordings = false
+    @State private var confirmingRecordingsOff = false
 
     private var settings: InsightsConfig { model.settings }
 
@@ -30,6 +32,7 @@ struct InsightsPrivacyView: View {
                 collection
                 analysis
                 exclusions
+                recordings
                 retention
             }
             .formStyle(.grouped)
@@ -55,6 +58,16 @@ struct InsightsPrivacyView: View {
             Button("Keep it", role: .cancel) {}
         } message: { _ in
             Text("New dictations in this app are no longer recorded, and existing ones are never sent for analysis. Their stats, topics and summaries stay until you delete them here.")
+        }
+        .confirmationDialog("Delete all recordings?", isPresented: $confirmingDeleteRecordings) {
+            Button("Delete \(recordingCount)", role: .destructive) { model.deleteAllRecordings() }
+        } message: {
+            Text("Removes the audio of every kept dictation from this Mac. Session history, its text and Insights are not touched. This can't be undone.")
+        }
+        .confirmationDialog("Stop keeping recordings?", isPresented: $confirmingRecordingsOff) {
+            Button("Turn off and delete \(recordingCount)", role: .destructive) { model.setKeepRecordings(.off) }
+        } message: {
+            Text("The audio already kept is deleted too. Session history and its text stay.")
         }
         .confirmationDialog("Delete all topics and summaries?", isPresented: $confirmingDeleteSummaries) {
             Button("Delete summaries", role: .destructive) { model.deleteSummaries() }
@@ -230,6 +243,78 @@ struct InsightsPrivacyView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
+    }
+
+    // MARK: Recordings
+
+    private var recordingCount: String {
+        let count = model.recordingUsage.count
+        return "\(count) recording\(count == 1 ? "" : "s")"
+    }
+
+    private var recordings: some View {
+        Section {
+            Picker(selection: keepRecordingsBinding) {
+                ForEach(RecordingRetention.allCases, id: \.self) { retention in
+                    Text(retention.label).tag(retention)
+                }
+            } label: {
+                Text("Keep recordings")
+                Text("Saves each dictation's audio on this Mac, so you can play it back or re-transcribe it with another model from Recent sessions. Compressed (AAC), about 3 KB per second of speech.")
+            }
+            if model.keepRecordings.isOn, !model.keepsHistory {
+                Label("Session history is off, so no audio is kept: each recording is filed under its history entry.", systemImage: "exclamationmark.triangle")
+                    .font(.callout)
+                    .foregroundStyle(.orange)
+            }
+            LabeledContent {
+                HStack {
+                    Text(usageLine).foregroundStyle(.secondary).monospacedDigit()
+                    Button("Delete all recordings…", role: .destructive) { confirmingDeleteRecordings = true }
+                        .disabled(model.recordingUsage.count == 0)
+                }
+            } label: {
+                Text("Kept recordings")
+                Text("A recording never outlives its session history entry.")
+            }
+        } header: {
+            Text("Recordings")
+        } footer: {
+            Text(recordingsFooter)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var usageLine: String {
+        let usage = model.recordingUsage
+        guard usage.count > 0 else { return "None" }
+        return "\(recordingCount) · \(ByteCountFormatter.string(fromByteCount: usage.bytes, countStyle: .file))"
+    }
+
+    private var recordingsFooter: String {
+        var parts = [
+            "Off by default. Stored only in Vox's recordings folder on this Mac and never sent anywhere.",
+            "Deleting a session from history deletes its recording, and apps set to \"Don't keep in session history\" never keep audio.",
+        ]
+        if let limit = model.historyLimit {
+            parts.append("Session history keeps your last \(limit) dictations, so older recordings go with them.")
+        }
+        parts.append("Expired recordings are removed when Vox starts and once a day.")
+        return parts.joined(separator: " ")
+    }
+
+    private var keepRecordingsBinding: Binding<RecordingRetention> {
+        Binding(
+            get: { model.keepRecordings },
+            set: { newValue in
+                if newValue == .off, model.recordingUsage.count > 0 {
+                    confirmingRecordingsOff = true
+                } else {
+                    model.setKeepRecordings(newValue)
+                }
+            }
+        )
     }
 
     // MARK: Retention

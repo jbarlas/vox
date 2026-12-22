@@ -1,6 +1,8 @@
+import AVFoundation
 import AppKit
 import Combine
 import Foundation
+import VoxCore
 import VoxKit
 
 /// The data object behind every Insights view (Settings pane, Privacy & data,
@@ -51,6 +53,24 @@ final class InsightsModel: ObservableObject {
     /// Apps seen in the stats, for the "Add app" menu in Privacy & data.
     @Published private(set) var knownApps: [AppRef] = []
 
+    // Keep recordings (`output.keep_recordings`).
+    @Published private(set) var keepRecordings: RecordingRetention = .off
+    /// `output.keep_session_history` and `output.session_history_limit`:
+    /// a recording only lives as long as its history entry.
+    @Published private(set) var keepsHistory = true
+    @Published private(set) var historyLimit: Int?
+    @Published private(set) var recordingUsage = RecordingStore.Usage()
+    /// Sessions with a kept recording.
+    @Published private(set) var recordedSessions: Set<UUID> = []
+    /// Installed models, for "Re-transcribe with…".
+    @Published private(set) var installedModels: [String] = []
+    /// Re-transcriptions shown next to a session's text, until dismissed.
+    /// Never written to history unless the user replaces the original.
+    @Published var retranscriptions: [UUID: Retranscription] = [:]
+    @Published private(set) var playing: UUID?
+    /// Offscreen renders only: the models "Re-transcribe with…" lists.
+    var previewModels: [String]?
+
     private let store: InsightsStore
     private let paths: VoxPaths
     private let loadConfig: () -> VoxConfig
@@ -62,8 +82,15 @@ final class InsightsModel: ObservableObject {
     /// Session history's text per session, for Recent sessions (read on
     /// refresh, off the main actor; never leaves this Mac).
     private var history: InsightsSessionText.Index?
-    /// `output.keep_session_history`, for why a session's text isn't kept.
-    private var keepsHistory = true
+    private let recordingStore: RecordingStore
+    /// Re-transcribes a kept recording: (audio, model) → text. Replaceable
+    /// so offscreen renders never load a model.
+    var retranscriber: (URL, String) async throws -> String
+    private var player: AVAudioPlayer?
+    private var playerDelegate: PlayerDelegate?
+    private var sweepTimer: Task<Void, Never>?
+    /// Recordings are swept on launch and then this often.
+    static let recordingSweepInterval: TimeInterval = 24 * 3600
     private var analysisTask: Task<Void, Never>?
     private var idleTimer: Task<Void, Never>?
     private var lastCompaction: Date?
@@ -92,7 +119,19 @@ final class InsightsModel: ObservableObject {
         self.loadConfig = loadConfig
         self.saveConfig = saveConfig
         self.isDictating = isDictating
+        self.recordingStore = RecordingStore(paths: paths)
+        let engine = WhisperEngine()
+        let retranscriber = Retranscriber(paths: paths, engine: engine)
+        self.retranscriber = { url, model in
+            // Its own engine, unloaded after each run: a model picked here
+            // must not stay resident next to the dictation model.
+            defer { engine.unloadModel() }
+            return try await retranscriber.transcribe(audioAt: url, model: model, config: loadConfig())
+        }
         let config = loadConfig()
+        self.keepRecordings = config.output.recordingRetention
+        self.keepsHistory = config.output.keepSessionHistory
+        self.historyLimit = config.output.sessionHistoryLimit
         self.settings = config.insightsSettings
         self.analysisLLM = config.insightsSettings.effectiveLLM(base: config.llm)
         let empty = InsightsAggregator.report(rows: [], analyses: [:], range: .week)
@@ -125,6 +164,28 @@ final class InsightsModel: ObservableObject {
                 self.scheduleBackgroundAnalysis()
             }
         }
+        scheduleRecordingSweeps()
+    }
+
+    /// Recordings expire on launch and then daily, whether or not anything
+    /// is dictated (the app can stay up for weeks).
+    private func scheduleRecordingSweeps() {
+        sweepTimer?.cancel()
+        sweepTimer = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.sweepRecordings()
+                try? await Task.sleep(nanoseconds: UInt64(Self.recordingSweepInterval * 1_000_000_000))
+            }
+        }
+    }
+
+    /// Enforces `output.keep_recordings` as it is on disk now (the CLI may
+    /// have changed it), off the main actor.
+    func sweepRecordings() async {
+        let store = recordingStore
+        let retention = loadConfig().output.recordingRetention
+        await Task.detached(priority: .utility) { store.sweep(retention: retention) }.value
+        recordingsDidChange()
     }
 
     /// A hotkey press or popover start: stop any analysis immediately.
@@ -164,6 +225,11 @@ final class InsightsModel: ObservableObject {
         }
         analysisLLM = config.insightsSettings.effectiveLLM(base: config.llm)
         keepsHistory = config.output.keepSessionHistory
+        historyLimit = config.output.sessionHistoryLimit
+        let retentionWas = keepRecordings
+        keepRecordings = config.output.recordingRetention
+        // A shorter period (or off) applies at once.
+        if keepRecordings != retentionWas { Task { await sweepRecordings() } }
         if !settings.analysisEnabled { analysisTask?.cancel() }
         recompute()
     }
@@ -182,6 +248,24 @@ final class InsightsModel: ObservableObject {
                 self.analyses = analyses
                 self.history = history
                 self.recompute()
+            }
+        }
+        recordingsDidChange()
+    }
+
+    /// Re-reads which sessions have a recording and the installed models.
+    func recordingsDidChange() {
+        let store = recordingStore
+        let paths = paths
+        Task.detached(priority: .userInitiated) {
+            let recordings = store.recordings()
+            let models = Retranscriber.installedModels(paths: paths)
+            await MainActor.run {
+                self.recordedSessions = Set(recordings.map(\.id))
+                self.recordingUsage = RecordingStore.Usage(
+                    count: recordings.count, bytes: recordings.reduce(0) { $0 + $1.bytes }
+                )
+                self.installedModels = self.previewModels ?? models
             }
         }
     }
@@ -529,6 +613,118 @@ final class InsightsModel: ObservableObject {
         }
     }
 
+    // MARK: Recordings
+
+    /// `nil` means the change was saved; switching to off deletes every
+    /// kept recording (the view confirms that first).
+    func setKeepRecordings(_ retention: RecordingRetention) {
+        if let error = saveConfig({ $0.output.keepRecordings = retention == .off ? nil : retention }) {
+            statusMessage = error
+        }
+    }
+
+    func deleteAllRecordings() {
+        stopPlayback()
+        retranscriptions = [:]
+        let store = recordingStore
+        Task.detached(priority: .userInitiated) {
+            let deleted = store.deleteAll()
+            await MainActor.run {
+                self.statusMessage = "Deleted \(deleted) recording\(deleted == 1 ? "" : "s"). Session history was not touched."
+                self.recordingsDidChange()
+            }
+        }
+    }
+
+    func recordingURL(_ id: UUID) -> URL? {
+        recordedSessions.contains(id) ? recordingStore.url(for: id) : nil
+    }
+
+    func togglePlayback(_ id: UUID) {
+        if playing == id {
+            stopPlayback()
+            return
+        }
+        stopPlayback()
+        guard let url = recordingURL(id) else { return }
+        do {
+            let player = try AVAudioPlayer(contentsOf: url)
+            let delegate = PlayerDelegate { [weak self] in
+                Task { @MainActor in if self?.playing == id { self?.stopPlayback() } }
+            }
+            player.delegate = delegate
+            player.play()
+            self.player = player
+            playerDelegate = delegate
+            playing = id
+        } catch {
+            statusMessage = "Couldn't play the recording: \(error.localizedDescription)"
+        }
+    }
+
+    func stopPlayback() {
+        player?.stop()
+        player = nil
+        playerDelegate = nil
+        playing = nil
+    }
+
+    /// Runs a session's recording through `model` and shows the result next
+    /// to its text. Nothing in history changes.
+    func retranscribe(_ id: UUID, with model: String) {
+        guard let url = recordingURL(id) else { return }
+        guard !isDictating() else {
+            retranscriptions[id] = Retranscription(model: model, state: .failed("Finish dictating first."))
+            return
+        }
+        retranscriptions[id] = Retranscription(model: model, state: .running)
+        let run = retranscriber
+        Task {
+            do {
+                let text = try await run(url, model)
+                guard self.retranscriptions[id]?.model == model else { return }
+                self.retranscriptions[id] = Retranscription(model: model, state: .done(text))
+            } catch {
+                guard self.retranscriptions[id]?.model == model else { return }
+                let message = (error as? VoxError).map { [$0.message, $0.detail].compactMap { $0 }.joined(separator: ". ") }
+                    ?? error.localizedDescription
+                self.retranscriptions[id] = Retranscription(model: model, state: .failed(message))
+            }
+        }
+    }
+
+    func dismissRetranscription(_ id: UUID) {
+        retranscriptions[id] = nil
+    }
+
+    /// The user chose the re-transcription over the session's original
+    /// transcript: it replaces whisper's text in history (and the pasted
+    /// text too when that was the same text, as in raw mode).
+    func replaceOriginal(_ id: UUID) {
+        guard let result = retranscriptions[id], case .done(let text) = result.state else { return }
+        let paths = paths
+        Task.detached(priority: .userInitiated) {
+            let updated = try? SessionHistory(paths: paths, limit: nil).update(id: id) { entry in
+                let original = entry.rawTranscript ?? entry.transcript
+                if entry.transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+                    == original.trimmingCharacters(in: .whitespacesAndNewlines)
+                {
+                    entry.transcript = text
+                }
+                entry.rawTranscript = text
+                entry.model = result.model
+            }
+            await MainActor.run {
+                if updated == true {
+                    self.retranscriptions[id] = nil
+                } else {
+                    self.statusMessage = "That session is no longer in history."
+                }
+                self.refresh()
+            }
+        }
+    }
+
     func deleteSummaries() {
         analysisTask?.cancel()
         try? store.forgetAnalyses()
@@ -546,5 +742,29 @@ final class InsightsModel: ObservableObject {
         } catch {
             statusMessage = "Export failed: \(error.localizedDescription)"
         }
+    }
+}
+
+/// A re-transcription shown in Recent sessions.
+struct Retranscription: Equatable {
+    enum State: Equatable {
+        case running
+        case done(String)
+        case failed(String)
+    }
+
+    var model: String
+    var state: State
+}
+
+private final class PlayerDelegate: NSObject, AVAudioPlayerDelegate {
+    let onFinish: () -> Void
+
+    init(onFinish: @escaping () -> Void) {
+        self.onFinish = onFinish
+    }
+
+    func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        onFinish()
     }
 }

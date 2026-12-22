@@ -188,6 +188,9 @@ private struct RecentSessionRow: View {
             } else {
                 notKept
             }
+            if model.recordedSessions.contains(item.id) {
+                RecordingControls(item: item, model: model)
+            }
             HStack(spacing: 8) {
                 // The summary and topic toggle the row; the menu takes its
                 // own clicks.
@@ -357,6 +360,170 @@ private struct RecentSessionRow: View {
             try? await Task.sleep(nanoseconds: 1_200_000_000)
             copied = false
         }
+    }
+}
+
+/// A kept recording: Play, and "Re-transcribe with…" an installed model.
+/// The result shows under the session's text, compared with its original
+/// transcript; it replaces nothing unless the user says so.
+private struct RecordingControls: View {
+    let item: InsightsSessionItem
+    @ObservedObject var model: InsightsModel
+
+    private var playing: Bool { model.playing == item.id }
+    private var result: Retranscription? { model.retranscriptions[item.id] }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Button { model.togglePlayback(item.id) } label: {
+                    Label(playLabel, systemImage: playing ? "stop.fill" : "play.fill")
+                        .monospacedDigit()
+                }
+                .help(playing ? "Stop playback" : "Play the recording")
+                Menu {
+                    ForEach(model.installedModels, id: \.self) { name in
+                        Button(name) { model.retranscribe(item.id, with: name) }
+                    }
+                } label: {
+                    Label("Re-transcribe with…", systemImage: "waveform")
+                }
+                .fixedSize()
+                .disabled(model.installedModels.isEmpty || result?.state == .running)
+                .help(model.installedModels.isEmpty
+                    ? "No models installed"
+                    : "Runs this recording through Vox again with another installed model. Your text stays as it is.")
+                Spacer(minLength: 0)
+            }
+            .controlSize(.small)
+            if let result {
+                RetranscriptionBox(result: result, original: original, onCopy: { model.copy($0) },
+                    onReplace: { model.replaceOriginal(item.id) }, onDismiss: { model.dismissRetranscription(item.id) })
+            }
+        }
+    }
+
+    /// The re-transcription is raw Vox output, so it is compared with the
+    /// session's original transcript, not the mode's output.
+    private var original: String {
+        item.text.map { $0.original ?? $0.pasted } ?? ""
+    }
+
+    private var playLabel: String {
+        let base = playing ? "Stop" : "Play"
+        guard let ms = item.row.audioMs, ms > 0 else { return base }
+        let seconds = Int((Double(ms) / 1000).rounded())
+        return "\(base) \(seconds / 60):\(String(format: "%02d", seconds % 60))"
+    }
+}
+
+private struct RetranscriptionBox: View {
+    let result: Retranscription
+    let original: String
+    let onCopy: (String) -> Void
+    let onReplace: () -> Void
+    let onDismiss: () -> Void
+    @State private var confirmingReplace = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text("Re-transcribed with \(result.model)")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                    .textCase(.uppercase)
+                if case .done(let text) = result.state {
+                    Text("· " + Self.summary(WordDiff.score(reference: original, hypothesis: text)))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                Button(action: onDismiss) { Image(systemName: "xmark") }
+                    .buttonStyle(.borderless)
+                    .help("Dismiss")
+                    .accessibilityLabel("Dismiss")
+            }
+            switch result.state {
+            case .running:
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text("Re-transcribing…").foregroundStyle(.secondary)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(box)
+            case .failed(let message):
+                Label(message, systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            case .done(let text):
+                Text(Self.diff(reference: original, hypothesis: text))
+                    .lineSpacing(2)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(box)
+                HStack(spacing: 8) {
+                    Text("Highlighted: new words. Struck through: words only in the original transcript.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    Button("Copy") { onCopy(text) }
+                    Button("Replace original transcript…") { confirmingReplace = true }
+                }
+                .controlSize(.small)
+            }
+        }
+        .confirmationDialog("Replace the original transcript?", isPresented: $confirmingReplace) {
+            Button("Replace with \(result.model)'s text") { onReplace() }
+        } message: {
+            Text("Session history keeps this text as the session's original transcript instead (and as its pasted text, where those were the same). What was pasted at the time isn't changed anywhere else.")
+        }
+    }
+
+    private var box: some View {
+        RoundedRectangle(cornerRadius: 6)
+            .fill(Color(nsColor: .textBackgroundColor))
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.accentColor.opacity(0.45), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+    }
+
+    static func summary(_ score: WordDiff.Score) -> String {
+        if score.edits == 0 { return "same words as the original" }
+        return "\(score.edits) word\(score.edits == 1 ? "" : "s") differ\(score.edits == 1 ? "s" : "") from the original"
+    }
+
+    /// The new text with changed words highlighted and dropped words struck
+    /// through, inline.
+    static func diff(reference: String, hypothesis: String) -> AttributedString {
+        var result = AttributedString()
+        for (index, op) in WordDiff.align(reference: reference, hypothesis: hypothesis).enumerated() {
+            if index > 0 { result += AttributedString(" ") }
+            switch op {
+            case .same(let word):
+                result += AttributedString(word)
+            case .insert(let word):
+                result += added(word)
+            case .substitute(let old, let new):
+                result += removed(old) + AttributedString(" ") + added(new)
+            case .delete(let word):
+                result += removed(word)
+            }
+        }
+        return result
+    }
+
+    private static func added(_ word: String) -> AttributedString {
+        var text = AttributedString(word)
+        text.backgroundColor = Color.green.opacity(0.25)
+        return text
+    }
+
+    private static func removed(_ word: String) -> AttributedString {
+        var text = AttributedString(word)
+        text.strikethroughStyle = .single
+        text.foregroundColor = .secondary
+        return text
     }
 }
 

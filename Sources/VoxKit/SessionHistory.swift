@@ -117,14 +117,19 @@ public struct SessionEntry: Codable, Sendable, Equatable, Identifiable {
 /// A user-clearable log of past transcripts, for recovering a lost clipboard
 /// paste and for reviewing/correcting past output. Unbounded by default
 /// (`limit == nil`); set `output.session_history_limit` to cap it.
+///
+/// An entry's kept recording (`RecordingStore`) goes with it: trimmed past
+/// the limit, removed, or cleared, its audio is deleted too.
 public final class SessionHistory {
     private let paths: VoxPaths
     private let limit: Int?
     private let lock = NSLock()
+    private let recordings: RecordingStore
 
     public init(paths: VoxPaths = VoxPaths(), limit: Int? = OutputConfig.default.sessionHistoryLimit) {
         self.paths = paths
         self.limit = limit.map { max(1, $0) }
+        self.recordings = RecordingStore(paths: paths)
     }
 
     public func entries() throws -> [SessionEntry] {
@@ -143,19 +148,65 @@ public final class SessionHistory {
         try FileLock.withLock(at: paths.sessionsLockFile) {
             var entries = (try? loadLocked()) ?? []
             entries.insert(entry, at: 0)
+            var dropped: [UUID] = []
             if let limit, entries.count > limit {
+                dropped = entries.dropFirst(limit).map(\.id)
                 entries = Array(entries.prefix(limit))
             }
             try writeLocked(entries)
+            recordings.delete(dropped)
         }
     }
 
+    /// Clears the history and deletes every kept recording with it.
     public func clear() throws {
         lock.lock()
         defer { lock.unlock() }
         try FileLock.withLock(at: paths.sessionsLockFile) {
             try writeLocked([])
+            recordings.deleteAll()
         }
+    }
+
+    /// Removes these entries and their recordings.
+    public func remove(ids: Set<UUID>) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        try FileLock.withLock(at: paths.sessionsLockFile) {
+            let entries = try loadLocked()
+            let kept = entries.filter { !ids.contains($0.id) }
+            if kept.count != entries.count { try writeLocked(kept) }
+            recordings.delete(ids)
+        }
+    }
+
+    /// Rewrites one entry in place (re-transcription the user chose to keep).
+    /// Returns false when no entry has that id.
+    @discardableResult
+    public func update(id: UUID, _ mutate: (inout SessionEntry) -> Void) throws -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return try FileLock.withLock(at: paths.sessionsLockFile) {
+            var entries = try loadLocked()
+            guard let index = entries.firstIndex(where: { $0.id == id }) else { return false }
+            mutate(&entries[index])
+            entries[index].id = id
+            try writeLocked(entries)
+            return true
+        }
+    }
+
+    /// The ids in history, or `nil` when the file exists but can't be
+    /// decoded — the recordings sweep must not treat a corrupt history as
+    /// "every recording is an orphan".
+    public func idsIfReadable() -> Set<UUID>? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard FileManager.default.fileExists(atPath: paths.sessionsFile.path) else { return [] }
+        guard let data = try? Data(contentsOf: paths.sessionsFile),
+            let entries = try? VoxJSON.decoder().decode([SessionEntry].self, from: data)
+        else { return nil }
+        return Set(entries.map(\.id))
     }
 
     private func loadLocked() throws -> [SessionEntry] {

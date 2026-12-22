@@ -52,6 +52,22 @@ public final class DictationPipeline {
     private let stopRequested = Flag()
     /// Set by `cancelRecording()`: whatever was captured is thrown away.
     private let cancelRequested = Flag()
+    private let audioLock = NSLock()
+    private var _capturedAudio: PCMAudio?
+
+    /// The microphone audio of the last `run`, for `output.keep_recordings`.
+    /// `nil` for a run from an input file: that audio already exists.
+    public var capturedAudio: PCMAudio? {
+        audioLock.lock()
+        defer { audioLock.unlock() }
+        return _capturedAudio
+    }
+
+    private func setCapturedAudio(_ audio: PCMAudio) {
+        audioLock.lock()
+        _capturedAudio = audio
+        audioLock.unlock()
+    }
 
     public init(
         config: VoxConfig,
@@ -141,6 +157,7 @@ public final class DictationPipeline {
             }
             audio = output.audio
             stopReason = output.stopReason
+            setCapturedAudio(audio)
         }
 
         if let saveAudioTo = options.saveAudioTo {

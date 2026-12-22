@@ -323,6 +323,8 @@ into a remote-desktop/VM viewer, where the transcript is left on the clipboard;
 `vox record --output autoPaste` therefore waits that extra second before
 exiting while restore is on),
 `output.session_history_limit` (`null`/`off` keeps every entry forever),
+`output.keep_recordings` (`off` by default; `7d`, `30d` or `forever`, see
+[Kept recordings](#kept-recordings)),
 `feedback.*`, `llm.provider`, `llm.base_url`, `llm.model`, `llm.api_key_env_var`,
 `llm.max_output_tokens` (`null` by default, which omits the cap entirely).
 
@@ -619,6 +621,41 @@ vox config set output.session_history_limit 200        # cap it instead of keepi
 
 In the app, Settings → Output → History has the same controls plus "View
 session data" (opens the file) and "Clear history now".
+
+### Kept recordings
+
+Off by default. With `output.keep_recordings` set to `7d`, `30d` or `forever`
+(Settings → Insights → Privacy & data → Recordings), each dictation's audio is
+saved as `recordings/<session id>.aac` in the support directory: AAC, 16 kHz
+mono at 24 kbit/s, about 3 KB per second of speech (6 MB is a little over half
+an hour of dictation). Recordings never leave the Mac.
+
+- A recording lives only as long as its session history entry: trimmed past
+  `output.session_history_limit`, removed, or cleared, its audio goes too. With
+  session history off, nothing is recorded, and an app set to "Don't keep in
+  session history" never keeps audio. `vox transcribe <file>` keeps none (the
+  file already exists).
+- Expired recordings are deleted when the app starts and once a day (and after
+  each `vox record`). Setting it back to `off` deletes every kept recording.
+- In Insights → Recent sessions, an expanded row with a recording has Play and
+  "Re-transcribe with…" (any installed model). The result shows under the text
+  with the words that differ marked; it replaces the session's original
+  transcript in history only if you choose "Replace original transcript…".
+
+```bash
+vox config set output.keep_recordings 30d
+vox recordings list                                  # sessions with a recording (id prefix, length, model)
+vox transcribe --session 3f2a9c1e --model base.en    # re-run one through the normal pipeline; history is untouched
+vox recordings eval small.en base.en                 # WER of base.en against small.en + a word diff per session
+vox recordings eval small.en base.en --changed-only --limit 50 --json
+vox recordings clear --yes                           # delete them all (history stays)
+```
+
+`vox recordings eval` transcribes every kept recording with both models (raw,
+no mode or LLM; both must already be installed) and reports the word error rate
+of B with A as the reference, over all sessions and per session, with diffs in
+`[-only in A-]{+only in B+}` form. Neither model is ground truth, so the number
+measures how much they disagree; the diffs show where.
 
 Insights keeps its own files next to it: `insights.jsonl` (one row of counts
 per dictation, no text) and `insights-analysis.jsonl` (LLM categories, topics,

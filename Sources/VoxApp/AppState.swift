@@ -42,6 +42,9 @@ final class AppState: ObservableObject {
     private var activation: HotkeyActivationMachine
     private var tapTimeout: DispatchWorkItem?
     private let insightsStore: InsightsStore
+    /// Saves dictation audio off the main thread when `output.keep_recordings`
+    /// is on, so pasting never waits on the encoder.
+    private let recordingKeeper: RecordingKeeper
     /// Everything the Insights views show. Created once in `init`.
     private(set) var insights: InsightsModel!
 
@@ -67,6 +70,7 @@ final class AppState: ObservableObject {
             limit: config.output.sessionHistoryLimit
         )
         self.insightsStore = InsightsStore(paths: paths)
+        self.recordingKeeper = RecordingKeeper(store: RecordingStore(paths: paths), background: true)
         if let loadError {
             status = .failed(loadError)
         }
@@ -251,7 +255,7 @@ final class AppState: ObservableObject {
                         Task { @MainActor [weak self] in self?.apply(level: level) }
                     }
                 )
-                self.finish(with: result, source: source, app: app)
+                self.finish(with: result, source: source, app: app, audio: pipeline.capturedAudio)
             } catch {
                 self.fail(with: error, startedAt: startedAt, mode: requestedMode, app: app)
             }
@@ -307,10 +311,12 @@ final class AppState: ObservableObject {
         }
     }
 
-    private func finish(with result: RecordResult, source: InsightsSource, app: AppRef?) {
+    private func finish(with result: RecordResult, source: InsightsSource, app: AppRef?, audio: PCMAudio?) {
+        let keepsRecording = config.keepsRecording(for: app?.bundleID)
         let router = OutputRouter(
             history: config.output.keepSessionHistory ? sessionHistory : nil,
-            insights: InsightsRecorder(store: insightsStore, config: config)
+            insights: InsightsRecorder(store: insightsStore, config: config),
+            recordings: keepsRecording ? recordingKeeper : nil
         )
         do {
             // The app never routes to `json`/`stdout`: there is no stdout to
@@ -327,7 +333,8 @@ final class AppState: ObservableObject {
                     ? .afterDelay(OutputRouter.ClipboardRestore.pasteSettleDelay)
                     : .never,
                 app: app,
-                source: source
+                source: source,
+                audio: keepsRecording ? audio : nil
             )
             lastTranscript = result.transcript
             overlay.send(.delivered(Delivery(
@@ -356,6 +363,15 @@ final class AppState: ObservableObject {
             feedback.playError()
         }
         inputLevelDB = -160
+        if keepsRecording {
+            // Once the background encode has landed, so the new row shows
+            // its play button.
+            let keeper = recordingKeeper
+            Task.detached(priority: .utility) {
+                keeper.flush()
+                await MainActor.run { self.insights.recordingsDidChange() }
+            }
+        }
         insights.dictationDidFinish()
     }
 
@@ -396,10 +412,12 @@ final class AppState: ObservableObject {
         history = (try? sessionHistory.entries()) ?? []
     }
 
+    /// Clearing history deletes the kept recordings with it.
     func clearHistory() {
         try? sessionHistory.clear()
         lastTranscript = nil
         refreshHistory()
+        insights.refresh()
     }
 
     func copyToClipboard(_ text: String) {

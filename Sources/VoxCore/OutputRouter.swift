@@ -23,16 +23,21 @@ public struct OutputRouter {
 
     private let history: SessionHistory?
     private let insights: InsightsRecorder?
+    /// Set only when `output.keep_recordings` is on.
+    private let recordings: RecordingKeeper?
 
-    public init(history: SessionHistory? = nil, insights: InsightsRecorder? = nil) {
+    public init(history: SessionHistory? = nil, insights: InsightsRecorder? = nil, recordings: RecordingKeeper? = nil) {
         self.history = history
         self.insights = insights
+        self.recordings = recordings
     }
 
     /// - Parameters:
     ///   - app: the app that was frontmost when the dictation started, for
     ///     Insights and the per-app "don't keep in session history" rule.
     ///   - source: where the dictation was started from.
+    ///   - audio: the captured audio, kept under the history entry's id when
+    ///     `recordings` is set and the entry went into history.
     @discardableResult
     public func deliver(
         result: RecordResult,
@@ -40,12 +45,18 @@ public struct OutputRouter {
         pretty: Bool = false,
         restoreClipboard: ClipboardRestore = .never,
         app: AppRef? = nil,
-        source: InsightsSource? = nil
+        source: InsightsSource? = nil,
+        audio: PCMAudio? = nil
     ) throws -> String? {
         let entry = SessionEntry(result: result)
         if let history, insights?.keepsSessionHistory(app: app) ?? true {
             // Best-effort: losing the session log must never fail a dictation.
-            try? history.append(entry)
+            // The recording is filed under the entry, so only an entry that
+            // was actually written gets one: an app excluded from history
+            // never keeps audio.
+            if (try? history.append(entry)) != nil, let recordings, let audio {
+                recordings.keep(audio, id: entry.id)
+            }
         }
         // Same id as the history entry, which is how the analysis pass finds
         // the transcript later. Best-effort, like history.

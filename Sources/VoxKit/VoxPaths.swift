@@ -40,6 +40,9 @@ public struct VoxPaths: Sendable {
     /// Written once the first backfill from `sessions.json` has run, so
     /// "Delete all Insights data" is not undone by the next launch.
     public var insightsBackfillMarker: URL { supportDirectory.appendingPathComponent(".insights-backfilled") }
+    /// Kept dictation audio (`output.keep_recordings`), one compressed file
+    /// per session history entry, named by its id.
+    public var recordingsDirectory: URL { supportDirectory.appendingPathComponent("recordings", isDirectory: true) }
     public var logFile: URL { supportDirectory.appendingPathComponent("vox.log") }
     public var vocabularyDirectory: URL { supportDirectory.appendingPathComponent("vocab", isDirectory: true) }
     /// Output of `vox vocab seed`; see `CorpusVocabulary`.

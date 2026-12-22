@@ -23,6 +23,7 @@ public enum ConfigKeys {
         "output.keep_session_history",
         "output.session_history_limit",
         "output.restore_clipboard_after_paste",
+        "output.keep_recordings",
         "feedback.sounds_enabled",
         "feedback.start_sound",
         "feedback.stop_sound",
@@ -75,6 +76,7 @@ public enum ConfigKeys {
         case "output.session_history_limit":
             return config.output.sessionHistoryLimit.map { String($0) } ?? "off"
         case "output.restore_clipboard_after_paste": return String(config.output.restoresClipboardAfterPaste)
+        case "output.keep_recordings": return config.output.recordingRetention.rawValue
         case "feedback.sounds_enabled": return String(config.feedback.soundsEnabled)
         case "feedback.start_sound": return config.feedback.startSound ?? "off"
         case "feedback.stop_sound": return config.feedback.stopSound ?? "off"
@@ -163,6 +165,14 @@ public enum ConfigKeys {
             config.output.sessionHistoryLimit = isUnset(value) ? nil : try integer(value, key, in: 1...10_000)
         case "output.restore_clipboard_after_paste":
             config.output.restoreClipboardAfterPaste = try bool(value, key)
+        case "output.keep_recordings":
+            guard let retention = RecordingRetention(argument: value) else {
+                throw VoxError.config(
+                    "Invalid output.keep_recordings '\(value)'",
+                    detail: "Expected one of: \(RecordingRetention.allCases.map(\.rawValue).joined(separator: ", "))"
+                )
+            }
+            config.output.keepRecordings = retention == .off ? nil : retention
         case "feedback.sounds_enabled":
             config.feedback.soundsEnabled = try bool(value, key)
         case "feedback.start_sound":

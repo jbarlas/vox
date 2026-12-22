@@ -77,22 +77,52 @@ struct Record: AsyncParsableCommand {
 struct Transcribe: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "transcribe",
-        abstract: "Transcribe an existing audio file instead of the microphone.",
+        abstract: "Transcribe an existing audio file, or a session's kept recording, instead of the microphone.",
         discussion: """
             Uses the same pipeline, modes, and output routing as `vox record`, so \
             it is also the way to exercise Vox on a machine with no microphone.
+
+            --session re-transcribes a past dictation from its kept recording \
+            (output.keep_recordings), for example with another --model. The id \
+            (or a unique prefix of it) is listed by `vox recordings list`. The \
+            session's history entry is left as it was, and no new entry is written.
             """
     )
 
     @Argument(help: "Audio file to transcribe.")
-    var file: String
+    var file: String?
+
+    @Option(help: "Re-transcribe this session's kept recording (id or unique prefix).")
+    var session: String?
 
     @OptionGroup var options: RecordOptions
 
+    func validate() throws {
+        if (file == nil) == (session == nil) {
+            throw ValidationError("Give either an audio file or --session <id>.")
+        }
+    }
+
     func run() async throws {
+        if let session {
+            let paths = options.configOptions.paths
+            let url: URL
+            do {
+                let id = try RecordingSessions.resolve(session, paths: paths)
+                url = RecordingStore(paths: paths).url(for: id)
+                // Never download for a re-run: pick from what's installed.
+                if let model = options.model { _ = try Retranscriber.installedModel(model, paths: paths) }
+            } catch {
+                let voxError = (error as? VoxError) ?? VoxError.wrap(error, code: .config, message: "\(error)")
+                voxError.printToStderr()
+                throw ExitCode(voxError.exitCode)
+            }
+            try await RecordRunner(options: options, inputFile: url, isRerun: true).run()
+            return
+        }
         try await RecordRunner(
             options: options,
-            inputFile: URL(fileURLWithPath: (file as NSString).expandingTildeInPath)
+            inputFile: URL(fileURLWithPath: ((file ?? "") as NSString).expandingTildeInPath)
         ).run()
     }
 }
@@ -101,6 +131,9 @@ struct Transcribe: AsyncParsableCommand {
 struct RecordRunner {
     let options: RecordOptions
     let inputFile: URL?
+    /// A kept recording transcribed again: nothing is written to session
+    /// history, Insights or recordings.
+    var isRerun = false
 
     func run() async throws {
         // Before anything can reach whisper.cpp: the callbacks are global and
@@ -139,7 +172,7 @@ struct RecordRunner {
     /// A hotkey/Ctrl+C tapped before the microphone opened isn't a failure
     /// worth a session entry, same judgment call the app makes.
     private func logFailure(_ error: VoxError, startedAt: Date, config: VoxConfig?, app: AppRef?) {
-        guard let config, config.output.keepSessionHistory, error.code != .cancelled,
+        guard !isRerun, let config, config.output.keepSessionHistory, error.code != .cancelled,
             config.insightsSettings.keepsSessionHistory(for: app?.bundleID)
         else { return }
         let history = SessionHistory(
@@ -199,15 +232,26 @@ struct RecordRunner {
             }
         }
 
-        let history = config.output.keepSessionHistory
+        let history = config.output.keepSessionHistory && !isRerun
             ? SessionHistory(paths: paths, limit: config.output.sessionHistoryLimit)
             : nil
+        // Microphone dictations only: a transcribed file already exists.
+        let keepsRecording = inputFile == nil && config.keepsRecording(for: app?.bundleID)
+        let recordings = keepsRecording ? RecordingKeeper(store: RecordingStore(paths: paths), background: false) : nil
         let router = OutputRouter(
             history: history,
             // `vox transcribe` of an existing file is not a dictation: no
             // stats row for it.
-            insights: inputFile == nil ? InsightsRecorder(store: InsightsStore(paths: paths), config: config) : nil
+            insights: inputFile == nil ? InsightsRecorder(store: InsightsStore(paths: paths), config: config) : nil,
+            recordings: recordings
         )
+        defer {
+            // The app sweeps on launch and daily; a CLI-only user gets the
+            // same retention from here.
+            if !isRerun {
+                RecordingStore(paths: paths).sweep(retention: config.output.recordingRetention)
+            }
+        }
         let rendered = try router.deliver(
             result: result,
             destination: destination,
@@ -216,7 +260,8 @@ struct RecordRunner {
                 ? .blocking(OutputRouter.ClipboardRestore.pasteSettleDelay)
                 : .never,
             app: app,
-            source: .cli
+            source: .cli,
+            audio: keepsRecording ? pipeline.capturedAudio : nil
         )
         if !quiet {
             if let modeError = result.modeError {
