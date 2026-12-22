@@ -39,7 +39,7 @@ final class AppModesTests: XCTestCase {
         var config = config()
         try config.setAppMode(bundleId: "com.example.Mail", appName: "Mail", mode: "memo")
         try config.setAppMode(bundleId: "COM.EXAMPLE.MAIL", appName: nil, mode: "raw")
-        XCTAssertEqual(config.appModeRules, [AppModeRule(bundleId: "COM.EXAMPLE.MAIL", appName: "Mail", mode: "raw")])
+        XCTAssertEqual(config.appModeRules, [AppModeRule(bundleId: "com.example.Mail", appName: "Mail", mode: "raw")], "keeps the casing first stored")
         XCTAssertThrowsError(try config.setAppMode(bundleId: "com.example.Mail", appName: nil, mode: "nope"))
         XCTAssertTrue(config.removeAppMode(bundleId: "com.example.mail"))
         XCTAssertNil(config.appModes, "no rules is nil, so the key stays out of config.json")

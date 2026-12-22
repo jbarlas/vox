@@ -54,6 +54,21 @@ enum AppModesSnapshot {
                 print(url.path)
             }
         }
+        // The window while config.json can't be read (a separate scratch
+        // folder under the same home, so the rules above stay intact).
+        let broken = VoxPaths(supportDirectory: URL(fileURLWithPath: home).appendingPathComponent("unreadable-config"))
+        try? broken.createSupportDirectories()
+        try? Data(#"{"model": "base.en", "hotkey": "#.utf8).write(to: broken.configFile)
+        let brokenState = AppState(paths: broken, tracksApps: false)
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            let scheme = appearance == .darkAqua ? "dark" : "light"
+            let url = output.appendingPathComponent("window-config-unreadable-\(scheme).png")
+            InsightsSnapshot.render(
+                WindowStandIn(state: brokenState, section: .appModes), size: VoxWindow.defaultSize,
+                appearance: appearance, to: url, hiddenTitleBar: true
+            )
+            print(url.path)
+        }
         exit(0)
     }
 

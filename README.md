@@ -329,6 +329,14 @@ One JSON file is shared by the CLI and the app, at
 `$VOX_HOME`). Edit it with `vox config set <key> <value>`; `vox config list` shows
 every key.
 
+If the file can't be read (say, a typo from a hand edit), Vox never writes
+over it. The app runs on default settings, shows the error at the top of its
+window and refuses to save changes until you fix the file and click
+**Reload**, or click **Back Up and Use Defaults** (which moves it aside as
+`config.invalid-<time>.json`). `vox` commands report the error and change
+nothing. Keys an older Vox or `vox` doesn't know, written by a newer one, are
+kept when it saves.
+
 Notable keys: `model`, `default_mode`, `language`, `vocab`, `hotkey.*`,
 `recording.max_duration_seconds`, `recording.silence_timeout_seconds`,
 `recording.silence_threshold_db`, `output.destination` (the popover has a
@@ -524,22 +532,26 @@ drops its rules, so those apps go back to the default.
 Which mode a dictation uses, in order:
 
 1. A mode picked in the menu bar's Mode menu. It applies to the **next
-   dictation only** (hotkey or Start, whichever comes first) and then clears;
-   the menu says "For the next dictation only" with a Reset link while one is
-   pending.
-2. The rule for the app in front when the dictation starts. For a hotkey
-   dictation, that's the frontmost app. For one started from the menu bar,
-   it's the last app you were in before Vox (the one the text is pasted into).
+   dictation only** (hotkey or Start, whichever comes first), **in the app the
+   menu showed**, and **within 10 minutes**; then it clears. Switching to
+   another app also clears it. While one is pending the menu says "Next
+   dictation in <app> only, within 10 min" with a Reset link.
+2. The rule for the app the text goes to. For a hotkey dictation, that's the
+   frontmost app. For one started from the menu bar, it's the last app you
+   were in before Vox (where the text is pasted). With Vox's own window in
+   front, a hotkey dictation goes into Vox, so no app's rule applies.
 3. `default_mode`.
 
 A rule naming a mode that no longer exists is skipped (that app gets the
-default mode) rather than failing the dictation.
+default mode) rather than failing the dictation. Vox itself can't have a rule.
 
 With an app in front, the Mode menu shows "Mode in <app>" and a checkbox,
 **Always use <mode> in <app>**, which makes the shown mode that app's rule in
-one click (unchecking it removes the rule). The Mode menu no longer changes
-the default mode: set that in the Modes pane or in App modes' "Any other
-app" row.
+one click (unchecking it removes the rule).
+
+**Changed:** the popover's Mode menu used to set the default mode, and no
+longer does. Set the default in the Modes pane, in App modes' "Any other
+app" row, or with `vox modes set-default <mode>`.
 
 ```bash
 vox modes app                              # list rules, then "Any other app"
@@ -549,7 +561,10 @@ vox modes app remove com.apple.Terminal
 
 `vox record` and `vox transcribe` don't use app rules. From the CLI the app in
 front is the terminal that ran vox, so they keep `--mode` or `default_mode`.
-Rules are stored in `config.json` as `app_modes`.
+Rules are stored in `config.json` as `app_modes`, a list of
+`{"bundle_id", "mode", "app_name"}`. An entry Vox can't read (no mode, say)
+is skipped with a warning on stderr rather than making the whole file
+unreadable, and is dropped the next time the config is saved.
 
 ### Local LLM setup
 

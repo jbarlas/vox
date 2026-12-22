@@ -75,15 +75,25 @@ struct VoxWindowView: View {
     }
 
     /// The detail pane for a section (also used by the offscreen renders).
-    @ViewBuilder
+    /// Above every pane: the unreadable-config banner, when there is one.
     static func pane(for section: VoxSection, state: AppState, show: @escaping (VoxSection) -> Void) -> some View {
+        VStack(spacing: 0) {
+            if let message = state.configLoadError {
+                ConfigErrorBanner(state: state, message: message)
+            }
+            sectionPane(for: section, state: state, show: show)
+        }
+    }
+
+    @ViewBuilder
+    private static func sectionPane(for section: VoxSection, state: AppState, show: @escaping (VoxSection) -> Void) -> some View {
         switch section {
         case .history: HistoryPane(model: state.insights)
         case .insights: InsightsPane(model: state.insights, showHistory: { show(.history) })
         case .vocabulary: VocabularyPane(state: state)
         case .modes: ModesPane(state: state)
         case .appModes:
-            AppModesPane(config: state.config, loadUsage: { state.dictatedApps() }, save: { state.save($0) })
+            AppModesPane(config: state.config, loadUsage: { await state.dictatedApps() }, save: { state.save($0) })
         case .snippets:
             ComingSoonPane(
                 section: "Snippets", systemImage: section.systemImage,
@@ -125,5 +135,48 @@ private struct NoSidebarToggle: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+/// Shown above every pane while config.json can't be read. Vox is then
+/// running on defaults and refuses to save over the file; this says so and
+/// offers the ways out.
+struct ConfigErrorBanner: View {
+    @ObservedObject var state: AppState
+    let message: String
+    @State private var resetError: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("Vox can't read its settings file", systemImage: "exclamationmark.triangle.fill")
+                .font(.callout.weight(.semibold))
+                .foregroundStyle(.orange)
+            Text("Vox is using default settings for now and won't save changes over the file. Fix it, then reload.")
+                .font(.caption)
+            Text(resetError ?? message)
+                .font(.caption.monospaced())
+                .foregroundStyle(.secondary)
+                .lineLimit(4)
+                .textSelection(.enabled)
+            HStack {
+                Button("Reload") { state.reloadConfig() }
+                Button("Show in Finder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([state.paths.configFile])
+                }
+                Spacer()
+                Button("Back Up and Use Defaults") {
+                    if case .failure(let error) = state.resetUnreadableConfig() {
+                        resetError = error.localizedDescription
+                    }
+                }
+                .help("Moves the file aside as config.invalid-<time>.json and starts over with default settings")
+            }
+            .controlSize(.small)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.orange.opacity(0.12)))
+        .padding(.horizontal, 24)
+        .padding(.top, 12)
     }
 }

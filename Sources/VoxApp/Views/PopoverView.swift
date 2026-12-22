@@ -54,7 +54,7 @@ struct PopoverView: View {
             ModeMenuSection(
                 config: state.config,
                 app: state.lastExternalApp,
-                pickedMode: $state.pickedMode,
+                pickedMode: pickBinding,
                 setAppMode: { mode, app in state.setAppMode(mode, for: app) },
                 removeAppMode: { state.removeAppMode(bundleId: $0) },
                 openAppModes: { openWindow(.appModes) }
@@ -106,6 +106,17 @@ struct PopoverView: View {
         .padding(16)
         .frame(width: 320)
         .tint(VoxTheme.accent)
+    }
+
+    /// The Mode menu's pick, for the app it shows; an expired pick or one
+    /// for another app reads as none.
+    private var pickBinding: Binding<String?> {
+        Binding(
+            get: { state.modePick?.mode(forApp: state.lastExternalApp?.bundleID) },
+            set: { mode in
+                state.modePick = mode.map { ModePick(mode: $0, appBundleId: state.lastExternalApp?.bundleID) }
+            }
+        )
     }
 
     private var doubleTapHint: some View {

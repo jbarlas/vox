@@ -48,7 +48,8 @@ public final class ConfigStore {
     public func save(_ config: VoxConfig) throws {
         try config.validate()
         try paths.createSupportDirectories()
-        let data = try VoxJSON.encoder(pretty: true).encode(config)
+        var data = try VoxJSON.encoder(pretty: true).encode(config)
+        data = try keepingUnknownKeys(in: data)
         do {
             // Atomic so a crash mid-write cannot leave the app and the CLI
             // sharing a truncated config.
@@ -59,6 +60,24 @@ public final class ConfigStore {
                 detail: error.localizedDescription
             )
         }
+    }
+
+    /// Carries over top-level keys from the file on disk that this build
+    /// doesn't know, so an older `vox` or Vox.app saving a setting doesn't
+    /// erase a newer one's (e.g. `app_modes` written by a newer build).
+    /// Only top-level keys; a key this build knows is always written as
+    /// this build has it, including leaving it out. When there is nothing to
+    /// carry over the encoded bytes are returned unchanged.
+    private func keepingUnknownKeys(in encoded: Data) throws -> Data {
+        guard let existing = try? Data(contentsOf: paths.configFile),
+            let old = try? JSONSerialization.jsonObject(with: existing) as? [String: Any]
+        else { return encoded }
+        let unknown = old.filter { !VoxConfig.knownJSONKeys.contains($0.key) }
+        guard !unknown.isEmpty,
+            var merged = try JSONSerialization.jsonObject(with: encoded) as? [String: Any]
+        else { return encoded }
+        for (key, value) in unknown { merged[key] = value }
+        return try JSONSerialization.data(withJSONObject: merged, options: [.prettyPrinted, .sortedKeys])
     }
 
     private static let backupTimestamp: DateFormatter = {
@@ -125,6 +144,24 @@ public final class ConfigStore {
         try FileLock.withLock(at: paths.configLockFile, body)
     }
 
+    /// Like `update`, but says apart a file that can't be read: then it
+    /// throws `UnreadableConfigError` and writes nothing, so a hand-edit
+    /// mistake (or a file from a newer Vox) is never replaced with defaults.
+    /// A missing file is fine: `load` gives defaults and this creates it.
+    public func updateIfReadable(_ mutate: (inout VoxConfig) throws -> Void) throws -> VoxConfig {
+        try withLock {
+            var config: VoxConfig
+            do {
+                config = try load()
+            } catch {
+                throw UnreadableConfigError(path: paths.configFile.path, underlying: error)
+            }
+            try mutate(&config)
+            try save(config)
+            return config
+        }
+    }
+
     public func update(_ mutate: (inout VoxConfig) throws -> Void) throws -> VoxConfig {
         try withLock {
             var config = try load()
@@ -132,5 +169,19 @@ public final class ConfigStore {
             try save(config)
             return config
         }
+    }
+}
+
+/// config.json exists but can't be read or parsed. Nothing was written.
+public struct UnreadableConfigError: Error, CustomStringConvertible {
+    public let path: String
+    public let underlying: Error
+
+    public var reason: String {
+        underlying.localizedDescription
+    }
+
+    public var description: String {
+        "Vox can't read \(path), so it isn't saving changes over it. Fix the file (or move it aside), then reload. \(reason)"
     }
 }

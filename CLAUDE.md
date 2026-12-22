@@ -95,6 +95,18 @@ offscreen SwiftUI view is empty, so VoiceOver labels can't be checked there.
   would silently overwrite it. `scripts/sign.sh` signs `vox-cli` at that path
   for the same reason. Don't rename either back to `vox`.
 
+- **Never write over a `config.json` that didn't parse.** App saves go
+  through `ConfigStore.updateIfReadable`, which re-reads under the lock and
+  throws `UnreadableConfigError` without writing; the window shows
+  `configLoadError` until the file is fixed or the user picks Back Up and Use
+  Defaults. Don't reintroduce a `(try? load()) ?? inMemoryConfig` fallback in
+  a save path: that is how a one-character typo became a reset to defaults.
+  `ConfigStore.save` also keeps top-level keys this build doesn't know
+  (`VoxConfig.knownJSONKeys`), so an older binary doesn't erase a newer
+  field; nested unknown keys are not kept. A user-edited list (like
+  `app_modes`) should decode element by element
+  (`AppModeRule.decodeLeniently`) so one bad entry can't fail the file.
+
 - **Adding a field to `SessionEntry`, `VoxConfig`, or any of its nested
   structs must be `Optional`.** Both `config.json` and `sessions.json` are
   long-lived files that predate whatever field you're adding; a

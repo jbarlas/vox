@@ -5,7 +5,8 @@ import VoxKit
 ///
 /// It shows the mode the next dictation will use in the last app you were
 /// in (`app`). Picking a different one applies to the next dictation only,
-/// hotkey or Start; "Always use … in <app>" makes it that app's rule in one
+/// hotkey or Start, in that app and within `ModePick.lifetime` (switching to
+/// another app drops it); "Always use … in <app>" makes it that app's rule in one
 /// click. The default mode is set in the Modes or App modes pane.
 ///
 /// Plain inputs (no `AppState`) so offscreen renders can show it.
@@ -50,7 +51,10 @@ struct ModeMenuSection: View {
 
     private func caption(_ resolution: ModeResolution) -> String {
         switch resolution.reason {
-        case .picked: return "For the next dictation only"
+        case .picked:
+            let minutes = Int(ModePick.lifetime / 60)
+            if let name = app?.name { return "Next dictation in \(name) only, within \(minutes) min" }
+            return "Next dictation only, within \(minutes) min"
         case .appRule(let rule): return "\(rule.appName ?? app?.name ?? "This app")'s mode"
         case .defaultMode: return "Default mode"
         }

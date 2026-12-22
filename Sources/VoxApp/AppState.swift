@@ -26,9 +26,11 @@ final class AppState: ObservableObject {
     /// `config` holds defaults that have deliberately not been written back.
     @Published private(set) var configLoadError: String?
 
-    /// A mode picked in the menu bar for the next dictation only. Cleared
-    /// when that dictation starts; `nil` lets the app rule or default decide.
-    @Published var pickedMode: String?
+    /// A mode picked in the menu bar for the next dictation only, in the app
+    /// it was picked for and within `ModePick.lifetime`. Cleared when a
+    /// dictation starts or another app comes to the front; `nil` lets the
+    /// app rule or default decide.
+    @Published var modePick: ModePick?
     /// The last app other than Vox that was in front: what a menu-bar
     /// dictation pastes into, and what the Mode menu's "Always use" offers.
     @Published private(set) var lastExternalApp: AppRef?
@@ -37,7 +39,7 @@ final class AppState: ObservableObject {
     /// Called after a config save so the hotkey registration can follow.
     var onConfigChange: ((VoxConfig) -> Void)?
 
-    private let paths: VoxPaths
+    let paths: VoxPaths
     private let store: ConfigStore
     private let sessionHistory: SessionHistory
     /// Held across runs so the model stays resident on the GPU between
@@ -96,7 +98,17 @@ final class AppState: ObservableObject {
             guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
                 let ref = Self.externalApp(app)
             else { return }
-            MainActor.assumeIsolated { self?.lastExternalApp = ref }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.lastExternalApp = ref
+                // A pick was for the app the menu showed; switching away
+                // from it ends the pick.
+                if let pick = self.modePick, let pickedFor = pick.appBundleId,
+                    pickedFor.caseInsensitiveCompare(ref.bundleID ?? "") != .orderedSame
+                {
+                    self.modePick = nil
+                }
+            }
         }
     }
 
@@ -118,7 +130,7 @@ final class AppState: ObservableObject {
     func setAppMode(_ mode: String, for app: AppRef) {
         guard let bundleId = app.bundleID else { return }
         if save({ try $0.setAppMode(bundleId: bundleId, appName: app.name, mode: mode) }) == nil {
-            pickedMode = nil
+            modePick = nil
         }
     }
 
@@ -128,8 +140,13 @@ final class AppState: ObservableObject {
 
     /// Apps dictated into in the last `days` days, most first, from the
     /// Insights log (empty when Insights is off or nothing has an app).
-    func dictatedApps(days: Double = 30) -> [AppUsage] {
-        AppUsage.ranked(insightsStore.rows(), since: Date().addingTimeInterval(-days * 86_400))
+    /// Reads the whole log, which can take seconds for a long history, so
+    /// it runs off the main thread.
+    nonisolated func dictatedApps(days: Double = 30) async -> [AppUsage] {
+        let store = insightsStore
+        return await Task.detached(priority: .userInitiated) {
+            AppUsage.ranked(store.rows(), since: Date().addingTimeInterval(-days * 86_400))
+        }.value
     }
 
     // MARK: - Config
@@ -142,43 +159,52 @@ final class AppState: ObservableObject {
     ///
     /// Returns the message of whatever went wrong, for a caller (Settings)
     /// that has somewhere better to show a rejected edit than the menu bar.
+    ///
+    /// Never writes over a config.json it can't read, whether it was
+    /// unreadable at launch or became so since (a hand edit): the change is
+    /// refused, `configLoadError` says why, and the file stays as it is. A
+    /// file repaired since launch is picked up here.
     @discardableResult
     func save(_ mutate: (inout VoxConfig) throws -> Void) -> String? {
         do {
-            // Defaults must not quietly replace a config we only failed to
-            // parse. Re-read first: if the file was repaired externally since
-            // launch, load it and keep the user's settings; only quarantine a
-            // file that is still unreadable. The whole re-read/mutate/write
-            // runs under the cross-process lock so a `vox config set` racing
-            // this cannot be read stale and then overwritten.
-            let fresh: VoxConfig = try store.withLock {
-                var fresh: VoxConfig
-                if configLoadError != nil {
-                    if let repaired = try? store.load() {
-                        fresh = repaired
-                        configLoadError = nil
-                    } else {
-                        try store.quarantineUnreadableFile()
-                        configLoadError = nil
-                        fresh = config
-                    }
-                } else {
-                    fresh = (try? store.load()) ?? config
-                }
-                try mutate(&fresh)
-                try store.save(fresh)
-                return fresh
-            }
+            // Re-read, mutate and write under the cross-process lock, so a
+            // `vox config set` racing this cannot be read stale and then
+            // overwritten.
+            let fresh = try store.updateIfReadable(mutate)
+            configLoadError = nil
             config = fresh
             feedback.config = fresh.feedback
             activation.activation = fresh.hotkey.activation
             onConfigChange?(fresh)
             insights?.configDidChange(fresh)
             return nil
+        } catch let error as UnreadableConfigError {
+            configLoadError = error.description
+            status = .failed("Can't read config.json; changes aren't saved")
+            return error.description
         } catch {
             let message = voxMessage(for: error)
             status = .failed(message)
             return message
+        }
+    }
+
+    /// The explicit way out of an unreadable config: move it aside (kept as
+    /// a timestamped `config.invalid-*.json`) and start from defaults.
+    /// Returns where the old file went, or an error message.
+    func resetUnreadableConfig() -> Result<URL?, Error> {
+        do {
+            let backup: URL? = try store.withLock {
+                // Repaired meanwhile: nothing to reset.
+                if (try? store.load()) != nil { return nil }
+                let moved = try store.quarantineUnreadableFile()
+                try store.save(VoxConfig())
+                return moved
+            }
+            reloadConfig()
+            return .success(backup)
+        } catch {
+            return .failure(error)
         }
     }
 
@@ -282,12 +308,16 @@ final class AppState: ObservableObject {
     func startDictation(modeName: String? = nil, source: InsightsSource = .popover, app: AppRef? = nil) -> Bool {
         guard dictationLifecycle.canStart else { return false }
         let startedAt = Date()
-        // A menu-bar pick counts for this one dictation. A menu-bar start
-        // (no app) uses the rule of the app it will paste into.
-        let resolution = ModeResolution.resolve(
-            config: config, picked: modeName ?? pickedMode, appBundleId: (app ?? lastExternalApp)?.bundleID
-        )
-        pickedMode = nil
+        // The app the text goes to. A hotkey start reads the frontmost app,
+        // which is nil when that is Vox itself (its window): the text goes
+        // into Vox, so no app's rule applies. A menu-bar start pastes into
+        // the last app before Vox.
+        let target = source == .hotkey ? app : (app ?? lastExternalApp)
+        // A menu-bar pick counts for this one dictation, if it is still for
+        // this app and recent enough.
+        let picked = modeName ?? modePick?.mode(forApp: target?.bundleID, at: startedAt)
+        let resolution = ModeResolution.resolve(config: config, picked: picked, appBundleId: target?.bundleID)
+        modePick = nil
         let requestedMode = resolution.mode
         let pipeline = DictationPipeline(config: config, paths: paths, engine: engine)
         self.pipeline = pipeline

@@ -14,10 +14,96 @@ public struct AppModeRule: Codable, Sendable, Equatable, Hashable, Identifiable 
 
     public var id: String { bundleId.lowercased() }
 
+    /// Vox's own app. It can't have a rule: with Vox in front the text goes
+    /// into Vox, and that uses the default mode.
+    public static let voxBundleId = "ai.vox.Vox"
+
     public init(bundleId: String, appName: String? = nil, mode: String) {
         self.bundleId = bundleId
         self.appName = appName
         self.mode = mode
+    }
+
+    /// Reads `app_modes` one rule at a time, so a hand-edited or
+    /// future-version entry that doesn't parse is dropped instead of making
+    /// the whole config unreadable. Also dropped: a rule with an empty bundle
+    /// id or mode, and a second rule for the same app (case-insensitive; the
+    /// first wins). A value that isn't a list at all is ignored. Each drop is
+    /// reported through `onDrop`.
+    static func decodeLeniently<Key: CodingKey>(
+        from container: KeyedDecodingContainer<Key>, forKey key: Key,
+        onDrop: (String) -> Void = AppModeRule.logDrop
+    ) -> [AppModeRule]? {
+        guard container.contains(key), (try? container.decodeNil(forKey: key)) != true else { return nil }
+        guard var list = try? container.nestedUnkeyedContainer(forKey: key) else {
+            onDrop("app_modes is not a list; ignoring it")
+            return nil
+        }
+        var rules: [AppModeRule] = []
+        var seen = Set<String>()
+        while !list.isAtEnd {
+            let position = list.currentIndex
+            guard let rule = try? list.decode(AppModeRule.self) else {
+                // A failed decode doesn't advance the container; skip the value.
+                _ = try? list.decode(SkippedValue.self)
+                onDrop("app_modes[\(position)] is not a valid rule; ignoring it")
+                continue
+            }
+            let bundleId = rule.bundleId.trimmingCharacters(in: .whitespaces)
+            let mode = rule.mode.trimmingCharacters(in: .whitespaces)
+            guard !bundleId.isEmpty, !mode.isEmpty else {
+                onDrop("app_modes[\(position)] has no app or no mode; ignoring it")
+                continue
+            }
+            guard seen.insert(bundleId.lowercased()).inserted else {
+                onDrop("app_modes[\(position)] repeats \(bundleId); keeping the first")
+                continue
+            }
+            rules.append(AppModeRule(bundleId: bundleId, appName: rule.appName, mode: mode))
+        }
+        return rules.isEmpty ? nil : rules
+    }
+
+    static func logDrop(_ message: String) {
+        FileHandle.standardError.write(Data("vox: config.json: \(message)\n".utf8))
+    }
+
+    /// Decodes (and discards) any JSON value.
+    private struct SkippedValue: Decodable {
+        init(from decoder: Decoder) throws {}
+    }
+}
+
+/// A mode picked in the menu bar's Mode menu for one dictation.
+///
+/// It applies to the next dictation in the app it was picked for, and only
+/// for `lifetime` after it was picked: a pick made and forgotten must not
+/// change a dictation hours later, or in another app.
+public struct ModePick: Sendable, Equatable {
+    public static let lifetime: TimeInterval = 10 * 60
+
+    public var mode: String
+    /// The app the Mode menu showed when the pick was made; `nil` when it
+    /// showed none, and then the pick applies wherever the dictation goes.
+    public var appBundleId: String?
+    public var madeAt: Date
+
+    public init(mode: String, appBundleId: String?, madeAt: Date = Date()) {
+        self.mode = mode
+        self.appBundleId = appBundleId
+        self.madeAt = madeAt
+    }
+
+    public var expiresAt: Date { madeAt.addingTimeInterval(Self.lifetime) }
+
+    /// The picked mode, if the pick still applies to a dictation into
+    /// `bundleId` at `now`.
+    public func mode(forApp bundleId: String?, at now: Date = Date()) -> String? {
+        guard now >= madeAt, now < expiresAt else { return nil }
+        if let appBundleId {
+            guard let bundleId, appBundleId.caseInsensitiveCompare(bundleId) == .orderedSame else { return nil }
+        }
+        return mode
     }
 }
 
@@ -59,11 +145,21 @@ extension VoxConfig {
     public mutating func setAppMode(bundleId: String, appName: String?, mode modeName: String) throws {
         let bundleId = bundleId.trimmingCharacters(in: .whitespaces)
         guard !bundleId.isEmpty else { throw VoxError.config("An app mode needs the app's bundle id") }
+        guard bundleId.caseInsensitiveCompare(AppModeRule.voxBundleId) != .orderedSame else {
+            throw VoxError.config(
+                "Vox itself can't have an app mode",
+                detail: "Dictating with Vox in front uses the default mode."
+            )
+        }
         guard let mode = mode(named: modeName) else {
             throw VoxError.config("Unknown mode '\(modeName)'", detail: "Defined modes: \(modes.map(\.name).joined(separator: ", "))")
         }
         var rules = appModeRules
-        let rule = AppModeRule(bundleId: bundleId, appName: appName ?? appModeRule(for: bundleId)?.appName, mode: mode.name)
+        // Re-setting an app keeps its rule's bundle id as first stored.
+        let existing = appModeRule(for: bundleId)
+        let rule = AppModeRule(
+            bundleId: existing?.bundleId ?? bundleId, appName: appName ?? existing?.appName, mode: mode.name
+        )
         if let index = rules.firstIndex(where: { $0.id == rule.id }) {
             rules[index] = rule
         } else {
@@ -75,6 +171,7 @@ extension VoxConfig {
     /// Removes the rule for `bundleId`; returns whether there was one.
     @discardableResult
     public mutating func removeAppMode(bundleId: String) -> Bool {
+        let bundleId = bundleId.trimmingCharacters(in: .whitespaces)
         let before = appModeRules.count
         let rules = appModeRules.filter { $0.bundleId.caseInsensitiveCompare(bundleId) != .orderedSame }
         appModes = rules.isEmpty ? nil : rules

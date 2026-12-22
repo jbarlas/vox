@@ -11,8 +11,9 @@ import VoxKit
 struct AppModesPane: View {
     let config: VoxConfig
     /// Apps dictated into recently, most first (`AppUsage.ranked`). Read
-    /// once when the pane appears, not on every redraw.
-    let loadUsage: () -> [AppUsage]
+    /// off the main thread when the pane appears; the rules show at once
+    /// and the counts fill in when it's done.
+    let loadUsage: () async -> [AppUsage]
     @State private var usage: [AppUsage] = []
     /// Applies one change to the config; returns an error message, if any.
     let save: ((inout VoxConfig) throws -> Void) -> String?
@@ -47,7 +48,7 @@ struct AppModesPane: View {
                 Text(error).font(.caption).foregroundStyle(.orange)
             }
         }
-        .onAppear { usage = loadUsage() }
+        .task { usage = await loadUsage() }
     }
 
     // MARK: Rows

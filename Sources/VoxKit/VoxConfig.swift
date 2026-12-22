@@ -96,7 +96,8 @@ public struct VoxConfig: Codable, Sendable, Equatable {
         modes = try container.decodeIfPresent([ModeDefinition].self, forKey: .modes)
             ?? ModeDefinition.builtIns
         insights = try container.decodeIfPresent(InsightsConfig.self, forKey: .insights)
-        appModes = try container.decodeIfPresent([AppModeRule].self, forKey: .appModes)
+        // Never fails the config: a bad rule is dropped on its own.
+        appModes = AppModeRule.decodeLeniently(from: container, forKey: .appModes)
         sendSeededVocabToRemoteLlm = try container.decodeIfPresent(Bool.self, forKey: .sendSeededVocabToRemoteLlm)
         let offered = try container.decodeIfPresent([String].self, forKey: .offeredBuiltInModes)
             ?? ModeDefinition.originalBuiltInNames
@@ -105,6 +106,31 @@ public struct VoxConfig: Codable, Sendable, Equatable {
             modes.append(builtIn)
         }
         offeredBuiltInModes = Array(Set(offered).union(ModeDefinition.builtIns.map(\.name))).sorted()
+    }
+
+    /// Every top-level key this build reads and writes, as spelled in
+    /// config.json: each stored property, through VoxJSON's own key strategy
+    /// (so it can't drift from what the encoder writes).
+    public static let knownJSONKeys: Set<String> = {
+        let names = Mirror(reflecting: VoxConfig()).children.compactMap(\.label)
+        guard let data = try? VoxJSON.encoder().encode(KeyProbe(names: names)),
+            let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return [] }
+        return Set(object.keys)
+    }()
+
+    private struct KeyProbe: Encodable {
+        struct Key: CodingKey {
+            var stringValue: String
+            var intValue: Int? { nil }
+            init(stringValue: String) { self.stringValue = stringValue }
+            init?(intValue: Int) { nil }
+        }
+        let names: [String]
+        func encode(to encoder: Encoder) throws {
+            var container = encoder.container(keyedBy: Key.self)
+            for name in names { try container.encode(0, forKey: Key(stringValue: name)) }
+        }
     }
 
     public func mode(named name: String) -> ModeDefinition? {
