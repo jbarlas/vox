@@ -59,6 +59,8 @@ struct InsightsDashboard: View {
                     .onAppear { contentWidth = geometry.size.width }
                     .onChange(of: geometry.size.width) { contentWidth = $0 }
             })
+            .buttonStyle(VoxCapsuleButtonStyle(kind: .secondary, size: .small))
+            .voxGlassGroup()
             .padding(.horizontal, 24)
             .padding(.top, 8)
             .padding(.bottom, 28)
@@ -118,8 +120,8 @@ struct InsightsDashboard: View {
         ) {
             Text(typingCaption)
             Button(typingLink) { showingTypingSheet = true }
-                .buttonStyle(.link)
-                .foregroundStyle(VoxTheme.accent)
+                .voxLink()
+                .foregroundStyle(VoxTheme.accentText)
                 .help("Set your own typing speed, or take a quick typing test")
         }
     }
@@ -349,12 +351,12 @@ private struct WPMChart: View {
                         .interpolationMethod(.monotone)
                 }
                 LineMark(x: .value("Day", point.date), y: .value("WPM", point.wpm), series: .value("Run", run))
-                    .foregroundStyle(VoxTheme.accent)
+                    .foregroundStyle(VoxTheme.accentText)
                     .interpolationMethod(.monotone)
                 // Every point is marked, so a day standing alone between gaps
                 // still shows.
                 PointMark(x: .value("Day", point.date), y: .value("WPM", point.wpm))
-                    .foregroundStyle(VoxTheme.accent)
+                    .foregroundStyle(VoxTheme.accentText)
                     .symbolSize(series.bucket == .session ? 24 : 14)
             }
             // Average for the selected range; its value is in the header, so
@@ -417,7 +419,7 @@ private struct CategoryRow: View {
                 }
                 .padding(.leading, 16)
                 Button("Show these sessions", action: showSessions)
-                    .buttonStyle(.link)
+                    .voxLink()
                     .font(.caption)
                     .padding(.leading, 16)
             }

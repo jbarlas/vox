@@ -30,8 +30,14 @@ It also renders every pane of the Vox window and the popover into `DIR/window`
 (`--window`). Real Liquid Glass (`glassEffect`, the system sidebar) never
 draws offscreen — not with `ImageRenderer`, an unshown window's
 `cacheDisplay`, or `CALayer.render` — so those renders set `VOX_NO_GLASS=1`
-(the macOS 13–15 fallback look) and draw a stand-in for the sidebar. Check
-real glass on screen after installing. `--check-window-presence` drives the
+(the macOS 13–15 fallback look), over a synthetic wallpaper standing in for
+the blurred desktop (the behind-window material paints flat grey offscreen,
+so `VoxTheme.offscreenRender` makes it clear). The sidebar is Vox's own
+(`VoxSidebar`), not `NavigationSplitView`, so it renders as is. Check real
+glass on screen after installing. Buttons go through `voxButton(_:size:)`
+(primary / secondary / destructive), links through `voxLink()`, text inputs
+through `voxField()` / `voxEditor()`; a button with no style inside a pane
+or card is already a secondary capsule. `--check-window-presence` drives the
 real `VoxWindowController` (window never ordered in) through open/close
 cycles with a recording `ActivationHost` and fails on a wrong
 activation-policy call or a lost window frame; the rules themselves are

@@ -10,14 +10,35 @@ enum VoxTheme {
     /// it keeps contrast on light and dark glass alike.
     static let accent = Color(red: 0.36, green: 0.35, blue: 0.93)
 
+    /// The accent for text and glyphs (links, the selected pill, sidebar
+    /// icons): the same indigo in light mode, a lighter one in dark mode so
+    /// it stays legible on dark glass (≥ 4.5:1 on the dark card fill).
+    static let accentText = Color(nsColor: NSColor(name: "VoxAccentText") { appearance in
+        appearance.bestMatch(from: [.darkAqua, .vibrantDark, .accessibilityHighContrastDarkAqua]) != nil
+            ? NSColor(srgbRed: 0.66, green: 0.66, blue: 1.0, alpha: 1)
+            : NSColor(srgbRed: 0.33, green: 0.31, blue: 0.86, alpha: 1)
+    })
+
     /// Offscreen renders set `VOX_NO_GLASS=1`: real glass only draws in a
     /// window on screen, so a render shows the fallback instead of blanks.
     static let glassDisabled = ProcessInfo.processInfo.environment["VOX_NO_GLASS"] == "1"
+
+    /// Set by the offscreen renderer: the behind-window backdrop is drawn
+    /// as clear so the render's stand-in desktop shows through (a real one
+    /// paints flat grey offscreen).
+    nonisolated(unsafe) static var offscreenRender = false
 
     /// Whether the real Liquid Glass APIs are in use.
     static var usesGlass: Bool {
         if #available(macOS 26, *) { return !glassDisabled }
         return false
+    }
+
+    /// A faint white tint on glass surfaces so a card or the sidebar reads
+    /// lighter than (raised above) the backdrop it floats on, rather than
+    /// as a dark slab on a dark desktop.
+    static func glassLift(_ scheme: ColorScheme) -> Color {
+        Color.white.opacity(scheme == .dark ? 0.08 : 0.30)
     }
 
     static let titleFont = Font.system(size: 26, weight: .bold)
@@ -27,8 +48,53 @@ enum VoxTheme {
 
 // MARK: Surfaces
 
-/// A rounded card: real glass on macOS 26+, a light translucent panel with a
-/// hairline rim before that.
+/// Whether a view sits on a glass (or card) surface already: controls there
+/// skip their own glass, since glass on glass reads as a grey smear.
+private struct OnGlassSurfaceKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var voxOnSurface: Bool {
+        get { self[OnGlassSurfaceKey.self] }
+        set { self[OnGlassSurfaceKey.self] = newValue }
+    }
+}
+
+/// The light rim and top highlight that make a surface read as raised: a
+/// 1 pt edge brightest at the top, fading down, and a soft sheen over the
+/// top third. Drawn over real glass too, where the system's own edge alone
+/// is faint on a dark backdrop.
+struct VoxRim: View {
+    var radius: CGFloat
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        ZStack {
+            shape.fill(
+                LinearGradient(
+                    colors: [Color.white.opacity(scheme == .dark ? 0.07 : 0.30), Color.white.opacity(0)],
+                    startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.35)
+                )
+            )
+            shape.strokeBorder(
+                LinearGradient(
+                    colors: scheme == .dark
+                        ? [Color.white.opacity(0.30), Color.white.opacity(0.08), Color.white.opacity(0.04)]
+                        : [Color.white.opacity(0.95), Color.white.opacity(0.45), Color.black.opacity(0.06)],
+                    startPoint: .top, endPoint: .bottom
+                ),
+                lineWidth: 1
+            )
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+/// A raised rounded card. macOS 26+: real Liquid Glass with the Vox rim
+/// over it. Before that (and in offscreen renders): a translucent panel with
+/// the same rim, a soft shadow, and a faint top-down gradient.
 struct VoxCardBackground: ViewModifier {
     var radius: CGFloat = VoxTheme.cornerRadius
     @Environment(\.colorScheme) private var scheme
@@ -36,11 +102,26 @@ struct VoxCardBackground: ViewModifier {
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         if #available(macOS 26, *), VoxTheme.usesGlass {
-            content.glassEffect(.regular, in: shape)
+            content
+                .environment(\.voxOnSurface, true)
+                .glassEffect(.regular.tint(VoxTheme.glassLift(scheme)), in: shape)
+                .overlay(VoxRim(radius: radius))
         } else {
             content
-                .background(shape.fill(scheme == .dark ? Color.white.opacity(0.06) : Color.white.opacity(0.72)))
-                .overlay(shape.strokeBorder(scheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.07)))
+                .environment(\.voxOnSurface, true)
+                .background(
+                    shape
+                        .fill(
+                            LinearGradient(
+                                colors: scheme == .dark
+                                    ? [Color.white.opacity(0.13), Color.white.opacity(0.07)]
+                                    : [Color.white.opacity(0.82), Color.white.opacity(0.62)],
+                                startPoint: .top, endPoint: .bottom
+                            )
+                        )
+                        .shadow(color: .black.opacity(scheme == .dark ? 0.35 : 0.10), radius: 14, y: 6)
+                )
+                .overlay(VoxRim(radius: radius))
         }
     }
 }
@@ -53,51 +134,338 @@ extension View {
     /// A quiet inset panel for content already sitting on glass (the
     /// popover), where a second layer of glass would be glass on glass.
     func voxInset(radius: CGFloat = 12) -> some View {
-        background(RoundedRectangle(cornerRadius: radius, style: .continuous).fill(Color.primary.opacity(0.05)))
-            .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(Color.primary.opacity(0.06)))
+        background(RoundedRectangle(cornerRadius: radius, style: .continuous).fill(Color.primary.opacity(0.06)))
+            .overlay(VoxRim(radius: radius).opacity(0.7))
+            .environment(\.voxOnSurface, true)
     }
 
-    /// The accent-filled button: glass on macOS 26+, bordered before.
+    /// Groups a pane's glass cards (macOS 26+) so they share one sampling
+    /// pass and never sample each other; `spacing: 0` keeps them from
+    /// melting into one shape.
     @ViewBuilder
-    func voxProminentButton() -> some View {
+    func voxGlassGroup() -> some View {
         if #available(macOS 26, *), VoxTheme.usesGlass {
-            buttonStyle(.glassProminent)
-        } else if #available(macOS 14, *) {
-            buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+            GlassEffectContainer(spacing: 0) { self }
         } else {
-            buttonStyle(.borderedProminent)
-        }
-    }
-
-    /// A secondary capsule button: glass on macOS 26+, bordered before.
-    @ViewBuilder
-    func voxGlassButton() -> some View {
-        if #available(macOS 26, *), VoxTheme.usesGlass {
-            buttonStyle(.glass)
-        } else if #available(macOS 14, *) {
-            buttonStyle(.bordered).buttonBorderShape(.capsule)
-        } else {
-            buttonStyle(.bordered)
+            self
         }
     }
 }
 
+// MARK: Buttons
+
+/// The one button system: every button in the window and popover is one of
+/// these, in a capsule.
+enum VoxButtonKind {
+    /// The main action of a pane or card: indigo.
+    case primary
+    /// Everything else.
+    case secondary
+    /// Deletes or clears something.
+    case destructive
+}
+
+extension View {
+    /// A Vox capsule button. macOS 26+: `.glassProminent` tinted indigo
+    /// (primary) or `.glass` (secondary, destructive) — except on a card,
+    /// where a secondary button draws as a quiet capsule instead of glass
+    /// on glass. Before 26 (and in renders): the same shapes, drawn.
+    func voxButton(_ kind: VoxButtonKind = .secondary, size: ControlSize = .regular) -> some View {
+        modifier(VoxButtonModifier(kind: kind, size: size))
+    }
+
+    /// A text link in the accent colour (in place of `.link`, which draws
+    /// system blue whatever the tint).
+    func voxLink() -> some View {
+        buttonStyle(VoxLinkStyle())
+    }
+}
+
+struct VoxButtonModifier: ViewModifier {
+    let kind: VoxButtonKind
+    let size: ControlSize
+    @Environment(\.voxOnSurface) private var onSurface
+    @Environment(\.isEnabled) private var isEnabled
+
+    func body(content: Content) -> some View {
+        if #available(macOS 26, *), VoxTheme.usesGlass, useGlass {
+            glass(content).controlSize(size)
+        } else {
+            content.buttonStyle(VoxCapsuleButtonStyle(kind: kind, size: size))
+        }
+    }
+
+    /// Glass where it floats on the window backdrop; drawn capsules on a
+    /// card. A disabled primary also draws, so it reads as "not yet" rather
+    /// than as indigo text on a grey slab.
+    private var useGlass: Bool {
+        switch kind {
+        case .primary: return isEnabled
+        case .secondary, .destructive: return !onSurface
+        }
+    }
+
+    @available(macOS 26, *)
+    @ViewBuilder
+    private func glass(_ content: Content) -> some View {
+        switch kind {
+        case .primary:
+            content.buttonStyle(.glassProminent).buttonBorderShape(.capsule).tint(VoxTheme.accent)
+        case .secondary:
+            content.buttonStyle(.glass).buttonBorderShape(.capsule)
+        case .destructive:
+            content.buttonStyle(.glass).buttonBorderShape(.capsule).foregroundStyle(.red)
+        }
+    }
+}
+
+/// The drawn capsule behind `voxButton` (before macOS 26, on cards, and in
+/// offscreen renders).
+struct VoxCapsuleButtonStyle: ButtonStyle {
+    let kind: VoxButtonKind
+    var size: ControlSize = .regular
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.colorScheme) private var scheme
+
+    func makeBody(configuration: Configuration) -> some View {
+        let pressed = configuration.isPressed
+        let kind = configuration.role == .destructive && kind == .secondary ? .destructive : kind
+        return configuration.label
+            .font(.system(size: metrics.font, weight: kind == .primary ? .semibold : .medium))
+            .labelStyle(VoxButtonLabelStyle())
+            .lineLimit(1)
+            .foregroundStyle(foreground(kind))
+            .padding(.horizontal, metrics.horizontal)
+            .frame(minHeight: metrics.height)
+            .background(Capsule().fill(fill(kind, pressed: pressed)))
+            .contentShape(Capsule())
+            .opacity(isEnabled ? 1 : 0.45)
+            .animation(.easeOut(duration: 0.12), value: pressed)
+    }
+
+    private var metrics: (font: CGFloat, horizontal: CGFloat, height: CGFloat) {
+        switch size {
+        case .mini, .small: return (12, 11, 24)
+        case .large, .extraLarge: return (14, 18, 34)
+        default: return (13, 14, 28)
+        }
+    }
+
+    private func foreground(_ kind: VoxButtonKind) -> Color {
+        switch kind {
+        case .primary: return .white
+        case .secondary: return .primary
+        case .destructive: return .red
+        }
+    }
+
+    /// No hairline: a fractional-width capsule draws a 1 pt stroke as a
+    /// visible tick at each end. Depth comes from a top-lit gradient.
+    private func fill(_ kind: VoxButtonKind, pressed: Bool) -> LinearGradient {
+        let colors: [Color]
+        switch kind {
+        case .primary:
+            colors = pressed
+                ? [VoxTheme.accent.opacity(0.85), VoxTheme.accent.opacity(0.85)]
+                : [Color(red: 0.46, green: 0.45, blue: 0.98), VoxTheme.accent]
+        case .secondary, .destructive:
+            let base = (scheme == .dark ? 0.13 : 0.075) + (pressed ? 0.08 : 0)
+            colors = [Color.primary.opacity(base + 0.03), Color.primary.opacity(base)]
+        }
+        return LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom)
+    }
+}
+
+/// Icon and title a little closer than the default, for capsule buttons.
+private struct VoxButtonLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 5) {
+            configuration.icon.imageScale(.small)
+            configuration.title
+        }
+    }
+}
+
+/// An accent-coloured text button that underlines while pressed.
+struct VoxLinkStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(VoxTheme.accentText)
+            .underline(configuration.isPressed)
+            .opacity(isEnabled ? (configuration.isPressed ? 0.7 : 1) : 0.4)
+            .contentShape(Rectangle())
+    }
+}
+
+/// A pull-down `Menu` drawn as a secondary capsule, matching `voxButton`.
+struct VoxMenuCapsule: ViewModifier {
+    var size: ControlSize = .small
+    @Environment(\.colorScheme) private var scheme
+
+    func body(content: Content) -> some View {
+        let small = size == .small || size == .mini
+        content
+            .menuStyle(.borderlessButton)
+            .tint(Color.primary)
+            .fixedSize()
+            .font(.system(size: small ? 12 : 13, weight: .medium))
+            .padding(.horizontal, small ? 11 : 14)
+            .frame(minHeight: small ? 24 : 28)
+            .background(Capsule().fill(Color.primary.opacity(scheme == .dark ? 0.13 : 0.075)))
+            .contentShape(Capsule())
+    }
+}
+
+extension View {
+    func voxMenuCapsule(size: ControlSize = .small) -> some View { modifier(VoxMenuCapsule(size: size)) }
+}
+
+/// An icon-only button (play a sound, show in Finder, remove a row): the
+/// glyph in secondary, indigo with a soft round wash on hover.
+struct VoxIconButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        IconButtonBody(configuration: configuration, isEnabled: isEnabled)
+    }
+
+    private struct IconButtonBody: View {
+        let configuration: Configuration
+        let isEnabled: Bool
+        @State private var hovering = false
+
+        var body: some View {
+            configuration.label
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(hovering && isEnabled ? VoxTheme.accentText : Color.secondary)
+                .frame(width: 24, height: 24)
+                .background(Circle().fill(Color.primary.opacity(configuration.isPressed ? 0.14 : hovering ? 0.08 : 0)))
+                .contentShape(Circle())
+                .opacity(isEnabled ? 1 : 0.4)
+                .onHover { hovering = $0 }
+        }
+    }
+}
+
+/// A small filled capsule tag ("Default", "Soon").
+struct VoxBadge: View {
+    let text: String
+    /// On an indigo (selected) row the badge turns white-on-translucent.
+    var inverted = false
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(Color.white)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(Capsule().fill(inverted ? Color.white.opacity(0.25) : VoxTheme.accent))
+    }
+}
+
+// MARK: Fields
+
+/// Text inputs that sit on cards: a rounded, slightly recessed well with a
+/// hairline edge that turns indigo while editing (replaces the default
+/// bezelled box).
+struct VoxFieldBackground: ViewModifier {
+    var radius: CGFloat = 9
+    var focused: Bool
+    @Environment(\.colorScheme) private var scheme
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        content
+            .background(shape.fill(scheme == .dark ? Color.black.opacity(0.22) : Color.white.opacity(0.75)))
+            .overlay(
+                shape.strokeBorder(
+                    focused ? VoxTheme.accent.opacity(0.9) : Color.primary.opacity(scheme == .dark ? 0.14 : 0.12),
+                    lineWidth: focused ? 1.5 : 1
+                )
+            )
+    }
+}
+
+private struct VoxFieldModifier: ViewModifier {
+    @FocusState private var focused: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .textFieldStyle(.plain)
+            .font(.system(size: 13))
+            .focused($focused)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .modifier(VoxFieldBackground(focused: focused))
+    }
+}
+
+private struct VoxEditorModifier: ViewModifier {
+    @FocusState private var focused: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .font(.system(size: 13))
+            .lineSpacing(2)
+            .scrollContentBackground(.hidden)
+            .focused($focused)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 8)
+            .modifier(VoxFieldBackground(radius: 11, focused: focused))
+    }
+}
+
+extension View {
+    /// A Vox text field (apply to a `TextField`).
+    func voxField() -> some View { modifier(VoxFieldModifier()) }
+
+    /// A Vox multi-line editor (apply to a `TextEditor`).
+    func voxEditor() -> some View { modifier(VoxEditorModifier()) }
+}
+
 /// The window's content background: the desktop behind it, blurred, so the
-/// content sits on a soft translucent layer rather than flat grey.
-struct WindowBackdrop: NSViewRepresentable {
-    var material: NSVisualEffectView.Material = .underWindowBackground
+/// panes sit on a light, see-through layer rather than flat grey.
+///
+/// `.popover` is lighter and lets more of the desktop through than the
+/// `.underWindowBackground` used before (dark and heavy in dark mode). To
+/// compare others on screen without a rebuild:
+/// `defaults write <bundle id> VoxBackdropMaterial sidebar` (also `menu`,
+/// `hudWindow`, `fullScreenUI`, `underWindowBackground`, `headerView`), then
+/// reopen the window.
+struct WindowBackdrop: View {
+    var body: some View {
+        if VoxTheme.offscreenRender {
+            Color.clear
+        } else {
+            BehindWindowMaterial()
+        }
+    }
+}
+
+private struct BehindWindowMaterial: NSViewRepresentable {
+    static var material: NSVisualEffectView.Material {
+        switch UserDefaults.standard.string(forKey: "VoxBackdropMaterial") {
+        case "sidebar": return .sidebar
+        case "menu": return .menu
+        case "hudWindow": return .hudWindow
+        case "fullScreenUI": return .fullScreenUI
+        case "underWindowBackground": return .underWindowBackground
+        case "headerView": return .headerView
+        default: return .popover
+        }
+    }
 
     func makeNSView(context: Context) -> NSVisualEffectView {
         let view = NSVisualEffectView()
-        view.material = material
+        view.material = Self.material
         view.blendingMode = .behindWindow
         view.state = .followsWindowActiveState
         return view
     }
 
-    func updateNSView(_ view: NSVisualEffectView, context: Context) {
-        view.material = material
-    }
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
 }
 
 // MARK: Pane layout
@@ -127,10 +495,13 @@ struct VoxPane<Trailing: View, Content: View>: View {
             }
             content
         }
+        .buttonStyle(VoxCapsuleButtonStyle(kind: .secondary))
+        .tint(VoxTheme.accent)
         .padding(.horizontal, 24)
         .padding(.top, 8)
         .padding(.bottom, 24)
         .frame(maxWidth: .infinity, alignment: .topLeading)
+        .voxGlassGroup()
 
         if scrolls {
             ScrollView { stack }
@@ -160,6 +531,8 @@ struct SettingsCard<Content: View, Footer: View>: View {
             VStack(alignment: .leading, spacing: 12) { content }
                 .labeledContentStyle(VoxRowStyle())
                 .toggleStyle(VoxSwitchStyle())
+                // A button that names no style is a small secondary capsule.
+                .buttonStyle(VoxCapsuleButtonStyle(kind: .secondary, size: .small))
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .voxCard()
@@ -226,6 +599,7 @@ struct VoxSwitchStyle: ToggleStyle {
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .controlSize(.small)
+                .tint(VoxTheme.accent)
         }
     }
 }
@@ -249,7 +623,7 @@ struct PillPicker<Value: Hashable>: View {
                 } label: {
                     Text(item.title)
                         .font(.system(size: 12, weight: selected ? .semibold : .regular))
-                        .foregroundStyle(selected ? Color.primary : Color.secondary)
+                        .foregroundStyle(selected ? VoxTheme.accentText : Color.secondary)
                         .padding(.horizontal, 11)
                         .padding(.vertical, 4)
                         .background(selectedBackground(selected))
@@ -301,8 +675,8 @@ struct SearchPill: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
-        .background(Capsule().fill(Color.primary.opacity(scheme == .dark ? 0.08 : 0.05)))
-        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08)))
+        .background(Capsule().fill(scheme == .dark ? Color.black.opacity(0.22) : Color.white.opacity(0.75)))
+        .overlay(Capsule().strokeBorder(Color.primary.opacity(scheme == .dark ? 0.14 : 0.12)))
     }
 }
 
@@ -317,7 +691,7 @@ struct ComingSoonPane: View {
             VStack(spacing: 10) {
                 Image(systemName: systemImage)
                     .font(.system(size: 30, weight: .medium))
-                    .foregroundStyle(VoxTheme.accent)
+                    .foregroundStyle(VoxTheme.accentText)
                 Text("Coming soon").font(.title3.weight(.semibold))
                 Text(message)
                     .font(.callout)
@@ -333,8 +707,8 @@ struct ComingSoonPane: View {
 }
 
 extension TextField {
-    /// A rounded field of a settings row's usual width.
+    /// A Vox field of a settings row's usual width.
     func fieldStyle() -> some View {
-        labelsHidden().textFieldStyle(.roundedBorder).frame(width: 300)
+        labelsHidden().voxField().frame(width: 300)
     }
 }

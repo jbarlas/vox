@@ -179,8 +179,12 @@ enum InsightsSnapshot {
 
     /// The whole Vox window on each section, and the popover, light and
     /// dark. Real Liquid Glass only draws on screen, so the script sets
-    /// `VOX_NO_GLASS=1` and these show the macOS 13–15 fallback look.
+    /// `VOX_NO_GLASS=1` and these show the macOS 13–15 fallback look, over a
+    /// synthetic wallpaper standing in for the blurred desktop (a behind-
+    /// window material is blank offscreen).
     private static func renderWindow(paths: VoxPaths, to output: URL) {
+        VoxTheme.offscreenRender = true
+        defer { VoxTheme.offscreenRender = false }
         let state = AppState(paths: paths)
         state.insights.range = .month
         state.insights.refresh()
@@ -189,8 +193,25 @@ enum InsightsSnapshot {
             let scheme = appearance == .darkAqua ? "dark" : "light"
             for section in VoxSection.allCases {
                 let url = output.appendingPathComponent("window-\(section.rawValue)-\(scheme).png")
-                render(WindowStandIn(state: state, section: section), size: VoxWindow.defaultSize, appearance: appearance, to: url, hiddenTitleBar: true)
+                render(
+                    VoxWindowView(state: state, pinned: section), size: VoxWindow.defaultSize, appearance: appearance,
+                    to: url, hiddenTitleBar: true, desktop: true
+                )
                 print(url.path)
+            }
+            // Modes again on an LLM mode, for the prompt editor and fields.
+            // (Selection starts on the default mode; this writes only the
+            // scratch VOX_HOME's config.)
+            let defaultMode = state.config.defaultMode
+            if state.config.modes.contains(where: { $0.name == "smooth" }) {
+                _ = state.save { $0.defaultMode = "smooth" }
+                let url = output.appendingPathComponent("window-modes-llm-\(scheme).png")
+                render(
+                    VoxWindowView(state: state, pinned: .modes), size: VoxWindow.defaultSize, appearance: appearance,
+                    to: url, hiddenTitleBar: true, desktop: true
+                )
+                print(url.path)
+                _ = state.save { $0.defaultMode = defaultMode }
             }
             let popover = PopoverView(state: state)
             let probe = NSHostingView(rootView: popover)
@@ -378,7 +399,9 @@ enum InsightsSnapshot {
         RunLoop.main.run(until: Date().addingTimeInterval(0.3))
     }
 
-    private static func render<V: View>(_ view: V, size: CGSize, appearance: NSAppearance.Name, to url: URL, hiddenTitleBar: Bool = false) {
+    private static func render<V: View>(
+        _ view: V, size: CGSize, appearance: NSAppearance.Name, to url: URL, hiddenTitleBar: Bool = false, desktop: Bool = false
+    ) {
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: hiddenTitleBar ? [.titled, .closable, .resizable, .fullSizeContentView] : [.titled, .closable, .resizable],
@@ -409,13 +432,41 @@ enum InsightsSnapshot {
         flattened.size = host.bounds.size
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: flattened)
+        let bounds = NSRect(origin: .zero, size: host.bounds.size)
         NSAppearance(named: appearance)!.performAsCurrentDrawingAppearance {
-            NSColor.windowBackgroundColor.setFill()
-            NSRect(origin: .zero, size: host.bounds.size).fill()
+            if desktop {
+                drawDesktopStandIn(in: bounds, dark: appearance == .darkAqua)
+            } else {
+                NSColor.windowBackgroundColor.setFill()
+                bounds.fill()
+            }
         }
-        image.draw(in: NSRect(origin: .zero, size: host.bounds.size))
+        image.draw(in: bounds)
+        if desktop { drawTrafficLights(in: bounds) }
         NSGraphicsContext.restoreGraphicsState()
         try? flattened.representation(using: .png, properties: [:])?.write(to: url)
+    }
+
+    /// A synthetic wallpaper, blurred-looking, under a wash approximating the
+    /// window's backdrop material — so the renders show the translucent
+    /// panels as they sit on a desktop. Not a real material sample.
+    private static func drawDesktopStandIn(in bounds: NSRect, dark: Bool) {
+        let colors = dark
+            ? [NSColor(srgbRed: 0.20, green: 0.12, blue: 0.45, alpha: 1), NSColor(srgbRed: 0.42, green: 0.14, blue: 0.48, alpha: 1), NSColor(srgbRed: 0.10, green: 0.16, blue: 0.42, alpha: 1)]
+            : [NSColor(srgbRed: 0.78, green: 0.74, blue: 0.98, alpha: 1), NSColor(srgbRed: 0.96, green: 0.76, blue: 0.88, alpha: 1), NSColor(srgbRed: 0.72, green: 0.84, blue: 0.98, alpha: 1)]
+        NSGradient(colors: colors)?.draw(in: bounds, angle: -35)
+        (dark ? NSColor.black.withAlphaComponent(0.42) : NSColor.white.withAlphaComponent(0.45)).setFill()
+        bounds.fill(using: .sourceOver)
+    }
+
+    /// The window's close / minimise / zoom buttons, which an offscreen
+    /// hosting view doesn't draw, at their usual spot.
+    private static func drawTrafficLights(in bounds: NSRect) {
+        let colors = [NSColor(srgbRed: 1, green: 0.37, blue: 0.34, alpha: 1), NSColor(srgbRed: 1, green: 0.74, blue: 0.18, alpha: 1), NSColor(srgbRed: 0.16, green: 0.79, blue: 0.25, alpha: 1)]
+        for (index, color) in colors.enumerated() {
+            color.setFill()
+            NSBezierPath(ovalIn: NSRect(x: 20 + CGFloat(index) * 20, y: bounds.height - 20 - 6, width: 12, height: 12)).fill()
+        }
     }
 
     /// Synthetic sessions only: 45 days, older ones backfilled from history
@@ -526,44 +577,6 @@ private struct SnapshotChrome: View {
 /// The Vox window for offscreen renders: the real detail pane, beside a
 /// plain stand-in for the sidebar. The real sidebar is a system list whose
 /// glass (macOS 26+) never draws offscreen; this one only shows where it is.
-private struct WindowStandIn: View {
-    @ObservedObject var state: AppState
-    let section: VoxSection
-
-    var body: some View {
-        HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 2) {
-                ForEach(VoxSection.Group.allCases) { group in
-                    Text(group.title)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .padding(.leading, 10)
-                        .padding(.top, 10)
-                        .padding(.bottom, 2)
-                    ForEach(group.sections) { item in
-                        let selected = item == section
-                        SidebarRow(section: item)
-                            .foregroundStyle(selected ? Color.white : Color.primary)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(selected ? VoxTheme.accent : .clear))
-                    }
-                }
-                Spacer()
-            }
-            .padding(.top, 40)
-            .padding(.horizontal, 10)
-            .frame(width: 200)
-            .frame(maxHeight: .infinity)
-            .background(Color.primary.opacity(0.04))
-            Divider()
-            VoxWindowView.pane(for: section, state: state, show: { _ in })
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        }
-        .tint(VoxTheme.accent)
-    }
-}
-
 private func with<T>(_ value: T, _ mutate: (inout T) -> Void) -> T {
     var copy = value
     mutate(&copy)

@@ -30,7 +30,7 @@ struct RecentSessionsCard: View {
                     FilterChip(label: filter) { model.categoryFilter = nil }
                 }
                 TextField(width < 560 ? "Search" : "Search your dictations", text: $model.searchQuery)
-                    .textFieldStyle(.roundedBorder)
+                    .voxField()
                     .frame(minWidth: 120, maxWidth: 220)
                     .onChange(of: model.searchQuery) { _ in model.searchChanged() }
             }
@@ -66,7 +66,7 @@ struct RecentSessionsCard: View {
                 Text("Showing \(min(shown, model.recent.count)) of \(InsightsFormat.number(model.listedCount))")
                 if showsMore, model.recent.count > shown {
                     Button("Show more") { onShowMore() }
-                        .buttonStyle(.link)
+                        .voxLink()
                 } else if showsMore {
                     Text("· narrow the range or search to see older ones")
                 }

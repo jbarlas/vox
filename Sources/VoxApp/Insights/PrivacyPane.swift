@@ -90,8 +90,7 @@ struct PrivacyPane: View {
                 } label: {
                     Label("Export JSON…", systemImage: "square.and.arrow.up")
                 }
-                .menuStyle(.button)
-                .fixedSize()
+                .voxMenuCapsule()
                 .help("Saves the Insights report for the range you pick as JSON")
                 if model.isAnalyzing {
                     ProgressView().controlSize(.small)
@@ -121,14 +120,13 @@ struct PrivacyPane: View {
                 }
                 .help("Delete all Insights data")
             }
-            .voxGlassButton()
-            .controlSize(.small)
+            .voxButton(size: .small)
             Text(dataLine).font(.caption).foregroundStyle(.secondary)
             if settings.analysisEnabled {
                 HStack(spacing: 4) {
                     Text("Re-analyze runs on up to 25 sessions History lists: \(model.historyScope).")
                     Button("Change in History") { showHistory() }
-                        .buttonStyle(.link)
+                        .voxLink()
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -157,8 +155,7 @@ struct PrivacyPane: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 12)
                 Button("Edit…") { showingCategories = true }
-                    .voxGlassButton()
-                    .controlSize(.small)
+                    .voxButton(size: .small)
                     .help("Edit the category list the LLM chooses from")
             }
         }
@@ -186,12 +183,11 @@ struct PrivacyPane: View {
                 Button("View session data") {
                     NSWorkspace.shared.open(state.sessionsFileURL)
                 }
-                .buttonStyle(.link)
+                .voxLink()
                 .font(.caption)
                 Spacer()
                 Button("Clear history now…") { confirmingClearHistory = true }
-                    .voxGlassButton()
-                    .controlSize(.small)
+                    .voxButton(size: .small)
                     .disabled(state.history.isEmpty)
             }
         }
@@ -241,20 +237,17 @@ struct PrivacyPane: View {
                     }
                     .controlSize(.small)
                 }
-                .textFieldStyle(.roundedBorder)
+                .voxField()
                 .frame(width: 320)
             } label: {
                 Text("Endpoint override")
             }
             LabeledContent("When to run") {
-                Picker("When to run", selection: scheduleBinding) {
-                    Text("When idle").tag(InsightsConfig.Schedule.idle)
-                    Text("After each dictation").tag(InsightsConfig.Schedule.afterEach)
-                    Text("Only on demand").tag(InsightsConfig.Schedule.manual)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
+                PillPicker(
+                    label: "When to run",
+                    items: [(.idle, "When idle"), (.afterEach, "After each dictation"), (InsightsConfig.Schedule.manual, "Only on demand")],
+                    selection: scheduleBinding
+                )
             }
             LabeledContent("Status") {
                 HStack {
@@ -268,7 +261,7 @@ struct PrivacyPane: View {
                 .controlSize(.small)
             }
             Button("Delete all topics and summaries…") { confirmingDeleteSummaries = true }
-                .buttonStyle(.link)
+                .voxLink()
                 .font(.caption)
         }
     }
@@ -472,7 +465,8 @@ private struct ExclusionRow: View {
             } label: {
                 Image(systemName: "minus.circle")
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(VoxIconButtonStyle())
+            .accessibilityLabel("Remove rule")
             .help("Remove this rule")
         }
         .toggleStyle(.checkbox)
@@ -502,7 +496,7 @@ struct TypingSpeedSheet: View {
 
             HStack {
                 TextField("Your typing WPM", text: $manualWPM)
-                    .textFieldStyle(.roundedBorder)
+                    .voxField()
                     .frame(width: 140)
                 Button("Save") {
                     if let value = Int(manualWPM.trimmingCharacters(in: .whitespaces)), (1...300).contains(value) {
@@ -522,7 +516,7 @@ struct TypingSpeedSheet: View {
                 .font(.system(.body, design: .monospaced))
                 .textSelection(.disabled)
             TextField("Start typing…", text: $typed)
-                .textFieldStyle(.roundedBorder)
+                .voxField()
                 .font(.system(.body, design: .monospaced))
                 .disabled(result != nil)
                 .onChange(of: typed) { value in

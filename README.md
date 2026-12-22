@@ -148,9 +148,12 @@ window); closing it goes back to menu bar only and hands focus to the next
 app. **⌘Q there quits Vox itself** (hotkey and menu bar item included, after
 any dictation in progress finishes), as in any app; use ⌘W to just close
 the window. On macOS 26 and later the
-window and popover use Liquid Glass (a floating glass sidebar, glass cards
-and buttons); on macOS 13–15 they use a translucent fallback of the same
-layout. Modes
+window and popover use Liquid Glass (a floating glass sidebar, raised glass
+cards and indigo glass buttons over a lightly blurred desktop); on macOS
+13–15 they use a translucent fallback of the same layout. To try a
+different backdrop material, `defaults write ai.vox.Vox VoxBackdropMaterial
+sidebar` (or `menu`, `hudWindow`, `fullScreenUI`, `underWindowBackground`,
+`headerView`; delete the key for the default) and reopen the window. Modes
 creates, renames, edits, and deletes modes; a new mode starts from a prompt
 skeleton that already has the `<transcript>` framing described under [Modes](#modes).
 

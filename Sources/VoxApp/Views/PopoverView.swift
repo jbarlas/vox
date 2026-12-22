@@ -24,8 +24,7 @@ struct PopoverView: View {
                 )
                 .frame(maxWidth: .infinity)
             }
-            .voxProminentButton()
-            .controlSize(.large)
+            .voxButton(.primary, size: .large)
             .keyboardShortcut(.defaultAction)
             .disabled(state.status == .processing)
 
@@ -33,12 +32,11 @@ struct PopoverView: View {
                 LevelMeter(levelDB: state.inputLevelDB)
             }
 
-            Picker("Output", selection: outputBinding) {
-                Text("Paste").tag(OutputConfig.Destination.autoPaste)
-                Text("Copy").tag(OutputConfig.Destination.clipboard)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
+            PillPicker(
+                label: "Output",
+                items: [(.autoPaste, "Paste"), (OutputConfig.Destination.clipboard, "Copy")],
+                selection: outputBinding
+            )
             .help("Paste into the frontmost app, or only copy to the clipboard")
             if state.config.output.destination == .autoPaste, !OutputRouter.hasAccessibilityPermission {
                 HStack {
@@ -46,7 +44,7 @@ struct PopoverView: View {
                         .font(.caption)
                         .foregroundStyle(.orange)
                     Button("Grant…") { OutputRouter.promptForAccessibilityPermission() }
-                        .buttonStyle(.link)
+                        .voxLink()
                         .font(.caption)
                 }
             }
@@ -66,7 +64,7 @@ struct PopoverView: View {
                         .textSelection(.enabled)
                         .font(.callout)
                     Button("Copy again") { state.copyToClipboard(transcript) }
-                        .buttonStyle(.link)
+                        .voxLink()
                         .font(.caption)
                 }
             }
@@ -90,10 +88,11 @@ struct PopoverView: View {
                 Spacer()
                 Button("Quit Vox") { NSApp.terminate(nil) }
             }
-            .buttonStyle(.link)
+            .voxLink()
             .font(.caption)
             .foregroundStyle(.secondary)
         }
+        .buttonStyle(VoxCapsuleButtonStyle(kind: .secondary, size: .small))
         .padding(16)
         .frame(width: 320)
         .tint(VoxTheme.accent)
@@ -112,8 +111,9 @@ struct PopoverView: View {
                     state.save { $0.hotkey.activation = .holdOrDoubleTap }
                     doubleTapHintDismissed = true
                 }
+                .voxButton(.primary, size: .small)
                 Button("Not now") { doubleTapHintDismissed = true }
-                    .buttonStyle(.link)
+                    .voxLink()
             }
             .controlSize(.small)
         }

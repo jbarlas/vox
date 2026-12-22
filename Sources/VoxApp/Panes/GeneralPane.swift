@@ -444,7 +444,8 @@ private struct FeedbackSettings: View {
             } label: {
                 Image(systemName: "play.circle")
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(VoxIconButtonStyle())
+            .accessibilityLabel("Play sound")
             .disabled(state.config[keyPath: keyPath] == nil)
             }
         }
