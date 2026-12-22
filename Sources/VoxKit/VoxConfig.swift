@@ -18,6 +18,17 @@ public struct VoxConfig: Codable, Sendable, Equatable {
     public var feedback: FeedbackConfig
     public var llm: LLMConfig
     public var modes: [ModeDefinition]
+    /// `nil` means every Insights default (see `InsightsConfig`). Optional so
+    /// configs written before Insights existed still decode.
+    public var insights: InsightsConfig?
+
+    /// The resolved Insights settings.
+    public var insightsSettings: InsightsConfig { insights ?? .default }
+    /// Names of the built-in modes this config has already been given. A
+    /// built-in added in a later release is appended once to an existing
+    /// config, and stays deleted if the user then removes it. `nil` (a config
+    /// from before this was tracked) means `originalBuiltInNames`.
+    public var offeredBuiltInModes: [String]?
 
     public init(
         schemaVersion: Int = VoxConfig.currentSchemaVersion,
@@ -30,7 +41,9 @@ public struct VoxConfig: Codable, Sendable, Equatable {
         output: OutputConfig = .default,
         feedback: FeedbackConfig = .default,
         llm: LLMConfig = .default,
-        modes: [ModeDefinition] = ModeDefinition.builtIns
+        modes: [ModeDefinition] = ModeDefinition.builtIns,
+        insights: InsightsConfig? = nil,
+        offeredBuiltInModes: [String]? = ModeDefinition.builtIns.map(\.name).sorted()
     ) {
         self.schemaVersion = schemaVersion
         self.model = model
@@ -43,6 +56,8 @@ public struct VoxConfig: Codable, Sendable, Equatable {
         self.feedback = feedback
         self.llm = llm
         self.modes = modes
+        self.insights = insights
+        self.offeredBuiltInModes = offeredBuiltInModes
     }
 
     /// Every section is optional on read so a config written by an older build
@@ -58,13 +73,24 @@ public struct VoxConfig: Codable, Sendable, Equatable {
             ?? defaults.defaultMode
         language = try container.decodeIfPresent(String.self, forKey: .language)
         vocabulary = try container.decodeIfPresent([String].self, forKey: .vocabulary) ?? []
-        hotkey = try container.decodeIfPresent(HotkeyConfig.self, forKey: .hotkey) ?? .default
+        // An existing file with no `hotkey` section was written when
+        // press-and-hold was the default; keep it rather than switching that
+        // user to the newer hold-or-double-tap default.
+        hotkey = try container.decodeIfPresent(HotkeyConfig.self, forKey: .hotkey) ?? .legacyDefault
         recording = try container.decodeIfPresent(RecordingConfig.self, forKey: .recording) ?? .default
         output = try container.decodeIfPresent(OutputConfig.self, forKey: .output) ?? .default
         feedback = try container.decodeIfPresent(FeedbackConfig.self, forKey: .feedback) ?? .default
         llm = try container.decodeIfPresent(LLMConfig.self, forKey: .llm) ?? .default
         modes = try container.decodeIfPresent([ModeDefinition].self, forKey: .modes)
             ?? ModeDefinition.builtIns
+        insights = try container.decodeIfPresent(InsightsConfig.self, forKey: .insights)
+        let offered = try container.decodeIfPresent([String].self, forKey: .offeredBuiltInModes)
+            ?? ModeDefinition.originalBuiltInNames
+        for builtIn in ModeDefinition.builtIns
+        where !offered.contains(builtIn.name) && mode(named: builtIn.name) == nil {
+            modes.append(builtIn)
+        }
+        offeredBuiltInModes = Array(Set(offered).union(ModeDefinition.builtIns.map(\.name))).sorted()
     }
 
     public func mode(named name: String) -> ModeDefinition? {
@@ -167,6 +193,12 @@ public struct VoxConfig: Codable, Sendable, Equatable {
         try feedback.validate()
         try hotkey.validate()
         try output.validate()
+        try insights?.validate()
+        // Same cleartext rule as modes: the override must not be a way around it.
+        if let baseURL = insights?.analysisLLM?.baseURL, !baseURL.isEmpty {
+            try insightsSettings.effectiveLLM(base: llm)
+                .validateEndpointSecurity(label: "insights.analysis_llm.base_url")
+        }
     }
 }
 
@@ -225,11 +257,21 @@ public struct FeedbackConfig: Codable, Sendable, Equatable {
 }
 
 public struct HotkeyConfig: Codable, Sendable, Equatable {
-    public enum Activation: String, Codable, Sendable {
+    public enum Activation: String, Codable, Sendable, CaseIterable {
         /// Records while the chord is held, transcribes on release.
         case pressAndHold
         /// First press starts, second press stops.
         case toggle
+        /// Hold to talk, or double-tap to record hands-free until the next
+        /// press (see `HotkeyActivationMachine`).
+        case holdOrDoubleTap
+
+        /// An activation this build doesn't know (written by a newer Vox)
+        /// decodes as `.pressAndHold` instead of failing the whole config.
+        public init(from decoder: Decoder) throws {
+            let raw = try decoder.singleValueContainer().decode(String.self)
+            self = Activation(rawValue: raw) ?? .pressAndHold
+        }
     }
 
     /// Carbon/`CGKeyCode` virtual key code. 49 is Space.
@@ -252,10 +294,19 @@ public struct HotkeyConfig: Codable, Sendable, Equatable {
         self.enabled = enabled
     }
 
-    /// Control+Option+Space, press-and-hold: not claimed by macOS or common
-    /// editors, and holding matches how dictation is actually used
-    /// mid-thought.
+    /// Control+Option+Space, hold or double-tap: not claimed by macOS or
+    /// common editors, and holding matches how dictation is actually used
+    /// mid-thought. Only new configs get this default — `activation` is
+    /// always written to `config.json`, and a file with no `hotkey` section
+    /// at all decodes as `legacyDefault`, so an existing file never switches.
     public static let `default` = HotkeyConfig(
+        keyCode: 49,
+        modifiers: ["control", "option"],
+        activation: .holdOrDoubleTap
+    )
+
+    /// The default before `holdOrDoubleTap` existed.
+    public static let legacyDefault = HotkeyConfig(
         keyCode: 49,
         modifiers: ["control", "option"],
         activation: .pressAndHold
@@ -288,17 +339,25 @@ public struct RecordingConfig: Codable, Sendable, Equatable {
     public var silenceThresholdDB: Double
     /// `nil` uses the system default input device.
     public var inputDeviceUID: String?
+    /// With no `inputDeviceUID`, record from the built-in mic rather than a
+    /// Bluetooth default input that is also the output, so playback does not
+    /// drop out (see `InputDeviceSelection`). `nil` means on.
+    public var preferBuiltInMic: Bool?
+
+    public var preferBuiltInMicOverBluetooth: Bool { preferBuiltInMic ?? true }
 
     public init(
         maxDurationSeconds: Double = 120,
         silenceTimeoutSeconds: Double? = 2.0,
         silenceThresholdDB: Double = -45,
-        inputDeviceUID: String? = nil
+        inputDeviceUID: String? = nil,
+        preferBuiltInMic: Bool? = nil
     ) {
         self.maxDurationSeconds = maxDurationSeconds
         self.silenceTimeoutSeconds = silenceTimeoutSeconds
         self.silenceThresholdDB = silenceThresholdDB
         self.inputDeviceUID = inputDeviceUID
+        self.preferBuiltInMic = preferBuiltInMic
     }
 
     public static let `default` = RecordingConfig()
@@ -312,6 +371,7 @@ public struct RecordingConfig: Codable, Sendable, Equatable {
         case silenceTimeoutSeconds
         case silenceThresholdDB = "silenceThresholdDb"
         case inputDeviceUID = "inputDeviceUid"
+        case preferBuiltInMic
     }
 
     public func validate() throws {
@@ -342,15 +402,22 @@ public struct OutputConfig: Codable, Sendable, Equatable {
     /// Oldest entries are dropped past this count. `nil` keeps every entry
     /// forever (useful for building a correction/training dataset later).
     public var sessionHistoryLimit: Int?
+    /// With `autoPaste`, put back whatever was on the clipboard before the
+    /// transcript was pasted. `nil` means on.
+    public var restoreClipboardAfterPaste: Bool?
+
+    public var restoresClipboardAfterPaste: Bool { restoreClipboardAfterPaste ?? true }
 
     public init(
         destination: Destination = .clipboard,
         keepSessionHistory: Bool = true,
-        sessionHistoryLimit: Int? = 50
+        sessionHistoryLimit: Int? = 50,
+        restoreClipboardAfterPaste: Bool? = nil
     ) {
         self.destination = destination
         self.keepSessionHistory = keepSessionHistory
         self.sessionHistoryLimit = sessionHistoryLimit
+        self.restoreClipboardAfterPaste = restoreClipboardAfterPaste
     }
 
     public static let `default` = OutputConfig()
@@ -381,6 +448,23 @@ public struct LLMConfig: Codable, Sendable, Equatable {
     /// plain-HTTP LiteLLM on a network the user considers trusted. Optional so
     /// configs written before it existed still decode; `nil` means "off".
     public var allowInsecureHTTP: Bool?
+    /// Ollama `keep_alive` for the warm-up request (e.g. "30m", "-1" for
+    /// forever): how long the model stays loaded after it. `nil` sends
+    /// nothing, leaving Ollama's own default (5 minutes).
+    public var keepAlive: String?
+    /// Preload the mode's model when the hotkey goes down, so a model that
+    /// was unloaded loads while the user is still speaking rather than after
+    /// they stop. Only ever sent to a loopback endpoint. `nil` means on.
+    public var warmOnHotkey: Bool?
+    /// Caps `max_tokens` at roughly this multiple of the transcript's own
+    /// token count (plus a small margin), so a model that starts rambling
+    /// can't hold up the paste. Ignored when `maxOutputTokens` is set.
+    /// `nil` (the default) sends no cap — see `maxOutputTokens` for why.
+    public var outputTokenFactor: Double?
+    /// Ask a reasoning-capable model to answer without thinking first
+    /// (`reasoning_effort: "none"`), which cleanup doesn't need and which can
+    /// cost several seconds. `nil` means off.
+    public var disableThinking: Bool?
 
     public init(
         baseURL: String = "http://127.0.0.1:4000/v1",
@@ -389,7 +473,11 @@ public struct LLMConfig: Codable, Sendable, Equatable {
         temperature: Double = 0.2,
         timeoutSeconds: Double = 60,
         maxOutputTokens: Int? = nil,
-        allowInsecureHTTP: Bool? = nil
+        allowInsecureHTTP: Bool? = nil,
+        keepAlive: String? = nil,
+        warmOnHotkey: Bool? = nil,
+        outputTokenFactor: Double? = nil,
+        disableThinking: Bool? = nil
     ) {
         self.baseURL = baseURL
         self.model = model
@@ -398,9 +486,21 @@ public struct LLMConfig: Codable, Sendable, Equatable {
         self.timeoutSeconds = timeoutSeconds
         self.maxOutputTokens = maxOutputTokens
         self.allowInsecureHTTP = allowInsecureHTTP
+        self.keepAlive = keepAlive
+        self.warmOnHotkey = warmOnHotkey
+        self.outputTokenFactor = outputTokenFactor
+        self.disableThinking = disableThinking
     }
 
     public static let `default` = LLMConfig()
+
+    /// The `max_tokens` to send for a transcript of `inputWords` words.
+    public func outputTokenLimit(forInputWords inputWords: Int) -> Int? {
+        if let maxOutputTokens { return maxOutputTokens }
+        guard let outputTokenFactor, outputTokenFactor > 0 else { return nil }
+        // ~1.4 tokens per English word, plus room for list markup.
+        return Int((Double(inputWords) * 1.4 * outputTokenFactor).rounded(.up)) + 48
+    }
 
     /// See `RecordingConfig.CodingKeys` for why the acronym is spelled out.
     enum CodingKeys: String, CodingKey {
@@ -411,6 +511,10 @@ public struct LLMConfig: Codable, Sendable, Equatable {
         case timeoutSeconds
         case maxOutputTokens
         case allowInsecureHTTP = "allowInsecureHttp"
+        case keepAlive
+        case warmOnHotkey
+        case outputTokenFactor
+        case disableThinking
     }
 
     /// The endpoint settings a single mode actually runs with, after its own
@@ -485,7 +589,7 @@ public struct LLMConfig: Codable, Sendable, Equatable {
     /// Hosts that cannot leave the machine: `localhost` (and `*.localhost`,
     /// which RFC 6761 reserves for it), the whole `127.0.0.0/8` block, and IPv6
     /// `::1`.
-    static func isLoopback(_ host: String) -> Bool {
+    public static func isLoopback(_ host: String) -> Bool {
         let host = host.lowercased()
         if host == "localhost" || host.hasSuffix(".localhost") { return true }
         if host == "::1" || host == "[::1]" { return true }

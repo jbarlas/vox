@@ -45,9 +45,44 @@ vox models download large-v3-turbo     # fetch another one
 vox models set large-v3-turbo          # and use it (also in Settings → General)
 ```
 
-`make sign` ad-hoc signs the app (set `DEVELOPER_ID` for a distributable build)
-and `make notarize` submits it to Apple. `make brew-formula` writes a
-build-from-source formula to `dist/vox.rb` for a tap.
+`make sign` (run by `make app` and `vox update`) chooses a signing identity in
+this order: `DEVELOPER_ID` for a distributable build (then `make notarize` to
+submit it to Apple), then `CODE_SIGN_IDENTITY`, then a keychain identity named
+**Vox Local Signing** if one exists, and otherwise ad-hoc. All three targets
+accept `APP_BUNDLE=/path/to/Vox.app`.
+
+#### A local signing identity (recommended)
+
+Ad-hoc signatures change with every build, and macOS ties Microphone and
+Accessibility grants to the signature, so each rebuild or update can drop
+them. A self-signed certificate gives every build the same identity:
+
+```bash
+scripts/create-signing-cert.sh     # creates "Vox Local Signing" in the login keychain
+```
+
+The script uses `openssl` to make a self-signed certificate with the
+code-signing extended key usage. It imports it with `security import … -T
+/usr/bin/codesign`, so `codesign` can use the key without a prompt. Everything
+is local. `security find-identity` lists it as `CSSMERR_TP_NOT_TRUSTED`; that's
+expected for a self-signed certificate and doesn't stop `codesign` from using
+it. From then on `make app` and `vox update` sign with it automatically, with
+no environment variable. The first build signed with it changes the app's
+identity, so run `vox update --allow-permission-reset` once and grant the
+permissions again. Set `VOX_LOCAL_SIGNING_IDENTITY` to use a different name,
+or to an empty string to force ad-hoc signing. Set `VOX_LOCAL_SIGNING_SHA1` to
+the identity's SHA-1 (from `security find-identity -p codesigning`) to pin it, so
+a same-named certificate added later can't be used instead. An expired "Vox
+Local Signing" is ignored, and `scripts/create-signing-cert.sh` makes a fresh
+one. The private key is imported as non-exportable.
+
+Every non-ad-hoc build is signed with the hardened runtime. Vox links only
+system frameworks (whisper.cpp is static), so library validation has nothing to
+reject, and `Resources/Vox.entitlements` keeps the `audio-input` entitlement
+the hardened runtime requires for the microphone. `vox update
+--allow-permission-reset` prints the old and new designated requirements when
+the identity changes.
+`make brew-formula` writes a build-from-source formula to `dist/vox.rb` for a tap.
 
 The bundle also carries the CLI at `Vox.app/Contents/MacOS/vox-cli`, so an
 app-only install (drag `Vox.app` to `/Applications`, no `make install`) can
@@ -56,6 +91,48 @@ still expose `vox` on your `PATH`:
 ```bash
 ln -s /Applications/Vox.app/Contents/MacOS/vox-cli /opt/homebrew/bin/vox
 ```
+
+## Updating
+
+For a source install, run:
+
+```bash
+vox update
+```
+
+This pulls `origin/main` into a clean `main` checkout, updates submodules,
+rebuilds and installs both the CLI and app, and restarts the app if it was
+running. It updates the running app's location, or `/Applications/Vox.app`
+if installed there; otherwise it uses `dist/Vox.app`. Configuration, models,
+and history are kept. If invoked through the app's embedded CLI, it updates
+that CLI's own bundle. Before installing, it waits for any active dictation
+to finish recording, transcribing, and delivering its output. You can stop
+recording with the usual hotkey; Ctrl+C cancels the waiting updater.
+Vox still completes its pending quit if the updater is cancelled.
+For the first update from an older build without this shutdown support,
+finish dictation and quit Vox manually before updating; the updater will
+refuse to signal that older running app.
+
+The CLI remembers the source checkout it was built from. If that checkout
+moves, use `vox update --repo /path/to/vox`. Use `--app /path/to/Vox.app` to
+choose the app installation, `--no-restart` to leave it closed, or `--no-pull`
+to reinstall your current local changes instead of pulling.
+
+To bootstrap an older CLI that has no `update` command yet, run
+`git pull && bash scripts/update.sh` from the checkout. The script accepts the
+same options as `vox update`. If the installed app is signed with a Developer
+ID, set `DEVELOPER_ID` to that identity so the update signs with it too.
+
+App permissions depend on code-signing identity. Changed ad-hoc builds can
+lose Microphone and Accessibility grants, so the updater refuses to replace
+an app unless the old and new signing requirements are compatible. Reuse the
+same identity on every update: the "Vox Local Signing" identity from
+`scripts/create-signing-cert.sh` (used automatically), `CODE_SIGN_IDENTITY`, or
+`DEVELOPER_ID`. To migrate from
+ad-hoc signing to a certificate, or intentionally keep using ad-hoc builds,
+run `vox update --allow-permission-reset`, then grant Microphone and
+Accessibility access again in System Settings → Privacy & Security (remove
+and re-add Vox in Accessibility if necessary).
 
 ## Menu bar app
 
@@ -66,18 +143,76 @@ recording limits, vocabulary, modes, output, and feedback. Settings → Modes
 creates, renames, edits, and deletes modes; a new mode starts from a prompt
 skeleton that already has the `<transcript>` framing described under [Modes](#modes).
 
-Default hotkey is **⌃⌥Space**, press-and-hold (switchable to toggle in
-Settings). Settings → General has a "Record new shortcut…" button that
+Default hotkey is **⌃⌥Space**. In the default activation, *Hold, or
+double-tap to lock*, holding it is push-to-talk (release to transcribe), and
+double-tapping it within ~300 ms records hands-free (a lock shows in the HUD)
+until the next press; a single quick tap is discarded. Settings → General can
+switch to plain press-and-hold or toggle (`vox config set hotkey.activation
+holdOrDoubleTap|pressAndHold|toggle`); configs written before this mode
+existed keep the activation they already had. After upgrading, run
+`make install` (or `vox update`) as well as rebuilding the app: a `vox` CLI
+older than this mode can't read `holdOrDoubleTap` from the shared config.
+Settings → General has a "Record new shortcut…" button that
 captures the next chord you press (must include at least one modifier); the
 same key/modifiers are settable directly with `vox config set hotkey.key_code`
 and `vox config set hotkey.modifiers`. It is registered through Carbon's
 `RegisterEventHotKey`, so it needs no Accessibility permission.
 
-While recording, a click-through waveform strip floats under the menu bar (on
-whichever screen the pointer is on), and stock macOS sounds mark four events:
+A click-through HUD floats under the menu bar (on whichever screen the pointer
+is on — or at the bottom of the screen if the pointer or text caret is where
+it would go) and follows the whole dictation: a live waveform while recording,
+"Transcribing…", "Waiting for LLM…" with the mode, model and elapsed time for
+LLM modes, then a brief "Copied"/"Pasted" check — or, if the LLM step failed,
+what went wrong (unreachable, timed out, empty reply, HTTP error) plus a note
+that the raw transcript was delivered instead. It respects Reduce Motion.
+`VOX_HUD_DEMO=1 dist/Vox.app/Contents/MacOS/Vox` loops it through every phase
+without a microphone or LLM. Stock macOS sounds mark four events:
 recording started, recording stopped, dictation finished, and failure. The
 overlay and each sound are configurable in Settings → Feedback, or under
 `feedback.*` via `vox config set`.
+
+**Insights.** Settings → Insights shows words dictated, speaking speed (WPM,
+compared with an average typing speed of 40 WPM, or your own: enter it or take
+the quick typing test), filler words, your daily streak, a 30-day WPM chart,
+the apps you dictate into, and your recent sessions. The
+popover has a compact "Today" card with an "Open Insights…" link. Stats rows
+(`insights.jsonl`) hold counts and the frontmost app only, never transcript
+text, and are kept forever unless you pick a retention period. Optional, off by
+default: an LLM pass that puts each dictation in a **category** from a short
+list (Coding & tools, Email & messages, Planning & tasks, Docs & writing,
+Meetings & notes, Research, Property & business, Personal, Other) and keeps a
+specific free-form **topic** under it, plus a one-line summary (shown in Recent
+sessions and searchable). It uses the same endpoint and model as your modes
+unless you set an analysis override. When that endpoint is not on this Mac,
+Privacy & data says so. Top categories expands each category into its topics,
+and "Show these sessions" filters the list to it. Edit the list with "Edit…"
+there, in Privacy & data, or with `vox config set insights.categories "A, B, C"`
+(`default` restores it). "Other" is always kept, and a model's answer outside
+the list never creates a category. Sessions analysed before categories existed,
+or in a category you removed, are sorted by keyword rules over their stored
+topic and summary. "Re-categorise with the LLM" (`vox stats analyze
+--recategorize`) asks the model using only that topic and summary, never the
+transcript. "Re-analyze listed" reruns the full pass over historic sessions
+still in history.
+
+**Recent sessions** is a history of what you dictated, read from session
+history on this Mac, grouped by day. Each row leads with the text that was
+pasted or copied, then the time, app, mode and category. Hover a row for
+**Copy**; click it to expand the full text. When a mode changed the text, a
+**Pasted text | Original transcript** switch shows whisper's raw transcript,
+each with its own Copy. If the mode failed, the row says so and that the
+original was delivered. Search covers both texts as well as summaries, apps and
+categories; a match only in the original shows an excerpt of it, and the row
+opens on that tab.
+Sessions whose text isn't in session history (an app set to "Don't keep in
+session history", history turned off, or cleared or past its limit) say
+"Text not kept" and the likely reason. The expanded row's **Move to category…** fixes your stats; when the
+LLM had chosen the category, `vox stats` counts the move as the model's miss,
+next to how often the keyword rules agree with the LLM's category. Insights →
+Privacy & data also has
+per-app rules ("Exclude from Insights", "Don't keep in session history"), the
+retention setting, and "Delete all…", which removes the Insights files but
+not session history.
 
 ## CLI
 
@@ -90,6 +225,10 @@ overlay and each sound are configurable in Settings → Feedback, or under
 | `vox models list/download/set/remove` | Manage whisper models |
 | `vox modes list/add/remove/set-default/test` | Manage post-processing modes |
 | `vox permissions` | Check microphone and Accessibility access |
+| `vox devices` | List microphones and which one the next recording uses |
+| `vox stats [--range today\|week\|month\|year\|all] [--since DATE] [--app ID] [--json]` | Dictation stats (same numbers as Settings → Insights) |
+| `vox stats analyze [--limit N] [--reanalyze] [--recategorize] [--dry-run]` | Run the LLM category/topic/summary pass now; `--recategorize` sorts already-analysed sessions from their stored topic and summary only |
+| `vox stats forget (--all \| --before DATE \| --app ID) [--summaries-only]` | Delete Insights data (never session history) |
 
 Recording options: `--mode`, `--model`, `--language`, `--output`, `--timeout`,
 `--save-audio`, `--pretty`, `--quiet`, `--verbose` (adds whisper.cpp's own
@@ -174,7 +313,14 @@ every key.
 
 Notable keys: `model`, `default_mode`, `language`, `vocab`, `hotkey.*`,
 `recording.max_duration_seconds`, `recording.silence_timeout_seconds`,
-`recording.silence_threshold_db`, `output.destination`,
+`recording.silence_threshold_db`, `output.destination` (the popover has a
+Paste/Copy switch for it), `output.restore_clipboard_after_paste` (default
+`true`: about a second after an auto-paste, the clipboard is put back as it
+was, unless something else was copied in the meantime; skipped when the old
+contents were a password manager's concealed/transient item, or when pasting
+into a remote-desktop/VM viewer, where the transcript is left on the clipboard;
+`vox record --output autoPaste` therefore waits that extra second before
+exiting while restore is on),
 `output.session_history_limit` (`null`/`off` keeps every entry forever),
 `feedback.*`, `llm.provider`, `llm.base_url`, `llm.model`, `llm.api_key_env_var`,
 `llm.max_output_tokens` (`null` by default, which omits the cap entirely).
@@ -187,6 +333,22 @@ to read it from.
 the transcript and the API key would otherwise cross the network in cleartext.
 For a plain-HTTP LiteLLM on a network you trust,
 `vox config set llm.allow_insecure_http true` opts out.
+
+### Microphone
+
+By default Vox records from the system default input. If that input is a
+Bluetooth headset that is also playing audio (AirPods, for example), Vox uses
+the built-in mic instead. Opening a headset's mic switches it into call mode,
+which interrupts playback and lowers its quality until the recording ends. The
+built-in mic is skipped while a MacBook's lid is closed.
+
+- `vox devices` lists inputs and marks the one the next recording will use.
+- `vox config set recording.input_device_uid <uid>` pins a device, including
+  the headset mic. `default` goes back to automatic selection.
+- `vox config set recording.prefer_built_in_mic false` always uses the system
+  default.
+
+Both are also in Settings → General → Microphone.
 
 ### Custom vocabulary
 
@@ -202,7 +364,13 @@ itself rather than being search-and-replaced afterwards.
 
 - `raw`: the transcript, untouched
 - `cleanup`: local rule-based filler and stutter removal, no network
-- `prompt`, `email`: built-in LLM modes
+- `prompt`, `email`: built-in LLM modes (`prompt` keeps your wording verbatim
+  apart from filler)
+- `smooth`: LLM mode for thinking out loud. On top of filler removal it
+  resolves self-corrections ("Tuesday, no wait, Wednesday", "actually maybe we
+  don't need the link, just the paragraphs") to your final intent, and formats
+  enumerated steps as a list. It never adds or answers anything. Existing
+  configs get it added once; deleting it sticks.
 - your own: Settings → Modes (`+`), or `vox modes add <name> --prompt "..."`
 
 A mode's prompt is the system message; the transcript arrives as the user
@@ -212,6 +380,51 @@ shape, and tell the model not to echo the tags.
 
 LLM modes talk to an OpenAI-compatible `/v1/chat/completions` endpoint, by
 default a local LiteLLM at `http://127.0.0.1:4000/v1`.
+
+A mode can carry worked `examples` (`[{"input": …, "output": …}]` in
+`config.json`), sent ahead of the transcript as real user/assistant chat turns:
+small local models follow an example much more reliably than a rule. `smooth`
+ships with four.
+
+Every LLM mode has an output guard. If the reply is under 40% or over 120% of
+the raw transcript's word count (`smooth` allows down to 25%, since it deletes
+abandoned clauses), or reads like an answer ("Sure, here's…"), Vox delivers the
+raw transcript instead and the HUD says "LLM output looked wrong". Dictations
+under 8 words skip the ratio check. A custom mode meant to rewrite (translate,
+summarize) can turn it off with `vox modes add <name> --no-output-guard …`
+(`"output_guard": {"enabled": false}` in `config.json`), or set its own bounds
+with `--min-word-ratio`/`--max-word-ratio`. Output in a script written without
+spaces (Chinese, Japanese, Korean, Thai) skips the ratio check when the
+transcript isn't in one.
+
+To compare prompts and local models on your own dictations:
+
+```bash
+vox modes eval --mode smooth --models phi4-mini:3.8b-q8_0,gemma4:26b --last 30
+vox modes eval --mode smooth --prompt-file my-prompt.txt --ids <session-id>
+```
+
+This re-runs the mode on each dictation's raw transcript and writes a
+side-by-side HTML and JSON report. It includes per-model p50/p95 latency, the
+word ratio, and guard flags. The report goes under
+`~/Library/Application Support/Vox/evals/`. It only runs against a localhost
+endpoint, because requests and reports contain your real transcripts.
+
+To check self-correction handling without your history, run the built-in
+synthetic backtracking suite:
+
+```bash
+vox modes eval --mode smooth --suite backtracking --models phi4-mini:3.8b-q4_K_M,gemma4:26b
+vox modes eval --suite backtracking --category numbers,multiple
+```
+
+It has 40 invented dictations: coding commands, messages, numbers and dates,
+abandoned ideas, lists with a replaced item, questions, several corrections in
+one, and some with nothing to correct (wording such as "X is one option, or maybe
+Y" must survive). Each output is scored **correction resolved** (no abandoned
+phrase left in) and **content kept** (every phrase that must survive is still
+there). The report shows totals per model and a per-category table. None of the
+suite's cases are the Smooth mode's own few-shot examples.
 
 ```bash
 vox modes add bullets --prompt "Rewrite the given transcript as terse bullet points. Output only the bullets, no tags or commentary."
@@ -269,6 +482,31 @@ vox config set llm.base_url http://127.0.0.1:11434/v1
 vox config set llm.model phi4-mini:3.8b-q8_0
 ```
 
+#### Speed
+
+Most of the wait after you stop talking is the LLM. Four settings help:
+
+- `llm.warm_on_hotkey` (default on): when a dictation starts in an LLM mode,
+  Vox asks Ollama to load the model, so a cold load overlaps with your
+  speaking. It only applies to loopback endpoints, and does nothing on a
+  non-Ollama server.
+- `llm.keep_alive` (e.g. `30m`, or `-1` for always): how long Ollama keeps
+  the model loaded. Ollama's OpenAI-compatible endpoint ignores `keep_alive`
+  and resets the expiry to its default (5 minutes, or `OLLAMA_KEEP_ALIVE`) on
+  every request. Vox therefore re-sends it through Ollama's native API after
+  each LLM call. Setting `OLLAMA_KEEP_ALIVE` on the Ollama server does the
+  same for every client. A cold first call took 6 s for phi4-mini and
+  15–22 s for 26–35B MoE models, against about 3 s warm.
+- `llm.disable_thinking`: sends `reasoning_effort: "none"`. It's a global
+  setting, so it also goes to a mode's own remote endpoint. If every LLM
+  dictation then fails with HTTP 400 in the HUD, that provider rejects the
+  parameter; turn this off. Reasoning models
+  (gemma4, qwen3.x) otherwise think before cleaning up, which cost 10–50 s
+  per dictation in testing.
+- `llm.output_token_factor` (default off): caps `max_tokens` relative to the
+  input. It only limits a model that runs away; in testing it didn't make
+  normal output any faster.
+
 ### Providers
 
 Everything above stays on the machine; going to a hosted API for one mode or
@@ -319,6 +557,47 @@ vox config set output.session_history_limit 200        # cap it instead of keepi
 
 In the app, Settings → Output → History has the same controls plus "View
 session data" (opens the file) and "Clear history now".
+
+Insights keeps its own files next to it: `insights.jsonl` (one row of counts
+per dictation, no text) and `insights-analysis.jsonl` (LLM categories, topics,
+summaries, and the categories you moved by hand). On first run it backfills stats from `sessions.json`
+(with no app). The LLM pass reads transcripts from session history, so an
+entry already removed from history is skipped. Settings live under
+`insights.*` (`vox config list`).
+
+## Security notes
+
+- **The local signing identity proves less than it looks like.**
+  `security import -T /usr/bin/codesign` limits which *program* can use the
+  key without a prompt, not which caller runs that program. Any process
+  running as your user can run `codesign` with "Vox Local Signing" and
+  produce an app macOS treats as Vox, inheriting its Microphone and
+  Accessibility grants. It protects against ad-hoc rebuilds losing
+  permissions, not against malware already running as you. A Developer ID or
+  a separate keychain would raise the bar.
+- **`config.json` is trusted.** Anything that can write it can point
+  `llm.base_url` (or a mode's endpoint) somewhere else and receive your
+  transcripts. Vox rejects cleartext `http://` to non-loopback hosts unless
+  `llm.allow_insecure_http` is set, but it can't tell a legitimate HTTPS
+  endpoint from a hostile one.
+- **Auto-paste and the clipboard.**
+  - Before restoring your previous clipboard, Vox checks every pasteboard
+    item for password-manager concealed/transient markers. While a restore is
+    pending, the transcript itself is marked `org.nspasteboard.TransientType`
+    so clipboard managers don't keep it.
+  - The restore is skipped if the frontmost app changed before the paste
+    settled, or if no other app was in front to receive it.
+  - If the target app silently ignores the ⌘V (focus not in a text field),
+    the restore still happens and the transcript is no longer on the
+    clipboard. Clipboard managers didn't record it either, because it was
+    marked transient. It is still in the popover's "Last transcript" and in
+    session history (if enabled); turn off `output.restore_clipboard_after_paste`
+    if you'd rather it stayed on the clipboard.
+  - When the target is a terminal (Terminal, iTerm2, Warp, kitty, Ghostty,
+    WezTerm, Alacritty, …), trailing newlines are stripped, so the last line
+    of a pasted command doesn't run on its own. Inner newlines still run each
+    earlier line in a shell without bracketed paste (most modern shells and
+    terminals have it on), so check multi-line pastes.
 
 ## Development
 

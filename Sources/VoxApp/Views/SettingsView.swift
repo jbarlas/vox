@@ -4,26 +4,71 @@ import SwiftUI
 import VoxCore
 import VoxKit
 
+/// System-Settings-style layout: a fixed sidebar listing every section
+/// (grouped per `SettingsSection.Group`) and a detail pane for the selected
+/// one. Unlike a `TabView`, a sidebar list scrolls instead of silently folding
+/// overflow tabs into a "»" menu, so adding a section is just a new
+/// `SettingsSection` case plus a `detail` arm.
 struct SettingsView: View {
+    /// UserDefaults key for the selected section; written directly by
+    /// `StatusItemController.openSettings(section:)` to open on a pane.
+    static let sectionKey = "settings.section"
     @ObservedObject var state: AppState
+    // Persisted by identifier so the window reopens on the last section
+    // across launches; `resolve` tolerates a stale value.
+    @AppStorage(SettingsView.sectionKey) private var storedSection = SettingsSection.initial.rawValue
+    // `.all` and never anything else: the sidebar is the only way to reach a
+    // section, so it must not be collapsible.
+    @State private var columnVisibility = NavigationSplitViewVisibility.all
 
     var body: some View {
-        TabView {
-            GeneralSettings(state: state)
-                .tabItem { Label("General", systemImage: "gearshape") }
-            VocabularySettings(state: state)
-                .tabItem { Label("Vocabulary", systemImage: "text.book.closed") }
-            ModesSettings(state: state)
-                .tabItem { Label("Modes", systemImage: "wand.and.stars") }
-            LLMSettings(state: state)
-                .tabItem { Label("LLM", systemImage: "cloud") }
-            OutputSettings(state: state)
-                .tabItem { Label("Output", systemImage: "doc.on.clipboard") }
-            FeedbackSettings(state: state)
-                .tabItem { Label("Feedback", systemImage: "speaker.wave.2") }
+        NavigationSplitView(columnVisibility: $columnVisibility) {
+            List(selection: selection) {
+                ForEach(SettingsSection.Group.allCases) { group in
+                    Section(group.title) {
+                        ForEach(group.sections) { section in
+                            Label(section.title, systemImage: section.systemImage)
+                                .tag(section)
+                        }
+                    }
+                }
+            }
+            .listStyle(.sidebar)
+            .navigationSplitViewColumnWidth(min: 170, ideal: 190, max: 240)
+        } detail: {
+            detail(for: selection.wrappedValue)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                // Insights scrolls edge to edge and pads its own content.
+                .padding(selection.wrappedValue == .insights ? 0 : 16)
         }
-        .padding(16)
-        .frame(minWidth: 600, minHeight: 440)
+        .onChange(of: columnVisibility) { visibility in
+            if visibility != .all { columnVisibility = .all }
+        }
+        .frame(minWidth: SettingsWindow.minimumSize.width, minHeight: SettingsWindow.minimumSize.height)
+    }
+
+    /// `List(selection:)` wants an optional and clears it on some deselect
+    /// gestures; a section is always shown, so `nil` keeps the current one.
+    private var selection: Binding<SettingsSection?> {
+        Binding(
+            get: { SettingsSection.resolve(storedSection) },
+            set: { newValue in
+                if let newValue { storedSection = newValue.rawValue }
+            }
+        )
+    }
+
+    @ViewBuilder
+    private func detail(for section: SettingsSection?) -> some View {
+        switch section ?? .initial {
+        case .general: GeneralSettings(state: state)
+        case .vocabulary: VocabularySettings(state: state)
+        case .feedback: FeedbackSettings(state: state)
+        case .modes: ModesSettings(state: state)
+        case .llm: LLMSettings(state: state)
+        case .output: OutputSettings(state: state)
+        case .insights: InsightsPane(model: state.insights)
+        }
     }
 }
 
@@ -65,10 +110,16 @@ private struct GeneralSettings: View {
                     HotkeyRecorderButton(state: state)
                 }
                 Picker("Activation", selection: activationBinding) {
+                    Text("Hold, or double-tap to lock").tag(HotkeyConfig.Activation.holdOrDoubleTap)
                     Text("Press and hold").tag(HotkeyConfig.Activation.pressAndHold)
                     Text("Toggle").tag(HotkeyConfig.Activation.toggle)
                 }
+                Text(activationHelp)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
+
+            MicrophoneSection(state: state)
 
             Section("Recording") {
                 LabeledContent("Max duration") {
@@ -161,6 +212,19 @@ private struct GeneralSettings: View {
         binding(\.hotkey.activation)
     }
 
+    private var activationHelp: String {
+        switch state.config.hotkey.activation {
+        case .holdOrDoubleTap:
+            return "Hold the shortcut while you talk and let go to transcribe. "
+                + "Double-tap it to keep recording hands-free (a lock shows in the HUD); "
+                + "press it again to stop."
+        case .pressAndHold:
+            return "Records only while the shortcut is held."
+        case .toggle:
+            return "Press once to start, again to stop."
+        }
+    }
+
     private var silenceEnabledBinding: Binding<Bool> {
         Binding(
             get: { state.config.recording.silenceTimeoutSeconds != nil },
@@ -190,6 +254,127 @@ private struct GeneralSettings: View {
                 state.save { $0[keyPath: keyPath] = newValue }
             }
         )
+    }
+}
+
+/// Picks `recording.input_device_uid` from the inputs CoreAudio currently
+/// lists, refreshed live as devices connect and the defaults change.
+private struct MicrophoneSection: View {
+    @ObservedObject var state: AppState
+    @StateObject private var devices = DeviceList()
+
+    /// Tag for "follow the system default", which `inputDeviceUID` stores as nil.
+    private static let systemDefaultTag = ""
+
+    var body: some View {
+        Section("Microphone") {
+            Picker("Input", selection: inputBinding) {
+                Text("System default (\(devices.defaultInputName ?? "none"))")
+                    .tag(Self.systemDefaultTag)
+                ForEach(devices.inputs, id: \.uid) { device in
+                    Text(device.name).tag(device.uid)
+                }
+                if let configured = state.config.recording.inputDeviceUID,
+                    !devices.inputs.contains(where: { $0.uid == configured })
+                {
+                    Text("\(configured) (not connected)").tag(configured)
+                }
+            }
+            if state.config.recording.inputDeviceUID == nil {
+                Toggle(
+                    "Use the built-in mic instead of Bluetooth headphones",
+                    isOn: preferBuiltInBinding
+                )
+                Text(
+                    "Recording from a Bluetooth headset's mic switches it to a low quality "
+                        + "call mode, which interrupts anything playing through it. Ignored "
+                        + "while the lid is closed."
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+            LabeledContent("Next recording uses") {
+                Text(devices.nextRecordingName)
+            }
+            .help("Based on the devices connected now. Checked again when each recording starts.")
+        }
+        .onAppear { devices.update(recording: state.config.recording) }
+        .onChange(of: state.config.recording) { devices.update(recording: $0) }
+    }
+
+    private var inputBinding: Binding<String> {
+        Binding(
+            get: { state.config.recording.inputDeviceUID ?? Self.systemDefaultTag },
+            set: { newValue in
+                state.save {
+                    $0.recording.inputDeviceUID = newValue == Self.systemDefaultTag ? nil : newValue
+                }
+            }
+        )
+    }
+
+    private var preferBuiltInBinding: Binding<Bool> {
+        Binding(
+            get: { state.config.recording.preferBuiltInMicOverBluetooth },
+            set: { newValue in state.save { $0.recording.preferBuiltInMic = newValue } }
+        )
+    }
+}
+
+/// The current inputs and the choice the next recording would make, kept on
+/// the main actor so the view reads stored values instead of querying the HAL
+/// on every redraw.
+@MainActor
+private final class DeviceList: ObservableObject {
+    @Published private(set) var inputs: [AudioDeviceInfo] = []
+    @Published private(set) var defaultInputUID: String?
+    @Published private(set) var nextRecordingName = ""
+    private var snapshot: AudioSnapshot?
+    private var recording = RecordingConfig.default
+    private var observer: AudioDevices.ChangeObserver?
+    private var screenObserver: NSObjectProtocol?
+
+    init() {
+        reload()
+        observer = AudioDevices.observeChanges { [weak self] in
+            MainActor.assumeIsolated { self?.reload() }
+        }
+        // Closing or opening a MacBook lid changes the displays but not the
+        // audio devices, and it decides whether the built-in mic is usable.
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.reload() }
+        }
+    }
+
+    deinit {
+        if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
+    }
+
+    var defaultInputName: String? {
+        inputs.first { $0.uid == defaultInputUID }?.name
+    }
+
+    func update(recording: RecordingConfig) {
+        self.recording = recording
+        recompute()
+    }
+
+    private func reload() {
+        let snapshot = AudioDevices.snapshot()
+        self.snapshot = snapshot
+        inputs = snapshot.devices.filter(\.hasInput)
+        defaultInputUID = snapshot.defaultInputUID
+        recompute()
+    }
+
+    private func recompute() {
+        guard let snapshot else { return }
+        let choice = InputDeviceSelection.choose(config: recording, snapshot: snapshot)
+        let uid = AudioDevices.effectiveInputUID(for: choice, defaultInputUID: snapshot.defaultInputUID)
+        let name = snapshot.device(uid)?.name ?? uid ?? "none"
+        nextRecordingName = choice.reason == .builtInOverBluetooth ? "\(name) (avoiding Bluetooth)" : name
     }
 }
 
@@ -830,10 +1015,17 @@ private struct OutputSettings: View {
     var body: some View {
         Form {
             Section("Destination") {
-                Picker("Deliver transcript to", selection: destinationBinding) {
-                    Text("Clipboard").tag(OutputConfig.Destination.clipboard)
-                    Text("Paste into frontmost app").tag(OutputConfig.Destination.autoPaste)
-                    Text("Nowhere (history only)").tag(OutputConfig.Destination.none)
+                Picker("After dictating", selection: destinationBinding) {
+                    Text("Paste").tag(OutputConfig.Destination.autoPaste)
+                    Text("Copy").tag(OutputConfig.Destination.clipboard)
+                    Text("Keep in history").tag(OutputConfig.Destination.none)
+                }
+                .pickerStyle(.segmented)
+                Text(destinationHelp)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if state.config.output.destination == .autoPaste {
+                    Toggle("Restore my previous clipboard after pasting", isOn: restoreClipboardBinding)
                 }
                 if state.config.output.destination == .autoPaste,
                     !OutputRouter.hasAccessibilityPermission
@@ -885,6 +1077,23 @@ private struct OutputSettings: View {
             },
             set: { newValue in
                 state.save { $0.output.destination = newValue }
+            }
+        )
+    }
+
+    private var destinationHelp: String {
+        switch destinationBinding.wrappedValue {
+        case .autoPaste: return "Types the transcript into the app you're in (⌘V). Needs Accessibility access."
+        case .none: return "Saved to the session history only; the clipboard isn't touched."
+        default: return "Copies the transcript to the clipboard for you to paste."
+        }
+    }
+
+    private var restoreClipboardBinding: Binding<Bool> {
+        Binding(
+            get: { state.config.output.restoresClipboardAfterPaste },
+            set: { newValue in
+                state.save { $0.output.restoreClipboardAfterPaste = newValue }
             }
         )
     }

@@ -31,6 +31,10 @@ public final class DictationPipeline {
         case recording
         case transcribing
         case processingMode(String)
+        /// An LLM mode's request is actually being sent — after the blank-
+        /// transcript skip and the client's setup checks, either of which
+        /// can end the mode without any request.
+        case awaitingLLM(mode: String, model: String)
         case finished
     }
 
@@ -43,6 +47,8 @@ public final class DictationPipeline {
     /// Set by a stop that arrives before the microphone is open — a
     /// press-and-hold release during model loading, typically.
     private let stopRequested = Flag()
+    /// Set by `cancelRecording()`: whatever was captured is thrown away.
+    private let cancelRequested = Flag()
 
     public init(
         config: VoxConfig,
@@ -64,6 +70,14 @@ public final class DictationPipeline {
     public func stopRecording() {
         stopRequested.set()
         capture.stop()
+    }
+
+    /// Stops an in-flight recording and discards it: `run` throws
+    /// `.cancelled` instead of transcribing. An accidental single tap of a
+    /// hold-or-double-tap hotkey ends up here.
+    public func cancelRecording() {
+        cancelRequested.set()
+        stopRecording()
     }
 
     public var isRecording: Bool { capture.isRecording }
@@ -105,14 +119,19 @@ public final class DictationPipeline {
                     message: "Recording was stopped before the microphone opened"
                 )
             }
-            onStage?(.recording)
             let clock = Date()
             let output = try await capture.record(timeout: options.timeout) { event in
                 switch event {
                 case .level(let level): onLevel?(level)
+                // Only once the engine is running: a cue any earlier invites
+                // the user to start talking before anything is captured.
+                case .started: onStage?(.recording)
                 }
             }
             timings.recordingMs = Self.elapsedMs(since: clock)
+            guard !cancelRequested.isSet else {
+                throw VoxError(code: .cancelled, message: "Recording was cancelled")
+            }
             audio = output.audio
             stopReason = output.stopReason
         }
@@ -142,7 +161,9 @@ public final class DictationPipeline {
         let modeResult: ModeResult
         let modeError: VoxError?
         do {
-            modeResult = try await modeRunner.run(transcript: transcription.text, mode: mode)
+            modeResult = try await modeRunner.run(transcript: transcription.text, mode: mode) { model in
+                onStage?(.awaitingLLM(mode: mode.name, model: model))
+            }
             modeError = nil
         } catch {
             modeResult = ModeResult(text: transcription.text, mode: mode.name, kind: mode.kind)

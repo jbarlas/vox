@@ -24,6 +24,9 @@ struct Vox: AsyncParsableCommand {
             Models.self,
             Modes.self,
             Permissions.self,
+            Devices.self,
+            Update.self,
+            Stats.self,
         ],
         defaultSubcommand: Record.self
     )

@@ -17,9 +17,11 @@ public enum ConfigKeys {
         "recording.silence_timeout_seconds",
         "recording.silence_threshold_db",
         "recording.input_device_uid",
+        "recording.prefer_built_in_mic",
         "output.destination",
         "output.keep_session_history",
         "output.session_history_limit",
+        "output.restore_clipboard_after_paste",
         "feedback.sounds_enabled",
         "feedback.start_sound",
         "feedback.stop_sound",
@@ -34,6 +36,20 @@ public enum ConfigKeys {
         "llm.timeout_seconds",
         "llm.max_output_tokens",
         "llm.allow_insecure_http",
+        "insights.enabled",
+        "insights.record_app",
+        "insights.llm_analysis",
+        "insights.llm_schedule",
+        "insights.retention_days",
+        "insights.typing_wpm",
+        "insights.categories",
+        "insights.analysis_base_url",
+        "insights.analysis_model",
+        "insights.analysis_api_key_env_var",
+        "llm.keep_alive",
+        "llm.warm_on_hotkey",
+        "llm.output_token_factor",
+        "llm.disable_thinking",
     ]
 
     public static func get(_ key: String, from config: VoxConfig) throws -> String {
@@ -51,10 +67,12 @@ public enum ConfigKeys {
             return config.recording.silenceTimeoutSeconds.map { String($0) } ?? "off"
         case "recording.silence_threshold_db": return String(config.recording.silenceThresholdDB)
         case "recording.input_device_uid": return config.recording.inputDeviceUID ?? "default"
+        case "recording.prefer_built_in_mic": return String(config.recording.preferBuiltInMicOverBluetooth)
         case "output.destination": return config.output.destination.rawValue
         case "output.keep_session_history": return String(config.output.keepSessionHistory)
         case "output.session_history_limit":
             return config.output.sessionHistoryLimit.map { String($0) } ?? "off"
+        case "output.restore_clipboard_after_paste": return String(config.output.restoresClipboardAfterPaste)
         case "feedback.sounds_enabled": return String(config.feedback.soundsEnabled)
         case "feedback.start_sound": return config.feedback.startSound ?? "off"
         case "feedback.stop_sound": return config.feedback.stopSound ?? "off"
@@ -69,6 +87,21 @@ public enum ConfigKeys {
         case "llm.timeout_seconds": return String(config.llm.timeoutSeconds)
         case "llm.max_output_tokens": return config.llm.maxOutputTokens.map { String($0) } ?? "unset"
         case "llm.allow_insecure_http": return String(config.llm.allowInsecureHTTP ?? false)
+        case "insights.enabled": return String(config.insightsSettings.isEnabled)
+        case "insights.record_app": return String(config.insightsSettings.recordsApp)
+        case "insights.llm_analysis": return String(config.insightsSettings.analysisEnabled)
+        case "insights.llm_schedule": return config.insightsSettings.schedule.rawValue
+        case "insights.retention_days": return config.insights?.retentionDays.map { String($0) } ?? "off"
+        case "insights.typing_wpm": return config.insights?.typingWPM.map { String($0) } ?? "default"
+        case "insights.categories": return config.insightsSettings.categoryList.joined(separator: ", ")
+        case "insights.analysis_base_url": return nonEmpty(config.insights?.analysisLLM?.baseURL) ?? "default"
+        case "insights.analysis_model": return nonEmpty(config.insights?.analysisLLM?.model) ?? "default"
+        case "insights.analysis_api_key_env_var":
+            return nonEmpty(config.insights?.analysisLLM?.apiKeyEnvVar) ?? "default"
+        case "llm.keep_alive": return config.llm.keepAlive ?? "default"
+        case "llm.warm_on_hotkey": return String(config.llm.warmOnHotkey ?? true)
+        case "llm.output_token_factor": return config.llm.outputTokenFactor.map { String($0) } ?? "off"
+        case "llm.disable_thinking": return String(config.llm.disableThinking ?? false)
         default: throw unknownKey(key)
         }
     }
@@ -98,7 +131,7 @@ public enum ConfigKeys {
             guard let activation = HotkeyConfig.Activation(rawValue: value) else {
                 throw VoxError.config(
                     "Invalid hotkey.activation '\(value)'",
-                    detail: "Expected pressAndHold or toggle"
+                    detail: "Expected one of: \(HotkeyConfig.Activation.allCases.map(\.rawValue).joined(separator: ", "))"
                 )
             }
             config.hotkey.activation = activation
@@ -110,6 +143,8 @@ public enum ConfigKeys {
             config.recording.silenceThresholdDB = try number(value, key)
         case "recording.input_device_uid":
             config.recording.inputDeviceUID = isUnset(value) ? nil : value
+        case "recording.prefer_built_in_mic":
+            config.recording.preferBuiltInMic = try bool(value, key)
         case "output.destination":
             guard let destination = OutputConfig.Destination(rawValue: value) else {
                 throw VoxError.config(
@@ -122,6 +157,8 @@ public enum ConfigKeys {
             config.output.keepSessionHistory = try bool(value, key)
         case "output.session_history_limit":
             config.output.sessionHistoryLimit = isUnset(value) ? nil : try integer(value, key, in: 1...10_000)
+        case "output.restore_clipboard_after_paste":
+            config.output.restoreClipboardAfterPaste = try bool(value, key)
         case "feedback.sounds_enabled":
             config.feedback.soundsEnabled = try bool(value, key)
         case "feedback.start_sound":
@@ -164,10 +201,96 @@ public enum ConfigKeys {
             config.llm.maxOutputTokens = isUnset(value) ? nil : try integer(value, key, in: 1...1_000_000)
         case "llm.allow_insecure_http":
             config.llm.allowInsecureHTTP = try bool(value, key)
+        case "insights.enabled":
+            let flag = try bool(value, key)
+            config.insights = with(config.insights) { $0.enabled = flag }
+        case "insights.record_app":
+            let flag = try bool(value, key)
+            config.insights = with(config.insights) { $0.recordApp = flag }
+        case "insights.llm_analysis":
+            let flag = try bool(value, key)
+            config.insights = with(config.insights) { $0.llmAnalysis = flag }
+        case "insights.llm_schedule":
+            guard let schedule = InsightsConfig.Schedule(rawValue: value) else {
+                throw VoxError.config(
+                    "Invalid insights.llm_schedule '\(value)'",
+                    detail: "Expected one of: \(InsightsConfig.Schedule.allCases.map(\.rawValue).joined(separator: ", "))"
+                )
+            }
+            config.insights = with(config.insights) { $0.llmSchedule = schedule }
+        case "insights.retention_days":
+            let days = isUnset(value) ? nil : try integer(value, key, in: 1...36_500)
+            config.insights = with(config.insights) { $0.retentionDays = days }
+        case "insights.categories":
+            // Comma-separated; "default" restores the built-in list.
+            let names: [String]? = isUnset(value) || value.lowercased() == "default"
+                ? nil
+                : InsightsCategories.normalize(value.split(separator: ",").map(String.init))
+            config.insights = with(config.insights) { $0.categories = names }
+        case "insights.typing_wpm":
+            let wpm = isUnset(value) ? nil : try integer(value, key, in: 1...300)
+            config.insights = with(config.insights) { $0.typingWPM = wpm }
+        case "insights.analysis_base_url":
+            let url: String? = isUnset(value) ? nil : value
+            if let url {
+                var candidate = config.llm
+                candidate.baseURL = url
+                candidate.allowInsecureHTTP = config.insights?.analysisLLM?.allowInsecureHTTP
+                try candidate.validateEndpointSecurity(label: "insights.analysis_base_url")
+            }
+            config.insights = with(config.insights) { $0.analysisLLM = withOverride($0.analysisLLM) { $0.baseURL = url } }
+        case "insights.analysis_model":
+            let model: String? = isUnset(value) ? nil : value
+            config.insights = with(config.insights) { $0.analysisLLM = withOverride($0.analysisLLM) { $0.model = model } }
+        case "insights.analysis_api_key_env_var":
+            let envVar: String? = isUnset(value) ? nil : value
+            config.insights = with(config.insights) {
+                $0.analysisLLM = withOverride($0.analysisLLM) { $0.apiKeyEnvVar = envVar }
+            }
+        case "llm.keep_alive":
+            config.llm.keepAlive = isUnset(value) ? nil : value
+        case "llm.warm_on_hotkey":
+            config.llm.warmOnHotkey = try bool(value, key)
+        case "llm.output_token_factor":
+            if isUnset(value) {
+                config.llm.outputTokenFactor = nil
+            } else {
+                let factor = try number(value, key)
+                guard factor >= 1 else {
+                    throw VoxError.config(
+                        "llm.output_token_factor must be at least 1, or off",
+                        detail: "Below 1 the cap would cut off a cleanup that keeps every word."
+                    )
+                }
+                config.llm.outputTokenFactor = factor
+            }
+        case "llm.disable_thinking":
+            config.llm.disableThinking = try bool(value, key)
         default:
             throw unknownKey(key)
         }
         try config.validate()
+    }
+
+    private static func nonEmpty(_ value: String?) -> String? {
+        guard let value, !value.isEmpty else { return nil }
+        return value
+    }
+
+    private static func with(_ insights: InsightsConfig?, _ mutate: (inout InsightsConfig) throws -> Void) rethrows -> InsightsConfig {
+        var copy = insights ?? InsightsConfig()
+        try mutate(&copy)
+        return copy
+    }
+
+    /// An override with every field cleared collapses back to `nil`.
+    private static func withOverride(
+        _ override: AnalysisLLMOverride?,
+        _ mutate: (inout AnalysisLLMOverride) -> Void
+    ) -> AnalysisLLMOverride? {
+        var copy = override ?? AnalysisLLMOverride()
+        mutate(&copy)
+        return copy.isEmpty ? nil : copy
     }
 
     static let unsetWords: Set<String> = ["auto", "off", "none", "default", "unset", "null", ""]
