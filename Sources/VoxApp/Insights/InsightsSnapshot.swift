@@ -44,9 +44,15 @@ enum InsightsSnapshot {
             range = chosen
             suffix = "-\(chosen.rawValue)"
         }
+        if arguments.contains("--expand") { suffix += "-expanded" }
 
         _ = NSApplication.shared
-        let config = (try? ConfigStore(paths: paths).load()) ?? VoxConfig()
+        var config = (try? ConfigStore(paths: paths).load()) ?? VoxConfig()
+        // With analysed demo sessions, show the pane as it looks with the
+        // LLM analysis on.
+        if arguments.contains("--analysis") {
+            config.insights = with(config.insights ?? InsightsConfig()) { $0.llmAnalysis = true }
+        }
         let sizes = [
             Size(name: "default", width: SettingsWindow.defaultSize.width, height: SettingsWindow.defaultSize.height),
             Size(name: "minimum", width: SettingsWindow.minimumSize.width, height: SettingsWindow.minimumSize.height),
@@ -58,6 +64,9 @@ enum InsightsSnapshot {
             for size in sizes {
                 let model = InsightsModel(paths: paths, loadConfig: { config }, saveConfig: { _ in nil }, isDictating: { false })
                 model.range = range
+                if let at = arguments.firstIndex(of: "--expand"), arguments.count > at + 1 {
+                    model.expandedCategory = arguments[at + 1]
+                }
                 model.refresh()
                 waitUntil(timeout: 5) { model.report.totals.sessions > 0 }
                 let name = "insights\(suffix)-\(size.name)-\(appearance == .darkAqua ? "dark" : "light").png"
@@ -69,6 +78,16 @@ enum InsightsSnapshot {
                 )
                 print(output.appendingPathComponent(name).path)
             }
+        }
+        // The Categories sheet on its own.
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            let model = InsightsModel(paths: paths, loadConfig: { config }, saveConfig: { _ in nil }, isDictating: { false })
+            let name = "categories-sheet-\(appearance == .darkAqua ? "dark" : "light").png"
+            render(
+                CategoriesSheet(model: model, isPresented: .constant(true)),
+                size: CGSize(width: 440, height: 600), appearance: appearance, to: output.appendingPathComponent(name)
+            )
+            print(output.appendingPathComponent(name).path)
         }
         exit(0)
     }
@@ -159,6 +178,11 @@ enum InsightsSnapshot {
                     modeKind: .raw
                 )
                 try? store.append(row)
+                // Two in three recent sessions have a synthetic analysis.
+                if recent, Int.random(in: 0..<3, using: &generator) > 0 {
+                    let sample = DemoTopics.samples[Int.random(in: 0..<DemoTopics.samples.count, using: &generator)]
+                    try? store.appendAnalysis(DemoTopics.record(id: row.id, sample: sample, using: &generator))
+                }
             }
         }
     }
@@ -198,5 +222,59 @@ private struct SnapshotChrome: View {
             InsightsPane(model: model)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
+    }
+}
+
+private func with<T>(_ value: T, _ mutate: (inout T) -> Void) -> T {
+    var copy = value
+    mutate(&copy)
+    return copy
+}
+
+/// Synthetic topics and summaries for the demo data, deliberately as
+/// specific as a small model's free-form topics tend to be.
+enum DemoTopics {
+    struct Sample {
+        let topic: String
+        let summary: String
+        let category: String
+    }
+
+    static let samples: [Sample] = [
+        Sample(topic: "swift build errors", summary: "Asks why the Swift build fails after the rebase.", category: "Coding & tools"),
+        Sample(topic: "git rebase", summary: "Explains how to rebase the feature branch onto main.", category: "Coding & tools"),
+        Sample(topic: "terminal command", summary: "Dictates a command to tail the deploy logs.", category: "Coding & tools"),
+        Sample(topic: "code review reply", summary: "Replies to a review comment about the chart ticks.", category: "Coding & tools"),
+        Sample(topic: "slack reply", summary: "Tells a teammate the fix will ship tomorrow.", category: "Email & messages"),
+        Sample(topic: "email to landlord", summary: "Emails the landlord about the boiler service date.", category: "Email & messages"),
+        Sample(topic: "thank you note", summary: "Thanks a colleague for covering the on-call shift.", category: "Email & messages"),
+        Sample(topic: "weekly plan", summary: "Lists three priorities for the coming week.", category: "Planning & tasks"),
+        Sample(topic: "todo list", summary: "Adds groceries and a dentist call to the to-do list.", category: "Planning & tasks"),
+        Sample(topic: "project readme", summary: "Drafts the setup section of a project README.", category: "Docs & writing"),
+        Sample(topic: "blog draft", summary: "Outlines a blog post about local dictation.", category: "Docs & writing"),
+        Sample(topic: "standup notes", summary: "Notes what was done yesterday and what is blocked.", category: "Meetings & notes"),
+        Sample(topic: "meeting summary", summary: "Summarises decisions from the design review meeting.", category: "Meetings & notes"),
+        Sample(topic: "model comparison", summary: "Compares two local models for speed and quality.", category: "Research"),
+        Sample(topic: "rental listing", summary: "Describes a flat for a rental listing.", category: "Property & business"),
+        Sample(topic: "invoice follow-up", summary: "Chases an unpaid invoice from last month.", category: "Property & business"),
+        Sample(topic: "dinner plans", summary: "Suggests a time and place for Friday dinner.", category: "Personal"),
+    ]
+
+    /// One in four analysed before categories existed (no category: keyword
+    /// fallback); the rest categorised by the LLM, about one in eight of
+    /// those differently from the keyword rules; a few spot-check marks.
+    static func record<G: RandomNumberGenerator>(id: UUID, sample: Sample, using generator: inout G) -> AnalysisRecord {
+        var record = AnalysisRecord(id: id, status: .analyzed, topic: sample.topic, summary: sample.summary, llmModel: "phi4-mini")
+        let roll = Int.random(in: 0..<8, using: &generator)
+        if roll >= 2 {
+            record.category = roll == 7 ? "Research" : sample.category
+            record.categorySource = .llm
+        }
+        if Int.random(in: 0..<4, using: &generator) == 0 {
+            record.categoryVerdict = roll != 7
+            record.topicVerdict = true
+            record.summaryVerdict = Int.random(in: 0..<5, using: &generator) > 0
+        }
+        return record
     }
 }
