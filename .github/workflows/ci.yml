@@ -51,7 +51,7 @@ jobs:
 
       - name: Restore whisper.cpp build
         id: whisper-cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: vendor/whisper.cpp/install
           # The submodule revision, the build script and the toolchain fully
@@ -63,6 +63,15 @@ jobs:
         run: |
           git submodule update --init --depth 1 vendor/whisper.cpp
           ./scripts/build-whisper.sh
+
+      - name: Save whisper.cpp build
+        # Saved right away (not in a post step, which only runs when the
+        # whole job passes), so a red build still keeps the archive.
+        if: steps.whisper-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: vendor/whisper.cpp/install
+          key: ${{ steps.whisper-cache.outputs.cache-primary-key }}
 
       - name: Restore SwiftPM build
         uses: actions/cache/restore@v4

@@ -330,28 +330,22 @@ enum InsightsSnapshot {
         // windowWillClose to the delegate). A window that was never on screen
         // gets that notification only once, so later cycles deliver it to
         // the delegate directly, as AppKit does for an on-screen window.
-        // Some macOS versions (GitHub's macOS 26 runners) post nothing for a
-        // never-shown window even the first time; then the first close is
-        // delivered directly too, so the presence rules are still checked.
         var closedOnce = false
         func closeAndSettle() {
             guard let window = controller?.window else { return }
             if closedOnce {
                 controller?.windowWillClose(Notification(name: NSWindow.willCloseNotification, object: window))
             } else {
-                var posted = false
-                let observer = NotificationCenter.default.addObserver(
-                    forName: NSWindow.willCloseNotification, object: window, queue: nil
-                ) { _ in posted = true }
                 window.close()
-                NotificationCenter.default.removeObserver(observer)
-                if !posted {
-                    print("window presence: AppKit posted no willClose for the never-shown window; delivering it directly")
-                    controller?.windowWillClose(Notification(name: NSWindow.willCloseNotification, object: window))
-                }
                 closedOnce = true
             }
-            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+            // The controller defers its close handling a main-queue turn.
+            // A fixed run-loop wait isn't always enough (it wasn't on GitHub's
+            // runners: the handler fired during the next step), so wait for a
+            // marker queued behind it; the main queue is FIFO.
+            var drained = false
+            DispatchQueue.main.async { drained = true }
+            waitUntil(timeout: 10) { drained }
         }
 
         controller?.open(section: .privacy)
