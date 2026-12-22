@@ -115,6 +115,67 @@ final class InsightsCategoriesTests: XCTestCase {
         XCTAssertEqual(InsightsAggregator.recent(rows, analyses: analyses, matching: "email", categories: list).count, 1)
     }
 
+    /// rev-vox-43 on #48: substring matching put off-list replies in the
+    /// wrong category.
+    func testMatchUsesWholeWordsOnly() {
+        let custom = ["Art", "Travel", "Email & messages", "AI", "Other"]
+        XCTAssertNil(InsightsCategories.match("party planning", in: custom))
+        XCTAssertNil(InsightsCategories.match("Startup", in: custom))
+        XCTAssertNil(InsightsCategories.match("maintenance", in: custom))
+        XCTAssertNil(InsightsCategories.match("personality test", in: list))
+        XCTAssertEqual(InsightsCategories.match("AI", in: custom), "AI")
+        XCTAssertEqual(InsightsCategories.match("category: email & messages", in: custom), "Email & messages")
+        XCTAssertEqual(InsightsCategories.match("Personal", in: list), "Personal")
+        XCTAssertEqual(InsightsCategories.match("Coding", in: list), "Coding & tools")
+        XCTAssertEqual(InsightsCategories.match("Email/messages", in: list), "Email & messages")
+    }
+
+    /// Moving a session by hand is a ✗ on the model's category, and it keeps
+    /// counting after the move; a mark on the user's own category never counts.
+    func testMovedSessionCountsAsWrongCategory() {
+        let row = InsightsRow(startedAt: Date(), words: 10)
+        var record = AnalysisRecord(
+            id: row.id, status: .analyzed, topic: "model comparison", summary: "Compares two models.",
+            category: "Research", categorySource: .llm
+        )
+        // What InsightsModel.setCategory records for a move.
+        record.categoryVerdict = false
+        record.categoryJudged = "Research"
+        record.category = "Coding & tools"
+        record.categorySource = .user
+        var status = InsightsAggregator.analysisStatus([row], analyses: [row.id: record], categories: list)
+        XCTAssertEqual(status.categoryMarked, 1)
+        XCTAssertEqual(status.categoryCorrect, 0)
+
+        // A ✓ on a category the user picked says nothing about the model.
+        record.categoryVerdict = true
+        record.categoryJudged = "Coding & tools"
+        status = InsightsAggregator.analysisStatus([row], analyses: [row.id: record], categories: list)
+        XCTAssertEqual(status.categoryMarked, 0)
+    }
+
+    /// The pane's "N sessions sorted by keyword rules", the progress total
+    /// and the re-categorise pass all use one selection: all time, apps
+    /// still in Insights, not set by hand.
+    func testRecategorizableMatchesWhatThePassSends() {
+        let kept = InsightsRow(startedAt: Date(), words: 10, app: AppRef(bundleID: "com.example.kept", name: "Kept"))
+        let excluded = InsightsRow(startedAt: Date(), words: 10, app: AppRef(bundleID: "com.example.secret", name: "Secret"))
+        let byHand = InsightsRow(startedAt: Date(), words: 10)
+        let listed = InsightsRow(startedAt: Date(), words: 10)
+        var analyses: [UUID: AnalysisRecord] = [:]
+        for row in [kept, excluded, byHand, listed] {
+            analyses[row.id] = AnalysisRecord(id: row.id, status: .analyzed, topic: "notes", summary: "Notes.")
+        }
+        analyses[byHand.id]?.category = "Research"
+        analyses[byHand.id]?.categorySource = .user
+        analyses[listed.id]?.category = "Research"
+        analyses[listed.id]?.categorySource = .llm
+        var config = InsightsConfig.default
+        config.excludedApps = [AppExclusion(bundleID: "com.example.secret", excludeFromInsights: true)]
+        let ids = InsightsAggregator.recategorizable([kept, excluded, byHand, listed], analyses: analyses, config: config).map(\.id)
+        XCTAssertEqual(ids, [kept.id])
+    }
+
     func testConfigKeyEditsTheList() throws {
         var config = VoxConfig()
         XCTAssertEqual(config.insightsSettings.categoryList, list)

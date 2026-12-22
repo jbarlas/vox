@@ -45,23 +45,44 @@ public enum InsightsCategories {
     /// The list entry `raw` names, tolerating case, "and" for "&", stray
     /// punctuation and a reply that adds words around it. `nil` if none.
     public static func match(_ raw: String, in list: [String]) -> String? {
-        let wanted = key(raw)
+        let wanted = nameWords(raw)
         guard !wanted.isEmpty else { return nil }
-        if let exact = list.first(where: { key($0) == wanted }) { return exact }
-        // "Coding" for "Coding & tools", or "category: email & messages".
+        if let exact = list.first(where: { nameWords($0) == wanted }) { return exact }
+        // Whole words only: "category: email & messages" contains the name's
+        // words in order, and "Coding" is the start of "Coding & tools".
+        // "personality" never matches "Personal", nor "party" "Art".
         let candidates = list.filter { name in
-            let nameKey = key(name)
-            return wanted.contains(nameKey) || nameKey.hasPrefix(wanted + " ") || nameKey.split(separator: " ").first.map { String($0) == wanted } == true
+            let candidate = nameWords(name)
+            return contains(wanted, run: candidate) || candidate.starts(with: wanted)
         }
         return candidates.count == 1 ? candidates[0] : nil
     }
 
-    private static func key(_ text: String) -> String {
+    private static func nameWords(_ text: String) -> [String] {
         let lowered = text.lowercased()
             .replacingOccurrences(of: "&", with: " and ")
             .replacingOccurrences(of: "/", with: " and ")
-        let words = lowered.components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty && $0 != "and" }
-        return words.joined(separator: " ")
+        return lowered.components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty && $0 != "and" }
+    }
+
+    private static func contains(_ haystack: [String], run needle: [String]) -> Bool {
+        guard !needle.isEmpty, needle.count <= haystack.count else { return false }
+        return (0...(haystack.count - needle.count)).contains { Array(haystack[$0..<($0 + needle.count)]) == needle }
+    }
+
+    /// The spot-check mark that counts toward the model's category accuracy,
+    /// if any. A mark counts while the session is still in the category it
+    /// judged. Moving a session by hand records a ✗ on the model's category,
+    /// and that ✗ keeps counting after the move. A mark on a category the
+    /// user chose never counts: it says nothing about the model.
+    public static func countedVerdict(_ record: AnalysisRecord, effective: String?) -> Bool? {
+        guard let verdict = record.categoryVerdict else { return nil }
+        if record.categorySource == .user {
+            guard verdict == false, let judged = record.categoryJudged, judged != effective else { return nil }
+            return false
+        }
+        if let judged = record.categoryJudged, judged != effective { return nil }
+        return verdict
     }
 
     // MARK: Rule-based fallback
@@ -112,17 +133,15 @@ public enum InsightsCategories {
     /// entry, whose own words) appear, scored by number of hits, topic words
     /// counting double. "Other" when nothing matches.
     public static func classify(topic: String?, summary: String?, in list: [String]) -> String {
-        let topicWords = words(topic ?? "")
-        let summaryWords = words(summary ?? "")
-        let topicText = " " + topicWords.joined(separator: " ") + " "
-        let summaryText = " " + summaryWords.joined(separator: " ") + " "
+        let topicWords = Text(words(topic ?? ""))
+        let summaryWords = Text(words(summary ?? ""))
         var best: (name: String, score: Int)?
         for name in list where name != other {
             let terms = keywords[name] ?? customTerms(for: name)
             var score = 0
             for term in terms {
-                if hits(term, words: topicWords, text: topicText) { score += 2 }
-                if hits(term, words: summaryWords, text: summaryText) { score += 1 }
+                if topicWords.hits(term) { score += 2 }
+                if summaryWords.hits(term) { score += 1 }
             }
             if score > 0, score > (best?.score ?? 0) { best = (name, score) }
         }
@@ -147,18 +166,55 @@ public enum InsightsCategories {
             .filter { !$0.isEmpty }
     }
 
-    private static func hits(_ term: String, words: [String], text: String) -> Bool {
-        if term.hasSuffix("*") {
-            let stem = String(term.dropLast())
-            return words.contains { $0.hasPrefix(stem) }
+    /// A topic or summary prepared once for every keyword test.
+    private struct Text {
+        let words: [String]
+        let set: Set<String>
+        let joined: String
+
+        init(_ words: [String]) {
+            self.words = words
+            set = Set(words)
+            joined = " " + words.joined(separator: " ") + " "
         }
-        if term.contains(" ") { return text.contains(" \(term) ") }
-        return words.contains(term)
+
+        func hits(_ term: String) -> Bool {
+            if words.isEmpty { return false }
+            if term.hasSuffix("*") {
+                let stem = term.dropLast()
+                return words.contains { $0.hasPrefix(stem) }
+            }
+            if term.contains(" ") { return joined.contains(" \(term) ") }
+            return set.contains(term)
+        }
     }
 
     /// The category a session counts under with the current list: its
     /// stored category when the list still has it, otherwise the keyword
     /// fallback over its topic and summary.
+    /// One aggregation pass's classifier: topics repeat, so each distinct
+    /// topic + summary is classified once.
+    final class Memo {
+        let list: [String]
+        private var cache: [String: String] = [:]
+
+        init(list: [String]) { self.list = list }
+
+        func classify(topic: String?, summary: String?) -> String {
+            let key = (topic ?? "") + "\u{1}" + (summary ?? "")
+            if let hit = cache[key] { return hit }
+            let result = InsightsCategories.classify(topic: topic, summary: summary, in: list)
+            cache[key] = result
+            return result
+        }
+
+        func effective(_ record: AnalysisRecord) -> String? {
+            guard record.status == .analyzed else { return nil }
+            if let stored = record.category, let current = match(stored, in: list) { return current }
+            return classify(topic: record.topic, summary: record.summary)
+        }
+    }
+
     public static func effective(_ record: AnalysisRecord, in list: [String]) -> String? {
         guard record.status == .analyzed else { return nil }
         if let stored = record.category, let current = match(stored, in: list) { return current }

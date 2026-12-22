@@ -343,7 +343,11 @@ final class InsightsModel: ObservableObject {
     }
 
     /// Analysed sessions without a category from the current list.
-    var uncategorized: Int { report.analysis.categoryFromRules }
+    /// What "Re-categorise with the LLM" would process: all time, apps
+    /// still in Insights, not sorted by hand. Not limited to the range.
+    var uncategorized: Int {
+        InsightsAggregator.recategorizable(rows, analyses: analyses, config: settings).count
+    }
 
     /// Asks the LLM for a category from each session's stored topic and
     /// summary (no transcript is read), for sessions analysed before
@@ -370,11 +374,7 @@ final class InsightsModel: ObservableObject {
         // The analyzer re-reads the files itself, off the main actor.
         let total: Int
         if categoriesOnly {
-            let list = insightsConfig.categoryList
-            total = analyses.values.filter {
-                $0.status == .analyzed && $0.categorySource != .user
-                    && $0.category.flatMap { InsightsCategories.match($0, in: list) } == nil
-            }.count
+            total = InsightsAggregator.recategorizable(rows, analyses: analyses, config: insightsConfig).count
         } else if let ids {
             let allowed = Set(rows.filter { InsightsAggregator.isAnalyzable($0, config: insightsConfig) }.map(\.id))
             total = ids.filter { allowed.contains($0) }.count
@@ -445,6 +445,8 @@ final class InsightsModel: ObservableObject {
         if let topic { record.topicVerdict = topic }
         if let summary { record.summaryVerdict = summary }
         if let category {
+            // A category the user chose isn't the model's to be judged on.
+            guard record.categorySource != .user else { return }
             record.categoryVerdict = category
             record.categoryJudged = category == nil ? nil : InsightsCategories.effective(record, in: settings.categoryList)
         }
@@ -452,12 +454,12 @@ final class InsightsModel: ObservableObject {
     }
 
     /// Moves a session to another category by hand. If the previous category
-    /// was the model's and unmarked, that counts as a ✗ for it.
+    /// was the model's, that counts as a ✗ for it (even over an earlier ✓).
     func setCategory(_ id: UUID, to category: String) {
         guard var record = analyses[id], record.status == .analyzed else { return }
         let previous = InsightsCategories.effective(record, in: settings.categoryList)
         guard previous != category else { return }
-        if record.categorySource != .user, record.categoryVerdict == nil {
+        if record.categorySource != .user {
             record.categoryVerdict = false
             record.categoryJudged = previous
         }
@@ -477,8 +479,7 @@ final class InsightsModel: ObservableObject {
     }
 
     private func save(_ record: AnalysisRecord) {
-        let id = record.id
-        analyses[id] = record
+        analyses[record.id] = record
         recompute()
         let store = store
         Task.detached(priority: .userInitiated) {

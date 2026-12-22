@@ -390,10 +390,11 @@ public enum InsightsAggregator {
         categories list: [String],
         topicsPerCategory: Int = 8
     ) -> [InsightsCategoryCount] {
+        let memo = InsightsCategories.Memo(list: list)
         var sessions: [String: Int] = [:]
         var topics: [String: [String: Int]] = [:]
         for row in rows {
-            guard let record = analyses[row.id], let category = InsightsCategories.effective(record, in: list) else { continue }
+            guard let record = analyses[row.id], let category = memo.effective(record) else { continue }
             sessions[category, default: 0] += 1
             if let topic = record.topic.map(InsightsText.normalizeTopic), !topic.isEmpty {
                 topics[category, default: [:]][topic, default: 0] += 1
@@ -416,28 +417,48 @@ public enum InsightsAggregator {
         }
     }
 
+    /// Sessions the "Re-categorise with the LLM" pass would send, newest
+    /// first: analysed, from an app still in Insights, not sorted by hand,
+    /// and without a category from the current list. All time, not a range.
+    public static func recategorizable(
+        _ rows: [InsightsRow], analyses: [UUID: AnalysisRecord], config: InsightsConfig
+    ) -> [AnalysisRecord] {
+        let list = config.categoryList
+        return rows.reversed().compactMap { row in
+            guard isAnalyzable(row, config: config), let record = analyses[row.id], record.status == .analyzed,
+                record.categorySource != .user,
+                record.category.flatMap({ InsightsCategories.match($0, in: list) }) == nil
+            else { return nil }
+            return record
+        }
+    }
+
     public static func analysisStatus(
         _ rows: [InsightsRow],
         analyses: [UUID: AnalysisRecord],
         categories list: [String] = InsightsCategories.defaultList
     ) -> InsightsAnalysisStatus {
         var status = InsightsAnalysisStatus()
+        let memo = InsightsCategories.Memo(list: list)
         for row in rows {
             switch analyses[row.id]?.status {
             case .analyzed?:
                 status.analyzed += 1
                 if let record = analyses[row.id] {
-                    let effective = InsightsCategories.effective(record, in: list)
                     let stored = record.category.flatMap { InsightsCategories.match($0, in: list) }
-                    if let verdict = record.categoryVerdict,
-                        record.categoryJudged.map({ $0 == effective }) ?? true
+                    // Only a marked session needs its effective category (the
+                    // keyword classifier is the costly part).
+                    if record.categoryVerdict != nil,
+                        let verdict = InsightsCategories.countedVerdict(
+                            record, effective: stored ?? memo.effective(record)
+                        )
                     {
                         status.categoryMarked += 1
                         if verdict { status.categoryCorrect += 1 }
                     }
                     if let stored, record.categorySource == .llm || record.categorySource == .llmFromSummary {
                         status.categoryCompared += 1
-                        if InsightsCategories.classify(topic: record.topic, summary: record.summary, in: list) == stored {
+                        if memo.classify(topic: record.topic, summary: record.summary) == stored {
                             status.categoryAgreed += 1
                         }
                     }

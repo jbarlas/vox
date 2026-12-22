@@ -296,7 +296,7 @@ struct InsightsDashboard: View {
             }
             if model.uncategorized > 0, model.settings.analysisEnabled, !model.isAnalyzing {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("\(InsightsFormat.count(model.uncategorized, "session")) sorted by keyword rules.")
+                    Text("\(InsightsFormat.count(model.uncategorized, "session")) (all time) sorted by keyword rules.")
                         .foregroundStyle(.secondary)
                     Button("Re-categorise with the LLM…") { model.recategorize() }
                         .buttonStyle(.link)
@@ -696,7 +696,11 @@ private struct SpotCheckButton: View {
                         .menuStyle(.borderlessButton)
                         .fixedSize()
                         .help("Move this session to another category")
-                        VerdictButtons(verdict: categoryVerdict, label: "category") { model.mark(item.id, category: .some($0)) }
+                        if analysis?.categorySource == .user {
+                            Text("set by you").font(.caption).foregroundStyle(.secondary)
+                        } else {
+                            VerdictButtons(verdict: categoryVerdict, label: "category") { model.mark(item.id, category: .some($0)) }
+                        }
                     }
                     GridRow {
                         Text("Topic").foregroundStyle(.secondary)

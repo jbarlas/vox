@@ -333,13 +333,17 @@ public struct InsightsAnalyzer: Sendable {
         let list = config.categoryList
         let analyses = store.analyses()
         let rows = store.rows()
-        let analyzable = Set(rows.filter { InsightsAggregator.isAnalyzable($0, config: config) }.map(\.id))
-        var candidates = rows.reversed().compactMap { row -> AnalysisRecord? in
-            guard analyzable.contains(row.id), let record = analyses[row.id], record.status == .analyzed,
-                record.categorySource != .user
-            else { return nil }
-            if let explicitIDs { return explicitIDs.contains(row.id) ? record : nil }
-            return record.category.flatMap { InsightsCategories.match($0, in: list) } == nil ? record : nil
+        var candidates: [AnalysisRecord]
+        if let explicitIDs {
+            let analyzable = Set(rows.filter { InsightsAggregator.isAnalyzable($0, config: config) }.map(\.id))
+            candidates = rows.reversed().compactMap { row in
+                guard explicitIDs.contains(row.id), analyzable.contains(row.id), let record = analyses[row.id],
+                    record.status == .analyzed, record.categorySource != .user
+                else { return nil }
+                return record
+            }
+        } else {
+            candidates = InsightsAggregator.recategorizable(rows, analyses: analyses, config: config)
         }
         if let limit { candidates = Array(candidates.prefix(limit)) }
         var outcome = Outcome()
