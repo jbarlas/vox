@@ -49,7 +49,7 @@ public final class ConfigStore {
         try config.validate()
         try paths.createSupportDirectories()
         var data = try VoxJSON.encoder(pretty: true).encode(config)
-        data = try keepingUnknownKeys(in: data)
+        data = try carryingOverUnreadable(into: data)
         do {
             // Atomic so a crash mid-write cannot leave the app and the CLI
             // sharing a truncated config.
@@ -62,22 +62,60 @@ public final class ConfigStore {
         }
     }
 
-    /// Carries over top-level keys from the file on disk that this build
-    /// doesn't know, so an older `vox` or Vox.app saving a setting doesn't
-    /// erase a newer one's (e.g. `app_modes` written by a newer build).
-    /// Only top-level keys; a key this build knows is always written as
-    /// this build has it, including leaving it out. When there is nothing to
-    /// carry over the encoded bytes are returned unchanged.
-    private func keepingUnknownKeys(in encoded: Data) throws -> Data {
+    /// Carries over what this build can't read from the file on disk, so a
+    /// save never deletes it:
+    /// - top-level keys this build doesn't know (e.g. a setting written by a
+    ///   newer Vox, read by an older `vox` on `$PATH`);
+    /// - `app_modes` entries it skips (`AppModeRule.unreadableEntries`), put
+    ///   back unchanged after the rules it writes. A whole `app_modes` value
+    ///   that isn't a list is kept as is when there are no rules to write,
+    ///   otherwise moved to `app_modes_unreadable`.
+    /// A key this build knows is otherwise written as this build has it,
+    /// including leaving it out. With nothing to carry over the encoded bytes
+    /// are returned unchanged.
+    private func carryingOverUnreadable(into encoded: Data) throws -> Data {
         guard let existing = try? Data(contentsOf: paths.configFile),
-            let old = try? JSONSerialization.jsonObject(with: existing) as? [String: Any]
-        else { return encoded }
-        let unknown = old.filter { !VoxConfig.knownJSONKeys.contains($0.key) }
-        guard !unknown.isEmpty,
+            let old = try? JSONSerialization.jsonObject(with: existing) as? [String: Any],
             var merged = try JSONSerialization.jsonObject(with: encoded) as? [String: Any]
         else { return encoded }
-        for (key, value) in unknown { merged[key] = value }
-        return try JSONSerialization.data(withJSONObject: merged, options: [.prettyPrinted, .sortedKeys])
+        var changed = false
+        for (key, value) in old where !VoxConfig.knownJSONKeys.contains(key) && merged[key] == nil {
+            merged[key] = value
+            changed = true
+        }
+        if let oldRules = old[Self.appModesKey], !(oldRules is NSNull) {
+            let skipped = AppModeRule.unreadableEntries(inRawValue: oldRules)
+            if skipped.contains(where: { $0.index == nil }) {
+                if merged[Self.appModesKey] == nil {
+                    merged[Self.appModesKey] = oldRules
+                } else if merged[Self.appModesUnreadableKey] == nil {
+                    merged[Self.appModesUnreadableKey] = oldRules
+                }
+                changed = true
+            } else if let list = oldRules as? [Any], !skipped.isEmpty {
+                var rules = merged[Self.appModesKey] as? [Any] ?? []
+                rules += skipped.compactMap(\.index).filter { list.indices.contains($0) }.map { list[$0] }
+                merged[Self.appModesKey] = rules
+                changed = true
+            }
+        }
+        guard changed else { return encoded }
+        return try JSONSerialization.data(
+            withJSONObject: merged, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        )
+    }
+
+    static let appModesKey = "app_modes"
+    static let appModesUnreadableKey = "app_modes_unreadable"
+
+    /// The `app_modes` entries in config.json that Vox skips (and keeps in
+    /// the file), for the App modes pane and `vox modes app`.
+    public func unreadableAppModeEntries() -> [AppModeRule.Unreadable] {
+        guard let data = try? Data(contentsOf: paths.configFile),
+            let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            let value = object[Self.appModesKey], !(value is NSNull)
+        else { return [] }
+        return AppModeRule.unreadableEntries(inRawValue: value)
     }
 
     private static let backupTimestamp: DateFormatter = {

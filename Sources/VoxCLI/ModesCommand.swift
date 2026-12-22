@@ -205,12 +205,13 @@ struct Modes: AsyncParsableCommand {
         func run() throws {
             do {
                 let config = try configOptions.loadConfig()
+                let width = max(18, config.appModeRules.map { ($0.appName ?? $0.bundleId).count }.max() ?? 0)
                 for rule in config.appModeRules {
                     let missing = config.mode(named: rule.mode) == nil ? "  (mode missing: uses \(config.defaultMode))" : ""
-                    let name = (rule.appName ?? rule.bundleId).padding(toLength: 18, withPad: " ", startingAt: 0)
+                    let name = (rule.appName ?? rule.bundleId).padding(toLength: width, withPad: " ", startingAt: 0)
                     Stdout.write("\(name) \(rule.mode.padding(toLength: 14, withPad: " ", startingAt: 0)) \(rule.bundleId)\(missing)")
                 }
-                Stdout.write("Any other app".padding(toLength: 18, withPad: " ", startingAt: 0) + " " + config.defaultMode)
+                Stdout.write("Any other app".padding(toLength: width, withPad: " ", startingAt: 0) + " " + config.defaultMode)
             } catch {
                 voxError(from: error).printToStderr()
                 throw voxExitCode(for: error)

@@ -17,6 +17,9 @@ struct AppModesPane: View {
     @State private var usage: [AppUsage] = []
     /// Applies one change to the config; returns an error message, if any.
     let save: ((inout VoxConfig) throws -> Void) -> String?
+    /// `app_modes` entries in config.json that Vox skips (and keeps).
+    var loadUnreadable: () -> [AppModeRule.Unreadable] = { [] }
+    @State private var unreadable: [AppModeRule.Unreadable] = []
     /// Lets Choose another app… be replaced offscreen.
     var chooseApp: () -> AppRef? = AppModesPane.chooseAppFromDisk
     @State private var error: String?
@@ -44,10 +47,14 @@ struct AppModesPane: View {
             }
             .padding(.vertical, 4)
             .voxCard()
+            if !unreadable.isEmpty {
+                unreadableNote
+            }
             if let error {
                 Text(error).font(.caption).foregroundStyle(.orange)
             }
         }
+        .onAppear { unreadable = loadUnreadable() }
         .task { usage = await loadUsage() }
     }
 
@@ -168,6 +175,26 @@ struct AppModesPane: View {
 
     private func apply(_ change: (inout VoxConfig) throws -> Void) {
         error = save(change)
+        unreadable = loadUnreadable()
+    }
+
+    /// Entries Vox can't use are ignored, not deleted: say so, so a typo in a
+    /// hand edit doesn't just look like a missing rule.
+    private var unreadableNote: some View {
+        let count = unreadable.count
+        return VStack(alignment: .leading, spacing: 2) {
+            Label(
+                count == 1
+                    ? "1 entry in config.json's app_modes can't be read"
+                    : "\(count) entries in config.json's app_modes can't be read",
+                systemImage: "exclamationmark.triangle"
+            )
+            .foregroundStyle(.orange)
+            Text("Vox ignores \(count == 1 ? "it" : "them") and keeps \(count == 1 ? "it" : "them") in the file unchanged. Fix or remove \(count == 1 ? "it" : "them") there: \(unreadable.map(\.message).joined(separator: "; ")).")
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.caption)
     }
 
     // MARK: Apps on this Mac

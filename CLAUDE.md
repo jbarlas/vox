@@ -103,9 +103,14 @@ offscreen SwiftUI view is empty, so VoiceOver labels can't be checked there.
   a save path: that is how a one-character typo became a reset to defaults.
   `ConfigStore.save` also keeps top-level keys this build doesn't know
   (`VoxConfig.knownJSONKeys`), so an older binary doesn't erase a newer
-  field; nested unknown keys are not kept. A user-edited list (like
+  field; nested unknown keys are not kept. Builds from before this (pre-#57)
+  don't do it, so an old `vox` on `$PATH` or an old Vox.app still deletes
+  `app_modes` when it saves: update the CLI and the app together
+  (`make install` plus a fresh app) once. A user-edited list (like
   `app_modes`) should decode element by element
-  (`AppModeRule.decodeLeniently`) so one bad entry can't fail the file.
+  (`AppModeRule.decodeLeniently`) so one bad entry can't fail the file, and
+  `save` writes the entries it skipped back unchanged so a typo doesn't cost
+  the user the entry.
 
 - **Adding a field to `SessionEntry`, `VoxConfig`, or any of its nested
   structs must be `Optional`.** Both `config.json` and `sessions.json` are

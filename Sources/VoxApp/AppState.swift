@@ -22,9 +22,13 @@ final class AppState: ObservableObject {
     @Published private(set) var inputLevelDB: Double = -160
     @Published private(set) var history: [SessionEntry] = []
     @Published var config: VoxConfig
-    /// Non-nil when the config file on disk could not be read, in which case
-    /// `config` holds defaults that have deliberately not been written back.
+    /// Non-nil when the config file on disk could not be read. At launch
+    /// `config` then holds `VoxConfig.unreadableFallback` (no history, stats
+    /// or analysis), which is never written back.
     @Published private(set) var configLoadError: String?
+    /// Whether `config` is `VoxConfig.unreadableFallback` (the file was
+    /// unreadable at launch) rather than settings last read from the file.
+    @Published private(set) var usingFallbackConfig = false
 
     /// A mode picked in the menu bar for the next dictation only, in the app
     /// it was picked for and within `ModePick.lifetime`. Cleared when a
@@ -64,7 +68,9 @@ final class AppState: ObservableObject {
         do {
             config = try store.load()
         } catch {
-            config = VoxConfig()
+            // Not the plain defaults: those keep history and stats, which
+            // may be exactly what the user turned off.
+            config = .unreadableFallback
             loadError =
                 (error as? VoxError)?.message ?? error.localizedDescription
         }
@@ -72,6 +78,7 @@ final class AppState: ObservableObject {
         self.store = store
         self.config = config
         self.configLoadError = loadError
+        self.usingFallbackConfig = loadError != nil
         self.feedback = FeedbackPlayer(config: config.feedback)
         self.activation = HotkeyActivationMachine(activation: config.hotkey.activation)
         self.sessionHistory = SessionHistory(
@@ -140,6 +147,11 @@ final class AppState: ObservableObject {
 
     /// Apps dictated into in the last `days` days, most first, from the
     /// Insights log (empty when Insights is off or nothing has an app).
+    /// `app_modes` entries in config.json that Vox skips and keeps.
+    func unreadableAppModeEntries() -> [AppModeRule.Unreadable] {
+        store.unreadableAppModeEntries()
+    }
+
     /// Reads the whole log, which can take seconds for a long history, so
     /// it runs off the main thread.
     nonisolated func dictatedApps(days: Double = 30) async -> [AppUsage] {
@@ -172,6 +184,7 @@ final class AppState: ObservableObject {
             // overwritten.
             let fresh = try store.updateIfReadable(mutate)
             configLoadError = nil
+            usingFallbackConfig = false
             config = fresh
             feedback.config = fresh.feedback
             activation.activation = fresh.hotkey.activation
@@ -180,13 +193,22 @@ final class AppState: ObservableObject {
             return nil
         } catch let error as UnreadableConfigError {
             configLoadError = error.description
-            status = .failed("Can't read config.json; changes aren't saved")
+            reportSaveFailure("Can't read config.json; changes aren't saved")
             return error.description
         } catch {
             let message = voxMessage(for: error)
-            status = .failed(message)
+            reportSaveFailure(message)
             return message
         }
+    }
+
+    /// A refused save shows in the menu bar, but never over a dictation in
+    /// progress: that would make the popover offer Start while recording,
+    /// and Stop (which checks for `.recording`) couldn't end it. The caller
+    /// still gets the message to show where the edit was made.
+    private func reportSaveFailure(_ message: String) {
+        guard !status.isBusy else { return }
+        status = .failed(message)
     }
 
     /// The explicit way out of an unreadable config: move it aside (kept as
@@ -215,6 +237,7 @@ final class AppState: ObservableObject {
             feedback.config = loaded.feedback
             activation.activation = loaded.hotkey.activation
             configLoadError = nil
+            usingFallbackConfig = false
             insights?.configDidChange(loaded)
         } catch {
             configLoadError = voxMessage(for: error)

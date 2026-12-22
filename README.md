@@ -330,11 +330,13 @@ One JSON file is shared by the CLI and the app, at
 every key.
 
 If the file can't be read (say, a typo from a hand edit), Vox never writes
-over it. The app runs on default settings, shows the error at the top of its
-window and refuses to save changes until you fix the file and click
+over it. The app shows the error at the top of its window and refuses to
+save changes until you fix the file and click
 **Reload**, or click **Back Up and Use Defaults** (which moves it aside as
-`config.invalid-<time>.json`). `vox` commands report the error and change
-nothing. Keys an older Vox or `vox` doesn't know, written by a newer one, are
+`config.invalid-<time>.json`). If the file was unreadable when the app
+started, it runs on default settings with session history, Insights and
+analysis turned off in the meantime, since it can't know whether you turned
+them off. `vox` commands report the error and change nothing. Keys an older Vox or `vox` doesn't know, written by a newer one, are
 kept when it saves.
 
 Notable keys: `model`, `default_mode`, `language`, `vocab`, `hotkey.*`,
@@ -562,9 +564,12 @@ vox modes app remove com.apple.Terminal
 `vox record` and `vox transcribe` don't use app rules. From the CLI the app in
 front is the terminal that ran vox, so they keep `--mode` or `default_mode`.
 Rules are stored in `config.json` as `app_modes`, a list of
-`{"bundle_id", "mode", "app_name"}`. An entry Vox can't read (no mode, say)
-is skipped with a warning on stderr rather than making the whole file
-unreadable, and is dropped the next time the config is saved.
+`{"bundle_id", "mode", "app_name"}`. An entry Vox can't read (no mode, say,
+or a second rule for the same app) is skipped rather than making the whole
+file unreadable: Vox warns on stderr and in the App modes pane, and keeps the
+entry in the file unchanged when it saves. A Vox or `vox` from before App
+modes doesn't know `app_modes` and deletes it when it saves a setting, so
+update the app and the CLI together.
 
 ### Local LLM setup
 

@@ -93,7 +93,10 @@ struct VoxWindowView: View {
         case .vocabulary: VocabularyPane(state: state)
         case .modes: ModesPane(state: state)
         case .appModes:
-            AppModesPane(config: state.config, loadUsage: { await state.dictatedApps() }, save: { state.save($0) })
+            AppModesPane(
+                config: state.config, loadUsage: { await state.dictatedApps() }, save: { state.save($0) },
+                loadUnreadable: { state.unreadableAppModeEntries() }
+            )
         case .snippets:
             ComingSoonPane(
                 section: "Snippets", systemImage: section.systemImage,
@@ -151,7 +154,10 @@ struct ConfigErrorBanner: View {
             Label("Vox can't read its settings file", systemImage: "exclamationmark.triangle.fill")
                 .font(.callout.weight(.semibold))
                 .foregroundStyle(.orange)
-            Text("Vox is using default settings for now and won't save changes over the file. Fix it, then reload.")
+            Text(state.usingFallbackConfig
+                ? "Until it's fixed, Vox uses default settings with history, Insights and analysis turned off, and won't save changes over the file. Fix it, then reload."
+                : "Vox keeps the settings it last read, and won't save changes over the file until it's fixed. Fix it, then reload.")
+                .fixedSize(horizontal: false, vertical: true)
                 .font(.caption)
             Text(resetError ?? message)
                 .font(.caption.monospaced())

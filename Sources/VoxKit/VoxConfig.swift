@@ -108,6 +108,18 @@ public struct VoxConfig: Codable, Sendable, Equatable {
         offeredBuiltInModes = Array(Set(offered).union(ModeDefinition.builtIns.map(\.name))).sorted()
     }
 
+    /// What the app runs on while config.json can't be read: defaults, but
+    /// with everything that keeps or analyses dictations off. The user's
+    /// own choices (history off, Insights off, excluded apps) are unknown
+    /// then, so Vox assumes the most private ones: no session history, no
+    /// stats rows, no app names, no LLM analysis. Never saved.
+    public static var unreadableFallback: VoxConfig {
+        var config = VoxConfig()
+        config.output.keepSessionHistory = false
+        config.insights = InsightsConfig(enabled: false, recordApp: false, llmAnalysis: false, llmSchedule: .manual)
+        return config
+    }
+
     /// Every top-level key this build reads and writes, as spelled in
     /// config.json: each stored property, through VoxJSON's own key strategy
     /// (so it can't drift from what the encoder writes).

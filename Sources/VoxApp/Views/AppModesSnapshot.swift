@@ -54,6 +54,22 @@ enum AppModesSnapshot {
                 print(url.path)
             }
         }
+        // The pane noting app_modes entries Vox skips (and keeps in the file).
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            let scheme = appearance == .darkAqua ? "dark" : "light"
+            let pane = AppModesPane(
+                config: config, loadUsage: { [] }, save: { _ in nil },
+                loadUnreadable: {
+                    [AppModeRule.Unreadable(index: 4, message: "entry 5 is not a valid rule"),
+                     AppModeRule.Unreadable(index: 5, message: "entry 6 repeats com.apple.mail; the first is used")]
+                }
+            )
+            .background(WindowBackdrop().ignoresSafeArea())
+            let size = CGSize(width: 700, height: 560)
+            let url = output.appendingPathComponent("app-modes-unreadable-entries-\(scheme).png")
+            InsightsSnapshot.render(pane.frame(width: size.width, height: size.height), size: size, appearance: appearance, to: url)
+            print(url.path)
+        }
         // The window while config.json can't be read (a separate scratch
         // folder under the same home, so the rules above stay intact).
         let broken = VoxPaths(supportDirectory: URL(fileURLWithPath: home).appendingPathComponent("unreadable-config"))

@@ -24,19 +24,32 @@ public struct AppModeRule: Codable, Sendable, Equatable, Hashable, Identifiable 
         self.mode = mode
     }
 
+    /// An `app_modes` entry Vox couldn't use. `index` is its position in
+    /// the list, or `nil` when `app_modes` wasn't a list at all.
+    public struct Unreadable: Sendable, Equatable {
+        public var index: Int?
+        public var message: String
+
+        public init(index: Int?, message: String) {
+            self.index = index
+            self.message = message
+        }
+    }
+
     /// Reads `app_modes` one rule at a time, so a hand-edited or
-    /// future-version entry that doesn't parse is dropped instead of making
-    /// the whole config unreadable. Also dropped: a rule with an empty bundle
+    /// future-version entry that doesn't parse is skipped instead of making
+    /// the whole config unreadable. Also skipped: a rule with an empty bundle
     /// id or mode, and a second rule for the same app (case-insensitive; the
-    /// first wins). A value that isn't a list at all is ignored. Each drop is
-    /// reported through `onDrop`.
+    /// first wins). A value that isn't a list is ignored. Each skip is
+    /// reported through `onDrop`. Skipped entries stay in config.json:
+    /// `ConfigStore.save` writes them back unchanged.
     static func decodeLeniently<Key: CodingKey>(
         from container: KeyedDecodingContainer<Key>, forKey key: Key,
-        onDrop: (String) -> Void = AppModeRule.logDrop
+        onDrop: (Unreadable) -> Void = AppModeRule.logDrop
     ) -> [AppModeRule]? {
         guard container.contains(key), (try? container.decodeNil(forKey: key)) != true else { return nil }
         guard var list = try? container.nestedUnkeyedContainer(forKey: key) else {
-            onDrop("app_modes is not a list; ignoring it")
+            onDrop(Unreadable(index: nil, message: "app_modes is not a list"))
             return nil
         }
         var rules: [AppModeRule] = []
@@ -46,17 +59,17 @@ public struct AppModeRule: Codable, Sendable, Equatable, Hashable, Identifiable 
             guard let rule = try? list.decode(AppModeRule.self) else {
                 // A failed decode doesn't advance the container; skip the value.
                 _ = try? list.decode(SkippedValue.self)
-                onDrop("app_modes[\(position)] is not a valid rule; ignoring it")
+                onDrop(Unreadable(index: position, message: "entry \(position + 1) is not a valid rule"))
                 continue
             }
             let bundleId = rule.bundleId.trimmingCharacters(in: .whitespaces)
             let mode = rule.mode.trimmingCharacters(in: .whitespaces)
             guard !bundleId.isEmpty, !mode.isEmpty else {
-                onDrop("app_modes[\(position)] has no app or no mode; ignoring it")
+                onDrop(Unreadable(index: position, message: "entry \(position + 1) has no app or no mode"))
                 continue
             }
             guard seen.insert(bundleId.lowercased()).inserted else {
-                onDrop("app_modes[\(position)] repeats \(bundleId); keeping the first")
+                onDrop(Unreadable(index: position, message: "entry \(position + 1) repeats \(bundleId); the first is used"))
                 continue
             }
             rules.append(AppModeRule(bundleId: bundleId, appName: rule.appName, mode: mode))
@@ -64,8 +77,28 @@ public struct AppModeRule: Codable, Sendable, Equatable, Hashable, Identifiable 
         return rules.isEmpty ? nil : rules
     }
 
-    static func logDrop(_ message: String) {
-        FileHandle.standardError.write(Data("vox: config.json: \(message)\n".utf8))
+    /// The entries of a raw `app_modes` value (as found in config.json) that
+    /// Vox skips, in order.
+    public static func unreadableEntries(inRawValue value: Any) -> [Unreadable] {
+        guard let data = try? JSONSerialization.data(withJSONObject: ["app_modes": value], options: [.fragmentsAllowed]),
+            let probe = try? VoxJSON.decoder().decode(UnreadableProbe.self, from: data)
+        else { return [] }
+        return probe.drops
+    }
+
+    private struct UnreadableProbe: Decodable {
+        var drops: [Unreadable] = []
+        enum CodingKeys: String, CodingKey { case appModes }
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            var drops: [Unreadable] = []
+            _ = AppModeRule.decodeLeniently(from: container, forKey: .appModes) { drops.append($0) }
+            self.drops = drops
+        }
+    }
+
+    static func logDrop(_ drop: Unreadable) {
+        FileHandle.standardError.write(Data("vox: config.json: app_modes: \(drop.message); ignoring it (kept in the file)\n".utf8))
     }
 
     /// Decodes (and discards) any JSON value.
