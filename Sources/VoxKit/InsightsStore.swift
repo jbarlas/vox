@@ -256,19 +256,6 @@ public final class InsightsStore: @unchecked Sendable {
         return byID
     }
 
-    /// Records a spot-check mark. Passing `.some(nil)` clears a mark; `nil`
-    /// leaves it as it was.
-    public func setVerdict(id: UUID, topic: Bool?? = nil, summary: Bool?? = nil) throws {
-        try withLock {
-            guard var record = Self.latest(readLines(AnalysisRecord.self, from: paths.insightsAnalysisFile))[id],
-                record.status == .analyzed
-            else { return }
-            if let topic { record.topicVerdict = topic }
-            if let summary { record.summaryVerdict = summary }
-            try appendLine(record, to: paths.insightsAnalysisFile)
-        }
-    }
-
     // MARK: Maintenance
 
     /// Drops rows older than `retentionDays` (nil keeps everything), drops

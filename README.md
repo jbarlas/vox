@@ -200,11 +200,13 @@ history on this Mac, grouped by day. Each row leads with the text that was
 pasted or copied, then the time, app, mode and category. Hover a row for
 **Copy**; click it to expand the full text. When a mode changed the text, a
 **Pasted text | Original transcript** switch shows whisper's raw transcript,
-each with its own Copy. If the mode failed, the row says the original was
-pasted. Search covers both texts as well as summaries, apps and categories.
+each with its own Copy. If the mode failed, the row says so and that the
+original was delivered. Search covers both texts as well as summaries, apps and
+categories; a match only in the original shows an excerpt of it, and the row
+opens on that tab.
 Sessions whose text isn't in session history (an app set to "Don't keep in
-session history", or history cleared or past its limit) say "Text not kept"
-and why. The expanded row's **Move to category…** fixes your stats; when the
+session history", history turned off, or cleared or past its limit) say
+"Text not kept" and the likely reason. The expanded row's **Move to category…** fixes your stats; when the
 LLM had chosen the category, `vox stats` counts the move as the model's miss,
 next to how often the keyword rules agree with the LLM's category. Insights →
 Privacy & data also has

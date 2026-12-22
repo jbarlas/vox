@@ -106,7 +106,7 @@ enum InsightsSnapshot {
     /// default and minimum window and a wide one, in each of its states.
     private static func renderRecentSessions(paths: VoxPaths, config: VoxConfig, to output: URL) {
         let widths: [(String, CGFloat)] = [("default", 660), ("minimum", 520), ("wide", 1000)]
-        enum State: String, CaseIterable { case hover, expanded, original, raw, failed, notKept = "not-kept", search }
+        enum State: String, CaseIterable { case hover, expanded, original, raw, failed, notKept = "not-kept", search, searchOriginal = "search-original" }
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             for state in State.allCases {
                 for (sizeName, width) in widths where state == .hover || sizeName == "default" {
@@ -127,6 +127,13 @@ enum InsightsSnapshot {
                         model.expandedSession = items.first { $0.text?.modeFailure != nil }?.id
                     case .notKept:
                         model.expandedSession = items.first { $0.textMissing != nil }?.id
+                    case .searchOriginal:
+                        // "weeks" is only in the chart-ticks row's original transcript.
+                        model.searchQuery = "weeks"
+                        model.searchChanged()
+                        RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+                        waitUntil(timeout: 5) { model.recent.allSatisfy { $0.text?.contains("weeks") ?? true } }
+                        model.expandedSession = model.recent.dropFirst().first { $0.text?.matchesOnlyOriginal("weeks") == true }?.id
                     case .search:
                         model.searchQuery = "branch"
                         model.searchChanged()

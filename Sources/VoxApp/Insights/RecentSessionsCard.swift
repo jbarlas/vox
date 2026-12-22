@@ -85,11 +85,16 @@ private struct RecentSessionRow: View {
     private var expanded: Bool { model.expandedSession == item.id }
     private var hovered: Bool { hovering || model.previewHover == item.id }
 
+    /// The search hits only whisper's original (a word the mode changed).
+    private var matchesOnlyOriginal: Bool { item.text?.matchesOnlyOriginal(query) ?? false }
+
     var body: some View {
         Group {
             if expanded { expandedBody } else { collapsedBody }
         }
-        .onAppear { if let preview = model.previewTab, expanded { tab = preview } }
+        .onAppear {
+            if let preview = model.previewTab, expanded { tab = preview } else if expanded, matchesOnlyOriginal { tab = .original }
+        }
     }
 
     // MARK: Collapsed
@@ -98,6 +103,14 @@ private struct RecentSessionRow: View {
         HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
                 leadText
+                if matchesOnlyOriginal, let snippet = item.text?.originalSnippet(around: query) {
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Text("Matched in original:").fontWeight(.medium)
+                        Text(InsightsHighlight.attributed(snippet, query: query)).lineLimit(1).truncationMode(.middle)
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
                 SessionMeta(item: item)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -216,13 +229,14 @@ private struct RecentSessionRow: View {
                 if text.showsSwitch {
                     Picker("", selection: $tab) {
                         Text("Pasted text").tag(InsightsSessionText.Tab.pasted)
+                            .help("What Vox pasted or copied")
                         Text("Original transcript").tag(InsightsSessionText.Tab.original)
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
                     .fixedSize()
                 } else {
-                    Text(text.modeFailure != nil ? "Pasted text · original transcript" : "Pasted text")
+                    Text(text.modeFailure != nil ? "Pasted or copied · original transcript" : "Pasted or copied")
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(.tertiary)
                         .textCase(.uppercase)
@@ -242,13 +256,13 @@ private struct RecentSessionRow: View {
                 .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .textBackgroundColor)))
                 .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.secondary.opacity(0.25)))
             if let failure = text.modeFailure {
-                Label("\(failure). Vox pasted the original transcript instead.", systemImage: "exclamationmark.triangle")
+                Label("\(failure). Vox delivered the original transcript instead.", systemImage: "exclamationmark.triangle")
                     .font(.caption)
                     .foregroundStyle(.orange)
             } else if !text.showsSwitch {
                 Text(item.row.modeKind == .raw || item.row.mode == "raw"
                     ? "Raw mode pastes the transcript as is."
-                    : "Only the pasted text is in session history for this dictation.")
+                    : "Only the delivered text is in session history for this dictation.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else if shown == .original {
@@ -287,7 +301,8 @@ private struct RecentSessionRow: View {
         withAnimation(.easeOut(duration: 0.15)) {
             model.expandedSession = expanded ? nil : item.id
         }
-        tab = .pasted
+        // Open where the search matched.
+        tab = matchesOnlyOriginal ? .original : .pasted
     }
 
     private func copy(_ text: String) {
@@ -319,7 +334,7 @@ private struct SessionMeta: View {
             }
             if item.text?.modeFailure != nil {
                 Text("·")
-                Label("original pasted", systemImage: "exclamationmark.triangle")
+                Label("mode failed", systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.orange)
             }
         }

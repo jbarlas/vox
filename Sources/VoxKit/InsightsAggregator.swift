@@ -455,12 +455,11 @@ public enum InsightsAggregator {
                 if let record = analyses[row.id] {
                     let stored = record.category.flatMap { InsightsCategories.match($0, in: list) }
                     if record.categorySource == .user {
-                        // Moved by hand away from the model's category: a miss.
-                        if record.categoryJudged != nil,
-                            InsightsCategories.countedVerdict(record, effective: stored ?? memo.effective(record)) == false
-                        {
+                        // Moved by hand away from the model's category: a
+                        // miss. Moved back to it: the model was right.
+                        if let judged = record.categoryJudged, record.categoryVerdict == false {
                             status.modelCategorized += 1
-                            status.categoryMoved += 1
+                            if judged != (stored ?? memo.effective(record)) { status.categoryMoved += 1 }
                         }
                     } else if stored != nil {
                         status.modelCategorized += 1
@@ -530,17 +529,23 @@ public enum InsightsAggregator {
         )
     }
 
-    /// Newest first, optionally narrowed by a case-insensitive search over the
-    /// LLM topic and summary and the app name.
-    /// Why a session has no text in Recent sessions.
-    public static func textMissing(_ row: InsightsRow, history: InsightsSessionText.Index, config: InsightsConfig) -> InsightsTextMissing {
+    /// Why a session has no text in Recent sessions. The settings are
+    /// today's, so they're a likely cause, not a record of the time.
+    public static func textMissing(
+        _ row: InsightsRow, history: InsightsSessionText.Index, config: InsightsConfig, historyEnabled: Bool = true
+    ) -> InsightsTextMissing {
         if history.ids.contains(row.id) { return .noText }
+        if !historyEnabled { return .historyOff }
         if let app = row.app, config.exclusion(for: app.bundleID)?.skipSessionHistory == true {
             return .appSkipsHistory(appName: app.name ?? app.bundleID ?? "This app")
         }
         return .notInHistory
     }
 
+    /// Newest first, optionally narrowed by a search (ignoring case and
+    /// diacritics) over the dictated text (pasted and original, when
+    /// `history` is given), the category, LLM topic and summary, the app
+    /// name and the mode.
     public static func recent(
         _ rows: [InsightsRow],
         analyses: [UUID: AnalysisRecord],
@@ -549,9 +554,10 @@ public enum InsightsAggregator {
         inCategory: String? = nil,
         history: InsightsSessionText.Index? = nil,
         config: InsightsConfig = .default,
+        historyEnabled: Bool = true,
         limit: Int? = nil
     ) -> [InsightsSessionItem] {
-        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let memo = InsightsCategories.Memo(list: list)
         let items = rows.sorted { $0.startedAt > $1.startedAt }
             .map { row -> InsightsSessionItem in
@@ -560,7 +566,7 @@ public enum InsightsAggregator {
                 return InsightsSessionItem(
                     row: row, analysis: analysis, category: analysis.flatMap { memo.effective($0) },
                     text: text,
-                    textMissing: history.flatMap { text == nil ? textMissing(row, history: $0, config: config) : nil }
+                    textMissing: history.flatMap { text == nil ? textMissing(row, history: $0, config: config, historyEnabled: historyEnabled) : nil }
                 )
             }
             .filter { item in inCategory.map { $0 == item.category } ?? true }
@@ -568,8 +574,7 @@ public enum InsightsAggregator {
                 guard !needle.isEmpty else { return true }
                 if item.text?.contains(needle) == true { return true }
                 let haystack = [item.category, item.analysis?.topic, item.analysis?.summary, item.row.app?.name, item.row.mode]
-                    .compactMap { $0?.lowercased() }
-                return haystack.contains { $0.contains(needle) }
+                return haystack.contains { $0.map { InsightsSessionText.find(needle, in: $0) != nil } ?? false }
             }
         return limit.map { Array(items.prefix($0)) } ?? items
     }

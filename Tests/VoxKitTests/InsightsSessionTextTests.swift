@@ -77,6 +77,34 @@ final class InsightsSessionTextTests: XCTestCase {
         XCTAssertEqual(ids("").count, 4)
     }
 
+    /// A word the mode removed or changed matches only the original: the row
+    /// says so with an excerpt, and the expanded row opens on that tab.
+    func testMatchInOriginalOnly() {
+        let text = InsightsSessionText(
+            pasted: "I've switched them to whole days, so the labels no longer overlap.",
+            original: "i've switched them to whole weeks no whole days so the labels no longer overlap"
+        )
+        XCTAssertTrue(text.matchesOnlyOriginal("WEEKS"))
+        XCTAssertFalse(text.matchesOnlyOriginal("days"), "in both texts")
+        XCTAssertFalse(text.matchesOnlyOriginal("fortnight"))
+        XCTAssertFalse(text.matchesOnlyOriginal("  "))
+        XCTAssertFalse(InsightsSessionText(pasted: "whole weeks").matchesOnlyOriginal("weeks"), "no separate original")
+        XCTAssertEqual(text.originalSnippet(around: "weeks", context: 12), "…em to whole weeks no whole da…")
+        XCTAssertEqual(
+            InsightsSessionText(pasted: "Hi.", original: "hi\nthere").originalSnippet(around: "there", context: 40), "hi there"
+        )
+    }
+
+    func testSearchIgnoresDiacriticsLikeTheHighlight() {
+        let now = Date()
+        let row = InsightsRow(startedAt: now, words: 3, mode: "smooth")
+        let history = InsightsSessionText.Index([entry(id: row.id, transcript: "Meet at the café.", raw: "meet at the cafe")])
+        XCTAssertEqual(InsightsAggregator.recent([row], analyses: [:], matching: "CAFÉ", history: history).count, 1)
+        XCTAssertTrue(InsightsSessionText(pasted: "Le café.").contains("cafe"))
+        let analysed = [row.id: AnalysisRecord(id: row.id, status: .analyzed, topic: "résumé edits")]
+        XCTAssertEqual(InsightsAggregator.recent([row], analyses: analysed, matching: "resume").count, 1)
+    }
+
     func testTextNotKeptSaysWhy() {
         let now = Date()
         let skipped = InsightsRow(
@@ -101,6 +129,10 @@ final class InsightsSessionTextTests: XCTestCase {
         XCTAssertNil(items[kept.id]?.textMissing)
         XCTAssertEqual(items[kept.id]?.text?.pasted, "Hello there.")
         XCTAssertTrue(InsightsTextMissing.appSkipsHistory(appName: "Chat").message.contains("Don't keep in session history"))
+
+        // With session history turned off, that's the likely reason.
+        let off = InsightsAggregator.recent([trimmed, skipped], analyses: [:], history: history, config: config, historyEnabled: false)
+        XCTAssertEqual(off.map(\.textMissing), [.historyOff, .historyOff])
 
         // Before session history is read, nothing is reported missing.
         XCTAssertNil(InsightsAggregator.recent([trimmed], analyses: [:]).first?.textMissing)

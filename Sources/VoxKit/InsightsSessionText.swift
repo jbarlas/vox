@@ -50,8 +50,38 @@ public struct InsightsSessionText: Sendable, Equatable {
         }
     }
 
+    /// Search: either text, ignoring case and diacritics.
     public func contains(_ needle: String) -> Bool {
-        pasted.localizedCaseInsensitiveContains(needle) || (original?.localizedCaseInsensitiveContains(needle) ?? false)
+        Self.find(needle, in: pasted) != nil || original.flatMap { Self.find(needle, in: $0) } != nil
+    }
+
+    /// The search matches only the original transcript (a word the mode
+    /// removed or changed): Recent sessions says so and opens on that tab.
+    public func matchesOnlyOriginal(_ needle: String) -> Bool {
+        let needle = needle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty, let original, Self.find(needle, in: pasted) == nil else { return false }
+        return Self.find(needle, in: original) != nil
+    }
+
+    /// A short excerpt of the original around the first match, on one line:
+    /// "…them to whole weeks no whole days…".
+    public func originalSnippet(around needle: String, context: Int = 40) -> String? {
+        let needle = needle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let original else { return nil }
+        let flat = original.split(whereSeparator: \.isNewline).joined(separator: " ")
+        guard let range = Self.find(needle, in: flat) else { return nil }
+        let start = flat.index(range.lowerBound, offsetBy: -context, limitedBy: flat.startIndex) ?? flat.startIndex
+        let end = flat.index(range.upperBound, offsetBy: context, limitedBy: flat.endIndex) ?? flat.endIndex
+        var snippet = String(flat[start..<end]).trimmingCharacters(in: .whitespaces)
+        if start > flat.startIndex { snippet = "…" + snippet }
+        if end < flat.endIndex { snippet += "…" }
+        return snippet
+    }
+
+    /// Case- and diacritic-insensitive, as the highlight in the app is.
+    public static func find(_ needle: String, in text: String) -> Range<String.Index>? {
+        guard !needle.isEmpty else { return nil }
+        return text.range(of: needle, options: [.caseInsensitive, .diacriticInsensitive])
     }
 
     /// Session history as Recent sessions needs it: the text per session id
@@ -79,15 +109,18 @@ public enum InsightsTextMissing: Sendable, Equatable {
     case appSkipsHistory(appName: String)
     /// In history, but with no text (the dictation failed).
     case noText
-    /// Not in session history: cleared, trimmed by the history limit, or
-    /// older than it.
+    /// Session history is turned off (`output.keep_session_history`).
+    case historyOff
+    /// Not in session history: cleared, past the history limit, or kept out
+    /// by a setting in force at the time.
     case notInHistory
 
     public var message: String {
         switch self {
         case .appSkipsHistory(let name): "\(name) is set to “Don't keep in session history”."
         case .noText: "This dictation produced no text."
-        case .notInHistory: "It's no longer in session history (cleared, or past the history limit)."
+        case .historyOff: "Session history is turned off (Settings → Output → History)."
+        case .notInHistory: "It's not in session history: it was cleared, is past the history limit, or history was off for it then."
         }
     }
 }

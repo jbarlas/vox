@@ -60,6 +60,8 @@ final class InsightsModel: ObservableObject {
     /// Session history's text per session, for Recent sessions (read on
     /// refresh, off the main actor; never leaves this Mac).
     private var history: InsightsSessionText.Index?
+    /// `output.keep_session_history`, for why a session's text isn't kept.
+    private var keepsHistory = true
     private var analysisTask: Task<Void, Never>?
     private var idleTimer: Task<Void, Never>?
     private var lastCompaction: Date?
@@ -159,6 +161,7 @@ final class InsightsModel: ObservableObject {
             }
         }
         analysisLLM = config.insightsSettings.effectiveLLM(base: config.llm)
+        keepsHistory = config.output.keepSessionHistory
         if !settings.analysisEnabled { analysisTask?.cancel() }
         recompute()
     }
@@ -193,10 +196,11 @@ final class InsightsModel: ObservableObject {
         let query = searchQuery
         let category = categoryFilter
         let history = history
+        let keepsHistory = keepsHistory
         Task.detached(priority: .userInitiated) {
             let computed = Self.compute(
                 rows: rows, analyses: analyses, range: range, settings: settings, query: query, category: category,
-                history: history
+                history: history, keepsHistory: keepsHistory
             )
             await MainActor.run {
                 guard generation == self.computeGeneration else { return }
@@ -227,6 +231,7 @@ final class InsightsModel: ObservableObject {
         query: String,
         category: String? = nil,
         history: InsightsSessionText.Index? = nil,
+        keepsHistory: Bool = true,
         now: Date = Date(),
         calendar: Calendar = .current
     ) -> Computed {
@@ -237,7 +242,7 @@ final class InsightsModel: ObservableObject {
         let inRange = InsightsAggregator.rows(rows, in: range, now: now, calendar: calendar)
         let recent = InsightsAggregator.recent(
             inRange, analyses: analyses, matching: query, categories: settings.categoryList, inCategory: category,
-            history: history, config: settings, limit: 200
+            history: history, config: settings, historyEnabled: keepsHistory, limit: 200
         )
         var seen = Set<String>()
         let apps = rows.reversed().compactMap { row -> AppRef? in

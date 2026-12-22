@@ -148,7 +148,14 @@ final class InsightsCategoriesTests: XCTestCase {
         XCTAssertEqual(status.modelCategorized, 1)
         XCTAssertEqual(status.categoryMissRate, 1)
 
+        // Moved back to the LLM's category: the model was right after all.
+        record.category = "Research"
+        status = InsightsAggregator.analysisStatus([row], analyses: [row.id: record], categories: list)
+        XCTAssertEqual(status.categoryMoved, 0)
+        XCTAssertEqual(status.modelCategorized, 1)
+
         // An old ✓ on a category the user picked says nothing about the model.
+        record.category = "Coding & tools"
         record.categoryVerdict = true
         record.categoryJudged = "Coding & tools"
         status = InsightsAggregator.analysisStatus([row], analyses: [row.id: record], categories: list)

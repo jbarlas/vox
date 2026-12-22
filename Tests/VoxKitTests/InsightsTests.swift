@@ -360,19 +360,13 @@ final class InsightsStoreTests: XCTestCase {
         XCTAssertEqual(store.rows().count, 2)
     }
 
-    func testLatestAnalysisWinsAndVerdictsAppend() throws {
+    func testLatestAnalysisWins() throws {
         let id = UUID()
         try store.appendAnalysis(AnalysisRecord(id: id, status: .retry, attempts: 1))
         try store.appendAnalysis(AnalysisRecord(id: id, status: .analyzed, topic: "planning", summary: "Moves a meeting."))
-        try store.setVerdict(id: id, topic: true)
-        try store.setVerdict(id: id, summary: false)
-        var record = try XCTUnwrap(store.analyses()[id])
+        let record = try XCTUnwrap(store.analyses()[id])
+        XCTAssertEqual(record.status, .analyzed)
         XCTAssertEqual(record.topic, "planning")
-        XCTAssertEqual(record.topicVerdict, true)
-        XCTAssertEqual(record.summaryVerdict, false)
-        try store.setVerdict(id: id, topic: .some(nil))
-        record = try XCTUnwrap(store.analyses()[id])
-        XCTAssertNil(record.topicVerdict)
     }
 
     func testCompactionDropsOldRowsAndOrphanedAnalyses() throws {
@@ -569,7 +563,6 @@ final class InsightsAnalyzerTests: XCTestCase {
         try store.appendAnalysis(AnalysisRecord(id: row.id, status: .analyzed, topic: "old", topicVerdict: false))
         let outcome = try await analyzer(texts: [row.id: "hello there"]) { _ in #"{"topic":"new"}"# }.run(ids: [row.id])
         XCTAssertEqual(outcome.analyzed, 1)
-        XCTAssertEqual(outcome.marksReset, 1)
         XCTAssertEqual(store.analyses()[row.id]?.topic, "new")
         XCTAssertNil(store.analyses()[row.id]?.topicVerdict)
     }
@@ -578,8 +571,7 @@ final class InsightsAnalyzerTests: XCTestCase {
         let row = InsightsRow(startedAt: Date(), words: 5)
         try store.append(row)
         try store.appendAnalysis(AnalysisRecord(id: row.id, status: .analyzed, topic: "same", summary: "Same.", topicVerdict: true, summaryVerdict: false))
-        let outcome = try await analyzer(texts: [row.id: "hello there"]) { _ in #"{"topic":"same","summary":"Same."}"# }.run(ids: [row.id])
-        XCTAssertEqual(outcome.marksReset, 0)
+        _ = try await analyzer(texts: [row.id: "hello there"]) { _ in #"{"topic":"same","summary":"Same."}"# }.run(ids: [row.id])
         XCTAssertEqual(store.analyses()[row.id]?.topicVerdict, true)
         XCTAssertEqual(store.analyses()[row.id]?.summaryVerdict, false)
     }
