@@ -302,6 +302,29 @@ final class CorpusVocabularyTests: XCTestCase {
         XCTAssertTrue(withTerms.contains("Vox, LiteLLM"))
     }
 
+    func testSkipsOversizedFilesAndWritesTheStoreForThisUserOnly() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("vox-corpus-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let small = root.appendingPathComponent("notes.md")
+        try "Zorblatt Zorblatt Zorblatt".write(to: small, atomically: true, encoding: .utf8)
+        let huge = root.appendingPathComponent("export.txt")
+        let filler = String(repeating: "Wibblex ", count: CorpusVocabularyExtractor.maxFileBytes / 8 + 10)
+        try filler.write(to: huge, atomically: true, encoding: .utf8)
+
+        let result = try CorpusVocabularyExtractor(options: CorpusExtractionOptions(maxTerms: 10, minCount: 1, minLength: 3, minScore: 0))
+            .extract(files: [small, huge])
+        XCTAssertEqual(result.filesScanned, 1, "the oversized file is skipped")
+        XCTAssertFalse(result.terms.contains { $0.term == "Wibblex" })
+
+        let paths = VoxPaths(supportDirectory: root.appendingPathComponent("support"))
+        let store = CorpusVocabularyStore(paths: paths)
+        try store.addSources([small.path])
+        let mode = try FileManager.default.attributesOfItem(atPath: paths.corpusVocabularyFile.path)[.posixPermissions] as? Int
+        XCTAssertEqual(mode, 0o600)
+    }
+
     func testOptionsWithoutMinScoreDecodeToDefault() throws {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase

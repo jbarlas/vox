@@ -29,6 +29,12 @@ public struct VoxConfig: Codable, Sendable, Equatable {
     /// config, and stays deleted if the user then removes it. `nil` (a config
     /// from before this was tracked) means `originalBuiltInNames`.
     public var offeredBuiltInModes: [String]?
+    /// Whether vocabulary seeded from the user's notes may go to an LLM
+    /// endpoint that isn't on this Mac (see `LLMGlossary`). `nil`/false keeps
+    /// it local; hand-added terms are sent either way.
+    public var sendSeededVocabToRemoteLLM: Bool?
+
+    public var sendsSeededVocabToRemoteLLM: Bool { sendSeededVocabToRemoteLLM ?? false }
 
     public init(
         schemaVersion: Int = VoxConfig.currentSchemaVersion,
@@ -84,6 +90,7 @@ public struct VoxConfig: Codable, Sendable, Equatable {
         modes = try container.decodeIfPresent([ModeDefinition].self, forKey: .modes)
             ?? ModeDefinition.builtIns
         insights = try container.decodeIfPresent(InsightsConfig.self, forKey: .insights)
+        sendSeededVocabToRemoteLLM = try container.decodeIfPresent(Bool.self, forKey: .sendSeededVocabToRemoteLLM)
         let offered = try container.decodeIfPresent([String].self, forKey: .offeredBuiltInModes)
             ?? ModeDefinition.originalBuiltInNames
         for builtIn in ModeDefinition.builtIns

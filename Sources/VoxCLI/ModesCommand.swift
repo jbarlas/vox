@@ -239,7 +239,8 @@ struct Modes: AsyncParsableCommand {
                 let result = try await ModeRunner(llmConfig: config.llm).run(
                     transcript: input,
                     mode: mode,
-                    vocabulary: vocabulary.map(\.term)
+                    vocabulary: vocabulary,
+                    seededToRemote: config.sendsSeededVocabToRemoteLLM
                 )
                 Stdout.write(result.text)
             } catch {

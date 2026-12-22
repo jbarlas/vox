@@ -30,7 +30,7 @@ final class ModeRunnerTests: XCTestCase {
     func testRawModeLeavesSplitVocabTermsAlone() async throws {
         let client = RecordingClient()
         let raw = try await runner(client: client)
-            .run(transcript: "flip the light switch", mode: .raw, vocabulary: ["Lightswitch"])
+            .run(transcript: "flip the light switch", mode: .raw, vocabulary: [VocabularyEntry(term: "Lightswitch", source: .user, weight: 1)])
         XCTAssertEqual(raw.text, "flip the light switch")
     }
 
@@ -40,7 +40,7 @@ final class ModeRunnerTests: XCTestCase {
         let client = RecordingClient()
 
         let cleaned = try await runner(client: client)
-            .run(transcript: "um flip the light switch", mode: .cleanup, vocabulary: ["Lightswitch"])
+            .run(transcript: "um flip the light switch", mode: .cleanup, vocabulary: [VocabularyEntry(term: "Lightswitch", source: .user, weight: 1)])
         XCTAssertEqual(cleaned.text, "Flip the light switch")
         XCTAssertNil(client.lastRequest, "neither mode should call the LLM")
     }

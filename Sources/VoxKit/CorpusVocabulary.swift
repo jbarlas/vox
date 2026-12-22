@@ -291,6 +291,9 @@ public final class CorpusVocabularyStore {
             try fileManager.createDirectory(at: paths.vocabularyDirectory, withIntermediateDirectories: true)
             let data = try VoxJSON.encoder(pretty: true).encode(vocabulary)
             try data.write(to: paths.corpusVocabularyFile, options: .atomic)
+            // Source paths and private terms: this user only.
+            try? fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: paths.corpusVocabularyFile.path)
+            try? fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: paths.vocabularyDirectory.path)
         } catch {
             throw VoxError.config(
                 "Could not write seeded vocabulary to \(paths.corpusVocabularyFile.path)",

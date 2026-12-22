@@ -171,7 +171,8 @@ public final class DictationPipeline {
             modeResult = try await modeRunner.run(
                 transcript: transcription.text,
                 mode: mode,
-                vocabulary: vocabulary.map(\.term)
+                vocabulary: vocabulary,
+                seededToRemote: config.sendsSeededVocabToRemoteLLM
             ) { model in
                 onStage?(.awaitingLLM(mode: mode.name, model: model))
             }

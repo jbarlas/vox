@@ -525,7 +525,7 @@ private struct VocabularySettings: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(
-                "One term per line. Terms are injected as whisper.cpp's initial prompt, biasing the decode itself rather than replacing text afterwards."
+                "One term per line. Terms bias Vox's transcription itself rather than replacing text afterwards."
             )
             .font(.caption)
             .foregroundStyle(.secondary)
@@ -540,6 +540,8 @@ private struct VocabularySettings: View {
 
             Divider()
             CorpusVocabularySection(corpus: $seeded)
+            Divider()
+            llmDisclosure
         }
         .onAppear {
             text = state.config.vocabulary.joined(separator: "\n")
@@ -565,6 +567,53 @@ private struct VocabularySettings: View {
 /// calls the same `CorpusVocabularyStore` methods the CLI does, so either
 /// one can add/remove a folder and the other sees it next time it loads.
 /// `VoxPaths()` resolves the same $VOX_HOME/default location both use.
+extension VocabularySettings {
+    /// LLM modes whose endpoint isn't on this Mac, by host.
+    private var remoteHosts: [String] {
+        let config = state.config
+        let hosts = config.modes.filter { $0.kind == .llm }
+            .map { config.llm.effective(for: $0) }
+            .filter { !$0.isLoopbackEndpoint }
+            .compactMap { URL(string: $0.baseURL)?.host }
+        return Array(Set(hosts)).sorted()
+    }
+
+    /// Where the terms go: seeded terms come from private notes, so they stay
+    /// on this Mac unless the user opts in.
+    @ViewBuilder var llmDisclosure: some View {
+        let hosts = remoteHosts
+        if hosts.isEmpty {
+            Label(
+                "LLM modes get only the few terms a dictation sounds like, and your LLM endpoint is on this Mac.",
+                systemImage: "lock.fill"
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        } else {
+            VStack(alignment: .leading, spacing: 6) {
+                Label(
+                    "LLM modes use \(hosts.joined(separator: ", ")), which isn't on this Mac. Hand-added terms a dictation sounds like are sent with it. Seeded terms stay on this Mac.",
+                    systemImage: "network"
+                )
+                .font(.caption)
+                .foregroundStyle(.orange)
+                .fixedSize(horizontal: false, vertical: true)
+                Toggle(isOn: Binding(
+                    get: { state.config.sendsSeededVocabToRemoteLLM },
+                    set: { on in state.save { $0.sendSeededVocabToRemoteLLM = on ? true : nil } }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Also send seeded terms to that endpoint")
+                        Text("They come from your notes: names, projects and other private words.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+    }
+}
+
 private struct CorpusVocabularySection: View {
     @Binding var corpus: CorpusVocabulary?
     @State private var isSyncing = false

@@ -95,6 +95,9 @@ public struct CorpusVocabularyExtractor: Sendable {
             .sorted { $0.path < $1.path }
     }
 
+    /// Files larger than this are skipped.
+    public static let maxFileBytes = 5_000_000
+
     /// Reads and scores `files`. Unreadable or non-UTF-8 files are skipped
     /// rather than failing the whole run; `onProgress` gets the running count.
     public func extract(files: [URL], onProgress: ((Int) -> Void)? = nil) throws -> Result {
@@ -102,7 +105,10 @@ public struct CorpusVocabularyExtractor: Sendable {
         var counter = TermCounter(options: options)
         var scanned = 0
         for file in files {
-            guard let data = try? Data(contentsOf: file),
+            // A stray multi-GB log export isn't notes; don't read it whole.
+            let size = (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            guard size <= Self.maxFileBytes,
+                let data = try? Data(contentsOf: file),
                 let text = String(data: data, encoding: .utf8)
             else { continue }
             counter.ingest(text)

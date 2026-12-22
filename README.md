@@ -376,7 +376,7 @@ vox vocab refresh                                 # re-scan the same paths after
 vox vocab clear                                   # forget the seeded terms, keep hand-added ones
 ```
 
-It is fully offline. Every token in the corpus is scored against a bundled
+Extraction is fully offline. Every token in the corpus is scored against a bundled
 general-English frequency table:
 
 ```
@@ -390,6 +390,17 @@ scoring under 2 bits (less than 4x as common as in general English) are
 dropped; the top 200 survive, in their most common casing. Tune with
 `--max-terms`, `--min-count`, `--min-score`. Fenced code blocks and URLs are
 skipped; hidden folders such as `.obsidian` and `.git` are not scanned.
+
+**Where the terms go.** All terms bias Vox's transcription, on this Mac. An
+LLM mode's request also carries a short glossary: only terms the dictation
+sounds like (a near-spelling, or the term split into words), at most 12 seeded
+terms and 400 characters, hand-added terms first. Seeded terms come from your
+private notes, so they go only to an LLM endpoint on this Mac. If a mode uses a
+remote endpoint, it gets your hand-added terms but not the seeded ones, unless
+you turn on "Also send seeded terms to that endpoint" in Settings →
+Vocabulary (or `vox config set vocab.send_seeded_to_remote_llm true`). Files
+over 5 MB are skipped when seeding, and `vocab/corpus.json` is readable only
+by you.
 
 The reference table is the top 50,000 words of
 [hackerb9/gwordlist](https://github.com/hackerb9/gwordlist) (derived from
