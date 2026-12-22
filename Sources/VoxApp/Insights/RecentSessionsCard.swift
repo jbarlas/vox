@@ -244,7 +244,7 @@ private struct RecentSessionRow: View {
                 .offset(x: -1)
         }
         .padding(.horizontal, -8)
-        .padding(.bottom, 4)
+        .padding(.bottom, RowKeys.expandedSpacingBelow)
     }
 
     /// The tab whose text Copy takes.
@@ -454,6 +454,8 @@ private struct RowKeys: ViewModifier {
     let toggle: () -> Void
     @FocusState private var focused: Bool
     @State private var showsRing = false
+    /// Like the system focus ring, it's hidden while the window isn't key.
+    @Environment(\.controlActiveState) private var activeState
 
     func body(content: Content) -> some View {
         if #available(macOS 14.0, *) {
@@ -463,11 +465,14 @@ private struct RowKeys: ViewModifier {
                 .focused($focused)
                 .overlay(
                     // The row's hover/expanded background extends 8pt
-                    // past its text on each side; the ring follows it.
+                    // past its text on each side; the ring follows it. An
+                    // expanded row keeps 4pt of spacing below its card,
+                    // outside the background, so the ring stops short of it.
                     RoundedRectangle(cornerRadius: expanded ? 8 : 6)
                         .strokeBorder(Color.accentColor.opacity(0.8), lineWidth: 2)
                         .padding(.horizontal, -8)
-                        .opacity((focused && showsRing) || previewRing ? 1 : 0)
+                        .padding(.bottom, expanded ? Self.expandedSpacingBelow : 0)
+                        .opacity(previewRing || (focused && showsRing && activeState != .inactive) ? 1 : 0)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 )
@@ -495,6 +500,9 @@ private struct RowKeys: ViewModifier {
                 .onExitCommand { if expanded { toggle() } }
         }
     }
+
+    /// `expandedBody`'s `.padding(.bottom, 4)`, outside its card.
+    static let expandedSpacingBelow: CGFloat = 4
 
     /// Focus moved during a key event (Tab / Shift-Tab), not a click.
     static var focusCameFromKeyboard: Bool {

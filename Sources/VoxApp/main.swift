@@ -8,6 +8,7 @@ MainActor.assumeIsolated {
     // Offscreen design renders (scripts/render-insights-snapshots.sh): exits
     // before any status item, hotkey or audio engine exists.
     if InsightsSnapshot.runIfRequested() { return }
+    if AppModesSnapshot.runIfRequested() { return }
     // Menu bar only: `.accessory` keeps Vox out of the Dock and the app switcher.
     let application = NSApplication.shared
     let delegate = AppDelegate()

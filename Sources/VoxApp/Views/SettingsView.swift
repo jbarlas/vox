@@ -65,6 +65,8 @@ struct SettingsView: View {
         case .vocabulary: VocabularySettings(state: state)
         case .feedback: FeedbackSettings(state: state)
         case .modes: ModesSettings(state: state)
+        case .appModes:
+            AppModesPane(config: state.config, loadUsage: { state.dictatedApps() }, save: { state.save($0) })
         case .llm: LLMSettings(state: state)
         case .output: OutputSettings(state: state)
         case .insights: InsightsPane(model: state.insights)

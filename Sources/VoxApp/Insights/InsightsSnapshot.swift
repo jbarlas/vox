@@ -245,7 +245,7 @@ enum InsightsSnapshot {
         RunLoop.main.run(until: Date().addingTimeInterval(0.3))
     }
 
-    private static func render<V: View>(_ view: V, size: CGSize, appearance: NSAppearance.Name, to url: URL) {
+    static func render<V: View>(_ view: V, size: CGSize, appearance: NSAppearance.Name, to url: URL) {
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .resizable],

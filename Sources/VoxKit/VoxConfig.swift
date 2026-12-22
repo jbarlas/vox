@@ -29,6 +29,8 @@ public struct VoxConfig: Codable, Sendable, Equatable {
     /// config, and stays deleted if the user then removes it. `nil` (a config
     /// from before this was tracked) means `originalBuiltInNames`.
     public var offeredBuiltInModes: [String]?
+    /// Per-app modes (`AppModes.swift`). `nil` when there are none.
+    public var appModes: [AppModeRule]?
     /// Whether vocabulary seeded from the user's notes may go to an LLM
     /// endpoint that isn't on this Mac (see `LLMGlossary`). `nil`/false sends
     /// them only to a loopback endpoint; hand-added terms are sent either way.
@@ -90,6 +92,7 @@ public struct VoxConfig: Codable, Sendable, Equatable {
         modes = try container.decodeIfPresent([ModeDefinition].self, forKey: .modes)
             ?? ModeDefinition.builtIns
         insights = try container.decodeIfPresent(InsightsConfig.self, forKey: .insights)
+        appModes = try container.decodeIfPresent([AppModeRule].self, forKey: .appModes)
         sendSeededVocabToRemoteLLM = try container.decodeIfPresent(Bool.self, forKey: .sendSeededVocabToRemoteLLM)
         let offered = try container.decodeIfPresent([String].self, forKey: .offeredBuiltInModes)
             ?? ModeDefinition.originalBuiltInNames
@@ -131,6 +134,7 @@ public struct VoxConfig: Codable, Sendable, Equatable {
         if defaultMode.caseInsensitiveCompare(previousName) == .orderedSame {
             defaultMode = mode.name
         }
+        if isRename { renameAppModes(from: previousName, to: mode.name) }
     }
 
     public mutating func removeMode(named name: String) throws {
@@ -144,6 +148,7 @@ public struct VoxConfig: Codable, Sendable, Equatable {
             )
         }
         modes.remove(at: index)
+        dropAppModes(using: name)
     }
 
     /// `base`, or `base 2`, `base 3`… — whichever is free.

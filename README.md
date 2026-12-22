@@ -137,9 +137,10 @@ and re-add Vox in Accessibility if necessary).
 ## Menu bar app
 
 `dist/Vox.app` runs as a menu bar item (no Dock icon). The icon reflects idle,
-recording, and transcribing; the popover has start/stop, a level meter, the mode
-picker, and the last transcript; Settings covers model, language, hotkey,
-recording limits, vocabulary, modes, output, and feedback. Settings → Modes
+recording, and transcribing; the popover has start/stop, a level meter, the
+Mode menu (see [App modes](#app-modes)), and the last transcript; Settings covers
+model, language, hotkey, recording limits, vocabulary, modes, app modes, output,
+and feedback. Settings → Modes
 creates, renames, edits, and deletes modes; a new mode starts from a prompt
 skeleton that already has the `<transcript>` framing described under [Modes](#modes).
 
@@ -225,6 +226,7 @@ not session history.
 | `vox vocab list/add/remove/seed/refresh/clear` | Custom vocabulary, hand-added or seeded from your notes |
 | `vox models list/download/set/remove` | Manage whisper models |
 | `vox modes list/add/remove/set-default/test` | Manage post-processing modes |
+| `vox modes app [list/set/remove]` | Per-app modes (see [App modes](#app-modes)) |
 | `vox permissions` | Check microphone and Accessibility access |
 | `vox devices` | List microphones and which one the next recording uses |
 | `vox stats [--range today\|week\|month\|year\|all] [--since DATE] [--app ID] [--json]` | Dictation stats (same numbers as Settings → Insights) |
@@ -493,6 +495,46 @@ vox modes add bullets --prompt "Rewrite the given transcript as terse bullet poi
 vox modes test bullets "so we should probably ship the fix today and tell support"
 vox record --mode bullets
 ```
+
+### App modes
+
+Settings → App modes picks a mode per app: Raw in Terminal, Email in Mail,
+and the default mode ("Any other app") everywhere else. **Add app** lists the
+apps you dictate in that have no rule yet, most-dictated first (from the
+Insights log, last 30 days), then the apps open now, then **Choose another
+app…**. A new rule starts on the default mode; pick its mode in the row, or
+remove it with ⊖. Renaming a mode carries its rules along; deleting a mode
+drops its rules, so those apps go back to the default.
+
+Which mode a dictation uses, in order:
+
+1. A mode picked in the menu bar's Mode menu. It applies to the **next
+   dictation only** (hotkey or Start, whichever comes first) and then clears;
+   the menu says "For the next dictation only" with a Reset link while one is
+   pending.
+2. The rule for the app in front when the dictation starts. For a hotkey
+   dictation, that's the frontmost app. For one started from the menu bar,
+   it's the last app you were in before Vox (the one the text is pasted into).
+3. `default_mode`.
+
+A rule naming a mode that no longer exists is skipped (that app gets the
+default mode) rather than failing the dictation.
+
+With an app in front, the Mode menu shows "Mode in <app>" and a checkbox,
+**Always use <mode> in <app>**, which makes the shown mode that app's rule in
+one click (unchecking it removes the rule). The Mode menu no longer changes
+the default mode: set that in Settings → Modes or in App modes' "Any other
+app" row.
+
+```bash
+vox modes app                              # list rules, then "Any other app"
+vox modes app set com.apple.Terminal raw   # bundle id, then mode
+vox modes app remove com.apple.Terminal
+```
+
+`vox record` and `vox transcribe` don't use app rules. From the CLI the app in
+front is the terminal that ran vox, so they keep `--mode` or `default_mode`.
+Rules are stored in `config.json` as `app_modes`.
 
 ### Local LLM setup
 

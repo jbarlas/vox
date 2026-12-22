@@ -28,5 +28,7 @@ VOX_HOME="$SCRATCH/demo" "$BIN" --render-insights-snapshots "$OUT/recent" --rece
 # Hovering a row or its focus ring must not move or re-wrap its text, and Copy must sit in the
 # same slot hovered and expanded (exits non-zero otherwise).
 VOX_HOME="$SCRATCH/demo" "$BIN" --render-insights-snapshots "$OUT" --check-hover-layout
+# Settings → App modes and the menu bar's Mode menu, from synthetic rules.
+VOX_HOME="$SCRATCH/demo" "$BIN" --render-app-modes "$OUT/app-modes"
 # Just upgraded: every session backfilled from history, none with an app.
 VOX_HOME="$SCRATCH/upgrade" "$BIN" --render-insights-snapshots "$OUT/upgrade" --seed-legacy

@@ -7,6 +7,7 @@ struct PopoverView: View {
     @ObservedObject var state: AppState
     let openSettings: () -> Void
     var openInsights: () -> Void = {}
+    var openAppModes: () -> Void = {}
     /// One-time hint for configs from before hold-or-double-tap existed,
     /// which keep press-and-hold rather than switching silently.
     @AppStorage("doubleTapHintDismissed") private var doubleTapHintDismissed = false
@@ -48,11 +49,14 @@ struct PopoverView: View {
                 }
             }
 
-            Picker("Mode", selection: modeBinding) {
-                ForEach(state.config.modes, id: \.name) { mode in
-                    Text(mode.name).tag(mode.name)
-                }
-            }
+            ModeMenuSection(
+                config: state.config,
+                app: state.lastExternalApp,
+                pickedMode: $state.pickedMode,
+                setAppMode: { mode, app in state.setAppMode(mode, for: app) },
+                removeAppMode: { state.removeAppMode(bundleId: $0) },
+                openAppModes: openAppModes
+            )
 
             if state.config.insightsSettings.isEnabled {
                 InsightsTodayCard(model: state.insights, openInsights: openInsights)
@@ -149,15 +153,6 @@ struct PopoverView: View {
             },
             set: { newValue in
                 state.save { $0.output.destination = newValue }
-            }
-        )
-    }
-
-    private var modeBinding: Binding<String> {
-        Binding(
-            get: { state.config.defaultMode },
-            set: { newValue in
-                state.save { $0.defaultMode = newValue }
             }
         )
     }

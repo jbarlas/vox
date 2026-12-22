@@ -26,6 +26,14 @@ final class AppState: ObservableObject {
     /// `config` holds defaults that have deliberately not been written back.
     @Published private(set) var configLoadError: String?
 
+    /// A mode picked in the menu bar for the next dictation only. Cleared
+    /// when that dictation starts; `nil` lets the app rule or default decide.
+    @Published var pickedMode: String?
+    /// The last app other than Vox that was in front: what a menu-bar
+    /// dictation pastes into, and what the Mode menu's "Always use" offers.
+    @Published private(set) var lastExternalApp: AppRef?
+    private var activationObserver: NSObjectProtocol?
+
     /// Called after a config save so the hotkey registration can follow.
     var onConfigChange: ((VoxConfig) -> Void)?
 
@@ -78,6 +86,37 @@ final class AppState: ObservableObject {
             isDictating: { [weak self] in self?.status.isBusy ?? false }
         )
         insights.launch()
+        lastExternalApp = Self.frontmostApp()
+        activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                app.processIdentifier != ProcessInfo.processInfo.processIdentifier
+            else { return }
+            let ref = AppRef(bundleID: app.bundleIdentifier, name: app.localizedName)
+            MainActor.assumeIsolated { self?.lastExternalApp = ref }
+        }
+    }
+
+    // MARK: - App modes
+
+    /// Makes `mode` the rule for `app`, and drops a pending pick (the rule
+    /// now gives the same answer).
+    func setAppMode(_ mode: String, for app: AppRef) {
+        guard let bundleId = app.bundleID else { return }
+        if save({ try $0.setAppMode(bundleId: bundleId, appName: app.name, mode: mode) }) == nil {
+            pickedMode = nil
+        }
+    }
+
+    func removeAppMode(bundleId: String) {
+        save { $0.removeAppMode(bundleId: bundleId) }
+    }
+
+    /// Apps dictated into in the last `days` days, most first, from the
+    /// Insights log (empty when Insights is off or nothing has an app).
+    func dictatedApps(days: Double = 30) -> [AppUsage] {
+        AppUsage.ranked(insightsStore.rows(), since: Date().addingTimeInterval(-days * 86_400))
     }
 
     // MARK: - Config
@@ -230,7 +269,13 @@ final class AppState: ObservableObject {
     func startDictation(modeName: String? = nil, source: InsightsSource = .popover, app: AppRef? = nil) -> Bool {
         guard dictationLifecycle.canStart else { return false }
         let startedAt = Date()
-        let requestedMode = modeName ?? config.defaultMode
+        // A menu-bar pick counts for this one dictation. A menu-bar start
+        // (no app) uses the rule of the app it will paste into.
+        let resolution = ModeResolution.resolve(
+            config: config, picked: modeName ?? pickedMode, appBundleId: (app ?? lastExternalApp)?.bundleID
+        )
+        pickedMode = nil
+        let requestedMode = resolution.mode
         let pipeline = DictationPipeline(config: config, paths: paths, engine: engine)
         self.pipeline = pipeline
         status = .recording
@@ -243,7 +288,7 @@ final class AppState: ObservableObject {
             guard let self else { return }
             do {
                 let result = try await pipeline.run(
-                    options: DictationPipeline.Options(modeName: modeName),
+                    options: DictationPipeline.Options(modeName: requestedMode),
                     onStage: { stage in
                         Task { @MainActor [weak self] in self?.apply(stage: stage) }
                     },

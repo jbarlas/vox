@@ -35,7 +35,8 @@ final class StatusItemController: NSObject {
         popoverContent.rootView = PopoverView(
             state: state,
             openSettings: { [weak self] in self?.openSettings() },
-            openInsights: { [weak self] in self?.openSettings(section: .insights) }
+            openInsights: { [weak self] in self?.openSettings(section: .insights) },
+            openAppModes: { [weak self] in self?.openSettings(section: .appModes) }
         )
         popover.behavior = .transient
         popover.contentViewController = popoverContent

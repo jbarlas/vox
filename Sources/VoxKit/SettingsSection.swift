@@ -8,6 +8,7 @@ public enum SettingsSection: String, CaseIterable, Codable, Hashable, Identifiab
     case vocabulary
     case feedback
     case modes
+    case appModes
     case llm
     case output
     case insights
@@ -43,7 +44,7 @@ public enum SettingsSection: String, CaseIterable, Codable, Hashable, Identifiab
     public var group: Group {
         switch self {
         case .general, .vocabulary, .feedback: return .dictation
-        case .modes, .llm, .output: return .text
+        case .modes, .appModes, .llm, .output: return .text
         case .insights: return .activity
         }
     }
@@ -54,6 +55,7 @@ public enum SettingsSection: String, CaseIterable, Codable, Hashable, Identifiab
         case .vocabulary: return "Vocabulary"
         case .feedback: return "Feedback"
         case .modes: return "Modes"
+        case .appModes: return "App modes"
         case .llm: return "LLM"
         case .output: return "Output"
         case .insights: return "Insights"
@@ -67,6 +69,7 @@ public enum SettingsSection: String, CaseIterable, Codable, Hashable, Identifiab
         case .vocabulary: return "text.book.closed"
         case .feedback: return "speaker.wave.2"
         case .modes: return "wand.and.stars"
+        case .appModes: return "app.badge"
         case .llm: return "cloud"
         case .output: return "doc.on.clipboard"
         case .insights: return "chart.bar.xaxis"
