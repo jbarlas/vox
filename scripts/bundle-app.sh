@@ -23,6 +23,18 @@ cp "$ROOT/Resources/Info.plist" "$APP/Contents/Info.plist"
 cp "$ROOT/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 
+# The accent colour (sidebar selection, focus rings, prominent buttons)
+# comes from an asset catalog, which needs Xcode's actool. Without it the
+# app falls back to the system accent there; Vox's own views use the same
+# colour from code either way.
+if xcrun --find actool >/dev/null 2>&1; then
+  xcrun actool "$ROOT/Resources/Assets.xcassets" --compile "$APP/Contents/Resources" \
+    --platform macosx --minimum-deployment-target 13.0 \
+    --output-partial-info-plist /dev/null >/dev/null
+else
+  echo "note: actool not found (install Xcode); using the system accent colour for system controls" >&2
+fi
+
 # Ship the CLI inside the bundle when it has been built, so an app-only
 # install can still expose `vox` (see README for the symlink step). Named
 # distinctly from the app's own "Vox" executable: the default macOS volume

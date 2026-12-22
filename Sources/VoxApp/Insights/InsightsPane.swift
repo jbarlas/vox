@@ -2,27 +2,22 @@ import Charts
 import SwiftUI
 import VoxKit
 
-/// Settings → Insights. Self-contained: takes only an `InsightsModel`, so it
-/// can be hosted in a standalone window later without changes.
+/// Vox window › Insights: stats and charts, read-only. The sessions behind
+/// them are in History; every control over the data is in Privacy & data.
 struct InsightsPane: View {
     @ObservedObject var model: InsightsModel
-    @State private var showingPrivacy = false
+    /// Opens History (a category's "Show these sessions").
+    var showHistory: () -> Void = {}
 
     var body: some View {
-        if showingPrivacy {
-            InsightsPrivacyView(model: model, onBack: { showingPrivacy = false })
-                .padding(16)
-        } else {
-            InsightsDashboard(model: model, onPrivacy: { showingPrivacy = true })
-        }
+        InsightsDashboard(model: model, showHistory: showHistory)
     }
 }
 
 struct InsightsDashboard: View {
     @ObservedObject var model: InsightsModel
-    let onPrivacy: () -> Void
+    var showHistory: () -> Void = {}
     @State private var showingTypingSheet = false
-    @State private var showingCategoriesSheet = false
     /// Width of the content column, measured, to pick a layout.
     @State private var contentWidth: CGFloat = 640
 
@@ -57,7 +52,6 @@ struct InsightsDashboard: View {
                     appsCard
                     topicsCard
                 }
-                recentCard
                 footer
             }
             .background(GeometryReader { geometry in
@@ -65,30 +59,20 @@ struct InsightsDashboard: View {
                     .onAppear { contentWidth = geometry.size.width }
                     .onChange(of: geometry.size.width) { contentWidth = $0 }
             })
-            .padding(.horizontal, 16)
-            .padding(.top, 16)
+            .padding(.horizontal, 24)
+            .padding(.top, 8)
             .padding(.bottom, 28)
         }
         .sheet(isPresented: $showingTypingSheet) {
             TypingSpeedSheet(model: model, isPresented: $showingTypingSheet)
         }
-        .sheet(isPresented: $showingCategoriesSheet) {
-            CategoriesSheet(model: model, isPresented: $showingCategoriesSheet)
-        }
     }
 
     private var header: some View {
         HStack(alignment: .center) {
-            Text("Insights").font(.title2.bold())
+            Text("Insights").font(VoxTheme.titleFont)
             Spacer(minLength: 12)
-            Picker("Range", selection: $model.range) {
-                ForEach([InsightsRange.today, .week, .month, .all]) { range in
-                    Text(range.title).tag(range)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
+            RangePills(model: model)
         }
     }
 
@@ -135,7 +119,7 @@ struct InsightsDashboard: View {
             Text(typingCaption)
             Button(typingLink) { showingTypingSheet = true }
                 .buttonStyle(.link)
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(VoxTheme.accent)
                 .help("Set your own typing speed, or take a quick typing test")
         }
     }
@@ -252,14 +236,7 @@ struct InsightsDashboard: View {
 
     private var topicsCard: some View {
         InsightsCard {
-            HStack(alignment: .firstTextBaseline) {
-                Text("Top categories").font(.headline).lineLimit(1)
-                Spacer(minLength: 8)
-                Button("Edit…") { showingCategoriesSheet = true }
-                    .buttonStyle(.link)
-                    .font(.caption)
-                    .help("Edit the category list the LLM chooses from")
-            }
+            CardHeader(title: "Top categories", trailing: "sessions")
             if !model.settings.analysisEnabled && report.topCategories.isEmpty {
                 Text("Categories come from the optional LLM analysis, which is off. Turn it on in Privacy & data.")
                     .font(.callout)
@@ -279,7 +256,10 @@ struct InsightsDashboard: View {
                             model.expandedCategory = model.expandedCategory == category.category ? nil : category.category
                         }
                     },
-                    showSessions: { model.categoryFilter = category.category }
+                    showSessions: {
+                        model.categoryFilter = category.category
+                        showHistory()
+                    }
                 )
             }
             if report.topCategories.count > 6 {
@@ -292,14 +272,10 @@ struct InsightsDashboard: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if model.uncategorized > 0, model.settings.analysisEnabled, !model.isAnalyzing {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("\(InsightsFormat.count(model.uncategorized, "session")) (all time) sorted by keyword rules.")
-                        .foregroundStyle(.secondary)
-                    Button("Re-categorise with the LLM…") { model.recategorize() }
-                        .buttonStyle(.link)
-                        .help("Sends only the stored topic and summary of each session, never the transcript.")
-                }
-                .font(.caption)
+                Text("\(InsightsFormat.count(model.uncategorized, "session")) (all time) sorted by keyword rules; re-categorise them in Privacy & data.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -324,42 +300,11 @@ struct InsightsDashboard: View {
         return lines.isEmpty ? nil : lines.joined(separator: "\n")
     }
 
-    // MARK: Recent sessions
-
-    private var recentCard: some View {
-        RecentSessionsCard(model: model, width: contentWidth)
-    }
-
     private var footer: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack {
-                footerNote
-                Spacer()
-                footerLinks
-            }
-            VStack(alignment: .leading, spacing: 6) {
-                footerNote
-                footerLinks
-            }
-        }
-    }
-
-    private var footerNote: some View {
-        Label("Stored only on this Mac · stats keep no text; Recent sessions reads session history", systemImage: "lock.fill")
+        Label("Stored only on this Mac · stats keep no text · the sessions are in History", systemImage: "lock.fill")
             .font(.caption)
             .foregroundStyle(.secondary)
             .lineLimit(1)
-    }
-
-    private var footerLinks: some View {
-        HStack(spacing: 12) {
-            if let message = model.statusMessage {
-                Text(message).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            }
-            Button("Privacy & data…", action: onPrivacy).buttonStyle(.link)
-            Button("Export JSON…") { model.exportJSON() }.buttonStyle(.link)
-        }
-        .fixedSize()
     }
 }
 
@@ -400,16 +345,16 @@ private struct WPMChart: View {
                 let run = "run \(point.segment)"
                 if series.bucket != .session {
                     AreaMark(x: .value("Day", point.date), y: .value("WPM", point.wpm), series: .value("Run", run), stacking: .unstacked)
-                        .foregroundStyle(Color.accentColor.opacity(0.12))
+                        .foregroundStyle(VoxTheme.accent.opacity(0.12))
                         .interpolationMethod(.monotone)
                 }
                 LineMark(x: .value("Day", point.date), y: .value("WPM", point.wpm), series: .value("Run", run))
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(VoxTheme.accent)
                     .interpolationMethod(.monotone)
                 // Every point is marked, so a day standing alone between gaps
                 // still shows.
                 PointMark(x: .value("Day", point.date), y: .value("WPM", point.wpm))
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(VoxTheme.accent)
                     .symbolSize(series.bucket == .session ? 24 : 14)
             }
             // Average for the selected range; its value is in the header, so
@@ -524,10 +469,9 @@ struct InsightsCard<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) { content }
-            .padding(14)
+            .padding(16)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .controlBackgroundColor)))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.secondary.opacity(0.2)))
+            .voxCard()
     }
 }
 
@@ -570,7 +514,7 @@ struct ShareRow: View {
             GeometryReader { geometry in
                 ZStack(alignment: .leading) {
                     Capsule().fill(Color.secondary.opacity(0.15))
-                    Capsule().fill(Color.accentColor).frame(width: geometry.size.width * min(1, max(0, fraction)))
+                    Capsule().fill(VoxTheme.accent).frame(width: geometry.size.width * min(1, max(0, fraction)))
                 }
             }
             .frame(height: 6)
@@ -644,5 +588,18 @@ enum InsightsFormat {
         if seconds >= 3600 { return "\(seconds / 3600)h \((seconds % 3600) / 60)m" }
         if seconds >= 60 { return "\(seconds / 60)m \(seconds % 60)s" }
         return "\(seconds)s"
+    }
+}
+
+/// The Today / Week / Month / All pills shared by Insights and History.
+struct RangePills: View {
+    @ObservedObject var model: InsightsModel
+
+    var body: some View {
+        PillPicker(
+            label: "Range",
+            items: [InsightsRange.today, .week, .month, .all].map { ($0, $0.title) },
+            selection: $model.range
+        )
     }
 }

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Renders the Settings → Insights pane offscreen (no window is shown, the
+# Renders the Vox window offscreen (no window is shown, the
 # hotkey and microphone are never started) from synthetic demo data, at the
-# default and minimum Settings window sizes, light and dark, for each range.
+# default and minimum window sizes, light and dark, for each range, plus every
+# pane of the window and the menu bar popover.
 #
 #   scripts/render-insights-snapshots.sh [OUT_DIR]
 #
@@ -28,5 +29,12 @@ VOX_HOME="$SCRATCH/demo" "$BIN" --render-insights-snapshots "$OUT/recent" --rece
 # Hovering a row or its focus ring must not move or re-wrap its text, and Copy must sit in the
 # same slot hovered and expanded (exits non-zero otherwise).
 VOX_HOME="$SCRATCH/demo" "$BIN" --render-insights-snapshots "$OUT" --check-hover-layout
+# The whole Vox window on each section, and the menu bar popover. Real
+# Liquid Glass only draws on screen, so these show the macOS 13–15 fallback
+# look (VOX_NO_GLASS=1), with a stand-in for the system sidebar.
+VOX_HOME="$SCRATCH/demo" VOX_NO_GLASS=1 "$BIN" --render-insights-snapshots "$OUT/window" --window
+# The Vox window's Dock/menu-bar switching, driven offscreen with a
+# recording host (exits non-zero on a wrong activation-policy call).
+VOX_HOME="$SCRATCH/demo" "$BIN" --render-insights-snapshots "$OUT" --check-window-presence
 # Just upgraded: every session backfilled from history, none with an app.
 VOX_HOME="$SCRATCH/upgrade" "$BIN" --render-insights-snapshots "$OUT/upgrade" --seed-legacy
