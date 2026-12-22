@@ -35,8 +35,8 @@ extension Modes {
         @Option(help: "Comma-separated model names. Default: the mode's own model.")
         var models: String?
 
-        @Option(help: "How many of the most recent dictations to use.")
-        var last: Int = 10
+        @Option(help: "How many of the most recent dictations to use (default 10).")
+        var last: Int?
 
         @Option(help: "Comma-separated session ids to evaluate instead of --last.")
         var ids: String?
@@ -260,16 +260,20 @@ extension Modes {
                 guard suite.lowercased() == "backtracking" else {
                     throw VoxError.config("Unknown suite '\(suite)'", detail: "Available: backtracking")
                 }
+                if ids != nil || last != nil {
+                    throw VoxError.config("--ids and --last select dictations from your history; --suite doesn't use them")
+                }
                 var cases = BacktrackingSuite.cases
                 if let category {
-                    let wanted = Set(category.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() })
-                    cases = cases.filter { wanted.contains($0.category) }
-                    guard !cases.isEmpty else {
+                    let wanted = category.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+                    let unknown = wanted.filter { !BacktrackingSuite.categories.contains($0) }
+                    guard unknown.isEmpty, !wanted.isEmpty else {
                         throw VoxError.config(
-                            "No suite cases in '\(category)'",
+                            "Unknown suite category '\(unknown.joined(separator: ", "))'",
                             detail: "Categories: \(BacktrackingSuite.categories.joined(separator: ", "))"
                         )
                     }
+                    cases = cases.filter { wanted.contains($0.category) }
                 }
                 return cases.map { Item(raw: $0.input, entry: nil, testCase: $0) }
             }
@@ -293,7 +297,7 @@ extension Modes {
                 return usable.filter { wanted.contains($0.id) }
             }
             let newestFirst = usable.sorted { ($0.startedAt ?? $0.createdAt) > ($1.startedAt ?? $1.createdAt) }
-            return Array(newestFirst.prefix(max(1, last)))
+            return Array(newestFirst.prefix(max(1, last ?? 10)))
         }
 
         private func outputDirectory(paths: VoxPaths, mode: String) throws -> URL {

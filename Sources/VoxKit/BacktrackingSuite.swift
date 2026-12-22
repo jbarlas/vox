@@ -47,9 +47,14 @@ public enum BacktrackingSuite {
         public var passed: Bool { resolved && kept }
     }
 
-    /// Phrase matching ignores case, punctuation, "$", "," inside numbers,
-    /// ":00" and list numbering, so "$5,400" matches "5400", "9:00" matches
-    /// "9" and "1. Milk" matches "milk".
+    /// Phrase matching ignores formatting, so only content is scored:
+    /// - case, punctuation, "$", list numbering and thousands commas;
+    /// - number words and ordinals become digits ("fifty four hundred",
+    ///   "$5,400" and "5400" all read 5400; "fifteenth" and "15th" read 15;
+    ///   "four oh five" reads 405; "5k" and "five thousand" read 5000);
+    /// - times read as hours and minutes ("3:30" and "three thirty" both
+    ///   read "3 30"; "9:00" reads "9");
+    /// - "the 3rd of June" and "June third" both read "june 3".
     public static func normalize(_ text: String) -> String {
         let lowered = text.lowercased()
             .replacingOccurrences(of: "’", with: "'")
@@ -58,22 +63,139 @@ public enum BacktrackingSuite {
         var previous: Character = " "
         let characters = Array(lowered)
         for (index, character) in characters.enumerated() {
+            let nextIsDigit = index + 1 < characters.count && characters[index + 1].isNumber
             if character.isLetter || character.isNumber {
                 output.append(character)
-            } else if character == ",", previous.isNumber, index + 1 < characters.count, characters[index + 1].isNumber {
+            } else if character == ",", previous.isNumber, nextIsDigit {
                 continue  // 5,400 → 5400
-            } else if character == ":" || character == ".", previous.isNumber,
-                index + 1 < characters.count, characters[index + 1].isNumber
-            {
-                output.append(character)  // 6:30, 2.1
+            } else if character == ".", previous.isNumber, nextIsDigit {
+                output.append(character)  // 2.1
             } else if output.last != " " {
-                output.append(" ")
+                output.append(" ")  // 6:30 → 6 30
             }
             previous = character
         }
-        // "9:00" matches "9": a model may add the minutes.
-        let minutes = output.replacingOccurrences(of: #"(\d):00(?!\d)"#, with: "$1", options: .regularExpression)
-        return " " + minutes.trimmingCharacters(in: .whitespaces) + " "
+        let tokens = numbers(output.split(separator: " ").map(String.init))
+        return " " + tokens.joined(separator: " ") + " "
+    }
+
+    private static let units = [
+        "zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
+    ]
+    private static let teens = [
+        "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16,
+        "seventeen": 17, "eighteen": 18, "nineteen": 19,
+    ]
+    private static let tens = [
+        "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90,
+    ]
+    private static let ordinals = [
+        "first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5, "sixth": 6, "seventh": 7, "eighth": 8,
+        "ninth": 9, "tenth": 10, "eleventh": 11, "twelfth": 12, "thirteenth": 13, "fourteenth": 14,
+        "fifteenth": 15, "sixteenth": 16, "seventeenth": 17, "eighteenth": 18, "nineteenth": 19,
+        "twentieth": 20, "thirtieth": 30,
+    ]
+    private static let months: Set<String> = [
+        "january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
+        "november", "december",
+    ]
+
+    private enum Kind { case none, unit, teen, tens, hundred, thousand, digits }
+
+    /// Number words → digits, then "N of <month>" → "<month> N".
+    static func numbers(_ input: [String]) -> [String] {
+        var tokens: [String] = []
+        // Digit-by-digit with "oh": "four oh five" → 405.
+        var index = 0
+        while index < input.count {
+            var run: [Int] = []
+            var hasOh = false
+            var cursor = index
+            while cursor < input.count, let digit = units[input[cursor]] ?? (input[cursor] == "oh" && !run.isEmpty ? 0 : nil) {
+                if input[cursor] == "oh" { hasOh = true }
+                run.append(digit)
+                cursor += 1
+            }
+            if hasOh, run.count >= 3 {
+                tokens.append(run.map(String.init).joined())
+                index = cursor
+            } else {
+                tokens.append(input[index])
+                index += 1
+            }
+        }
+
+        var out: [String] = []
+        var total = 0
+        var current = 0
+        var kind = Kind.none
+        func flush() {
+            if kind != .none { out.append(String(total + current)) }
+            total = 0
+            current = 0
+            kind = .none
+        }
+        for token in tokens {
+            var token = token
+            if let match = token.range(of: #"^\d+(st|nd|rd|th)$"#, options: .regularExpression), match.lowerBound == token.startIndex {
+                token = String(token.prefix { $0.isNumber })
+            }
+            if token.range(of: #"^\d+k$"#, options: .regularExpression) != nil, let value = Int(token.dropLast()) {
+                flush()
+                out.append(String(value * 1000))
+                continue
+            }
+            if let value = units[token], value > 0 || kind == .none {
+                if [.none, .tens, .hundred, .thousand].contains(kind) { current += value } else { flush(); current = value }
+                kind = .unit
+            } else if let value = teens[token] {
+                if [.none, .hundred, .thousand].contains(kind) { current += value } else { flush(); current = value }
+                kind = .teen
+            } else if let value = tens[token] {
+                if [.none, .hundred, .thousand].contains(kind) { current += value } else { flush(); current = value }
+                kind = .tens
+            } else if token == "hundred", [.unit, .teen, .tens, .digits].contains(kind), current > 0, current < 100 {
+                current *= 100
+                kind = .hundred
+            } else if token == "thousand" || token == "k", kind != .none, current > 0 {
+                total += current * 1000
+                current = 0
+                kind = .thousand
+            } else if let value = ordinals[token] {
+                if [.none, .hundred, .thousand].contains(kind) || (kind == .tens && value < 10) {
+                    current += value
+                } else {
+                    flush()
+                    current = value
+                }
+                kind = .unit
+                flush()
+            } else if let value = Int(token), token.allSatisfy(\.isNumber) {
+                flush()
+                if token == "00", let last = out.last, Int(last) != nil { continue }  // 9:00 → 9
+                current = value
+                kind = .digits
+            } else {
+                flush()
+                out.append(token)
+            }
+        }
+        flush()
+
+        // "3 of june" → "june 3".
+        var result: [String] = []
+        var position = 0
+        while position < out.count {
+            if position + 2 < out.count, Int(out[position]) != nil, out[position + 1] == "of", months.contains(out[position + 2]) {
+                result.append(out[position + 2])
+                result.append(out[position])
+                position += 3
+            } else {
+                result.append(out[position])
+                position += 1
+            }
+        }
+        return result
     }
 
     private static func contains(_ text: String, phrase: String) -> Bool {
@@ -113,15 +235,15 @@ public enum BacktrackingSuite {
         c("coding-3", "coding",
           "run the migration against staging, no wait, against the local database first, then staging tomorrow",
           "Run the migration against the local database first, then staging tomorrow.",
-          drop: ["against staging no"], keep: ["run the migration against the local database first", "staging tomorrow"]),
+          drop: ["migration against staging", "staging no"], keep: ["run the migration against the local database first", "staging tomorrow"]),
         c("coding-4", "coding",
           "set the timeout to thirty seconds, actually make it sixty, in config dot json under the llm section",
           "Set the timeout to 60 seconds in config.json under the llm section.",
-          drop: ["thirty", "30 seconds"], keep: ["set the timeout to", "60|sixty", "config.json|config json", "llm section"]),
+          drop: ["30 seconds", "30 actually", "to 30"], keep: ["set the timeout to", "60|sixty", "config.json|config json|config dot json", "llm section"]),
         c("coding-5", "coding",
           "um open the file src slash app dot swift, I mean app state dot swift, and look at the save function",
           "Open the file src/AppState.swift and look at the save function.",
-          drop: ["src app swift|app dot swift"], keep: ["appstate|app state", "look at the save function"]),
+          drop: ["app swift", "app dot swift"], keep: ["appstate|app state", "look at the save function"]),
         c("coding-6", "coding",
           "use npm install, scratch that, use pnpm install with the frozen lockfile flag",
           "Use pnpm install with the frozen lockfile flag.",
@@ -153,23 +275,23 @@ public enum BacktrackingSuite {
         c("numbers-1", "numbers",
           "tell the landlord the rent is eighteen fifty, sorry, nineteen fifty a month starting on the first, no, the second of May",
           "Tell the landlord the rent is $1,950 a month starting on the 2nd of May.",
-          drop: ["1850", "eighteen fifty", "the 1st", "the first"], keep: ["tell the landlord", "1950|nineteen fifty", "a month", "2nd|second", "may"]),
+          drop: ["1850|eighteen fifty", "the 1st"], keep: ["tell the landlord", "1950|nineteen fifty", "a month", "2nd|second", "may"]),
         c("numbers-2", "numbers",
           "schedule the dentist for Thursday the ninth, wait, Thursday is the tenth, so Thursday the tenth at four",
           "Schedule the dentist for Thursday the 10th at 4.",
-          drop: ["ninth", "9th"], keep: ["schedule the dentist", "thursday", "10th|tenth", "at 4|at four"]),
+          drop: ["9th"], keep: ["schedule the dentist", "thursday", "10th|tenth", "at 4|at four"]),
         c("numbers-3", "numbers",
           "put the budget at twelve thousand, scratch that, ten thousand, and we'll revisit in March",
           "Put the budget at $10,000, and we'll revisit in March.",
-          drop: ["twelve", "12000", "12 000"], keep: ["put the budget at", "10000|ten thousand|10k", "revisit in march"]),
+          drop: ["12000", "at 12 "], keep: ["put the budget at", "10000|ten thousand|10k", "revisit in march"]),
         c("numbers-4", "numbers",
           "the meeting is at two thirty, no, three thirty, in room four oh five",
           "The meeting is at 3:30 in room 405.",
-          drop: ["two thirty", "2:30"], keep: ["the meeting is at", "3:30|three thirty", "405"]),
+          drop: ["2:30"], keep: ["the meeting is at", "3:30|three thirty", "405"]),
         c("numbers-5", "numbers",
           "order twenty, actually twenty five chairs for the event on June third",
           "Order 25 chairs for the event on June 3rd.",
-          drop: ["twenty actually", "order 20 chairs", "order twenty chairs"], keep: ["25|twenty five", "chairs for the event", "june 3rd|june 3|june third"]),
+          drop: ["20 actually", "20 25", "order 20 chairs"], keep: ["25", "chairs for the event", "june 3"]),
 
         // MARK: Abandoned ideas.
         c("abandoned-1", "abandoned",
@@ -197,7 +319,7 @@ public enum BacktrackingSuite {
         c("list-1", "list",
           "steps for the release, first bump the version, second update the changelog, third tag it, no wait, third run the full test suite, and fourth tag it",
           "Steps for the release:\n1. Bump the version.\n2. Update the changelog.\n3. Run the full test suite.\n4. Tag it.",
-          drop: ["third tag it"], keep: ["bump the version", "changelog", "full test suite", "tag it"]),
+          drop: ["third tag it", "tag it run the full test suite"], keep: ["bump the version", "changelog", "full test suite", "tag it"]),
         c("list-2", "list",
           "we need milk eggs bread and um coffee, no not coffee we have coffee, get tea instead",
           "We need milk, eggs, bread and tea.",
@@ -263,7 +385,7 @@ public enum BacktrackingSuite {
         c("multiple-1", "multiple",
           "book the flight for the twelfth, no the fourteenth, from Boston, sorry, from Providence, and a window seat",
           "Book the flight for the 14th from Providence, and a window seat.",
-          drop: ["twelfth", "12th", "boston"], keep: ["14th|fourteenth", "providence", "window seat"]),
+          drop: ["12th", "boston"], keep: ["14th|fourteenth", "providence", "window seat"]),
         c("multiple-2", "multiple",
           "call it version two, I mean version three, and ship it Friday, no Thursday, before the holiday",
           "Call it version 3, and ship it Thursday, before the holiday.",
@@ -275,6 +397,6 @@ public enum BacktrackingSuite {
         c("multiple-4", "multiple",
           "the deadline is March first, wait, March fifteenth, and the budget is five k, no, eight k",
           "The deadline is March 15th, and the budget is 8k.",
-          drop: ["march 1st", "march first", "five k", "5k"], keep: ["march 15th|march 15|march fifteenth", "8k|eight k|8000|8 000"]),
+          drop: ["march 1", "5000"], keep: ["march 15", "8000"]),
     ]
 }
