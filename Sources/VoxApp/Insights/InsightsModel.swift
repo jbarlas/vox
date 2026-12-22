@@ -83,9 +83,13 @@ final class InsightsModel: ObservableObject {
     /// refresh, off the main actor; never leaves this Mac).
     private var history: InsightsSessionText.Index?
     private let recordingStore: RecordingStore
-    /// Re-transcribes a kept recording: (audio, model) → text. Replaceable
-    /// so offscreen renders never load a model.
-    var retranscriber: (URL, String) async throws -> String
+    /// Re-transcribes a kept recording: (audio, model, config) → text, off
+    /// the main actor. Replaceable so offscreen renders never load a model.
+    var retranscriber: @Sendable (URL, String, VoxConfig) async throws -> String
+    /// Stops the re-transcription in flight (a dictation is starting).
+    var cancelRetranscription: @Sendable () -> Void
+    /// One re-transcription at a time, app-wide: each loads its own model.
+    var isRetranscribing: Bool { retranscriptions.values.contains { $0.state == .running } }
     private var player: AVAudioPlayer?
     private var playerDelegate: PlayerDelegate?
     private var sweepTimer: Task<Void, Never>?
@@ -120,14 +124,14 @@ final class InsightsModel: ObservableObject {
         self.saveConfig = saveConfig
         self.isDictating = isDictating
         self.recordingStore = RecordingStore(paths: paths)
-        let engine = WhisperEngine()
-        let retranscriber = Retranscriber(paths: paths, engine: engine)
-        self.retranscriber = { url, model in
-            // Its own engine, unloaded after each run: a model picked here
-            // must not stay resident next to the dictation model.
-            defer { engine.unloadModel() }
-            return try await retranscriber.transcribe(audioAt: url, model: model, config: loadConfig())
+        // Its own engine, unloaded after each run (on the engine's queue,
+        // never on main): a model picked here must not stay resident next to
+        // the dictation model.
+        let retranscriber = Retranscriber(paths: paths, engine: WhisperEngine())
+        self.retranscriber = { url, model, config in
+            try await retranscriber.transcribe(audioAt: url, model: model, config: config, unloadAfter: true)
         }
+        self.cancelRetranscription = { retranscriber.cancel() }
         let config = loadConfig()
         self.keepRecordings = config.output.recordingRetention
         self.keepsHistory = config.output.keepSessionHistory
@@ -180,18 +184,14 @@ final class InsightsModel: ObservableObject {
     }
 
     /// Enforces `output.keep_recordings` as it is on disk now (the CLI may
-    /// have changed it), off the main actor.
+    /// have changed it), off the main actor. A `config.json` that can't be
+    /// read deletes nothing: never the app's cached (or default) config.
     func sweepRecordings() async {
         let store = recordingStore
-        let paths = paths
-        let cached = loadConfig().output.recordingRetention
-        let retention = await Task.detached(priority: .utility) { () -> RecordingRetention in
-            // A CLI change wins over the app's cached config.
-            let retention = (try? ConfigStore(paths: paths).load())?.output.recordingRetention ?? cached
-            _ = store.sweep(retention: retention)
-            return retention
+        let retention = await Task.detached(priority: .utility) {
+            store.sweepPerConfig()?.config.output.recordingRetention
         }.value
-        keepRecordings = retention
+        if let retention { keepRecordings = retention }
         recordingsDidChange()
     }
 
@@ -200,6 +200,9 @@ final class InsightsModel: ObservableObject {
         idleTimer?.cancel()
         idleTimer = nil
         analysisTask?.cancel()
+        // The dictation gets the GPU to itself: a re-transcription stops at
+        // whisper.cpp's next step and says why.
+        if isRetranscribing { cancelRetranscription() }
     }
 
     func dictationDidFinish() {
@@ -625,7 +628,9 @@ final class InsightsModel: ObservableObject {
     /// `nil` means the change was saved; switching to off deletes every
     /// kept recording (the view confirms that first).
     func setKeepRecordings(_ retention: RecordingRetention) {
-        if let error = saveConfig({ $0.output.keepRecordings = retention == .off ? nil : retention }) {
+        // Off is written as "off": a missing key means "not set" and never
+        // deletes anything (see `RecordingStore.sweep`).
+        if let error = saveConfig({ $0.output.keepRecordings = retention }) {
             statusMessage = error
         }
     }
@@ -684,23 +689,33 @@ final class InsightsModel: ObservableObject {
             retranscriptions[id] = Retranscription(model: model, state: .failed("Finish dictating first."))
             return
         }
+        guard !isRetranscribing else { return }
         retranscriptions[id] = Retranscription(model: model, state: .running)
         let run = retranscriber
+        let config = loadConfig()
         Task {
             do {
-                let text = try await run(url, model)
+                // Off the main actor: whisper runs on the engine's queue and
+                // nothing here waits on it from main.
+                let text = try await Task.detached(priority: .userInitiated) {
+                    try await run(url, model, config)
+                }.value
                 guard self.retranscriptions[id]?.model == model else { return }
                 self.retranscriptions[id] = Retranscription(model: model, state: .done(text))
             } catch {
                 guard self.retranscriptions[id]?.model == model else { return }
-                let message = (error as? VoxError).map { [$0.message, $0.detail].compactMap { $0 }.joined(separator: ". ") }
-                    ?? error.localizedDescription
+                let voxError = error as? VoxError
+                let message = voxError?.code == .cancelled
+                    ? "Stopped so a dictation could run. Try again when it's done."
+                    : voxError.map { [$0.message, $0.detail].compactMap { $0 }.joined(separator: ". ") }
+                        ?? error.localizedDescription
                 self.retranscriptions[id] = Retranscription(model: model, state: .failed(message))
             }
         }
     }
 
     func dismissRetranscription(_ id: UUID) {
+        if retranscriptions[id]?.state == .running { cancelRetranscription() }
         retranscriptions[id] = nil
     }
 

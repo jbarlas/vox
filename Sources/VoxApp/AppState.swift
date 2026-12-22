@@ -312,14 +312,14 @@ final class AppState: ObservableObject {
     }
 
     private func finish(with result: RecordResult, source: InsightsSource, app: AppRef?, audio: PCMAudio?) {
-        // From disk, not the cached config: `vox config set
-        // output.keep_recordings off` must stop recording at once even while
-        // this app runs (the keeper checks again when it commits).
-        let keepsRecording = ((try? store.load()) ?? config).keepsRecording(for: app?.bundleID)
+        // The keeper decides whether to keep the audio from `config.json` as
+        // it is on disk, on its own queue: `vox config set
+        // output.keep_recordings off` applies at once even while this app
+        // runs, and main never reads or decodes the file for it.
         let router = OutputRouter(
             history: config.output.keepSessionHistory ? sessionHistory : nil,
             insights: InsightsRecorder(store: insightsStore, config: config),
-            recordings: keepsRecording ? recordingKeeper : nil
+            recordings: recordingKeeper
         )
         do {
             // The app never routes to `json`/`stdout`: there is no stdout to
@@ -337,7 +337,7 @@ final class AppState: ObservableObject {
                     : .never,
                 app: app,
                 source: source,
-                audio: keepsRecording ? audio : nil
+                audio: audio
             )
             lastTranscript = result.transcript
             overlay.send(.delivered(Delivery(
@@ -366,13 +366,11 @@ final class AppState: ObservableObject {
             feedback.playError()
         }
         inputLevelDB = -160
-        if keepsRecording {
-            // Once the background encode has landed, so the new row shows
-            // its play button.
-            let keeper = recordingKeeper
-            Task.detached(priority: .utility) {
-                keeper.flush()
-                await MainActor.run { self.insights.recordingsDidChange() }
+        if audio != nil {
+            // Once the background encode has landed (or was skipped), so the
+            // new row shows its play button. Nothing blocks waiting for it.
+            recordingKeeper.whenIdle { [weak self] in
+                Task { @MainActor in self?.insights.recordingsDidChange() }
             }
         }
         insights.dictationDidFinish()

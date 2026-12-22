@@ -413,7 +413,9 @@ public struct OutputConfig: Codable, Sendable, Equatable {
     /// transcript was pasted. `nil` means on.
     public var restoreClipboardAfterPaste: Bool?
     /// Keep each dictation's audio next to its session history entry, for
-    /// replaying and re-transcribing it. `nil` means off (opt-in).
+    /// replaying and re-transcribing it. `nil` (never set, or dropped by an
+    /// older Vox rewriting the file) records nothing and deletes nothing;
+    /// only an explicit `.off` deletes what is kept.
     public var keepRecordings: RecordingRetention?
 
     public var restoresClipboardAfterPaste: Bool { restoreClipboardAfterPaste ?? true }

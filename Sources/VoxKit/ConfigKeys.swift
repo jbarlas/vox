@@ -172,7 +172,9 @@ public enum ConfigKeys {
                     detail: "Expected one of: \(RecordingRetention.allCases.map(\.rawValue).joined(separator: ", "))"
                 )
             }
-            config.output.keepRecordings = retention == .off ? nil : retention
+            // "off" is written out: a missing key means "not set", which
+            // never deletes anything (an older Vox drops keys it doesn't know).
+            config.output.keepRecordings = retention
         case "feedback.sounds_enabled":
             config.feedback.soundsEnabled = try bool(value, key)
         case "feedback.start_sound":

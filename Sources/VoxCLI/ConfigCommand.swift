@@ -81,7 +81,7 @@ struct ConfigCommand: AsyncParsableCommand {
                     // kept (or what a shorter period no longer covers). A
                     // running app re-reads the setting before every save.
                     let swept = RecordingStore(paths: configOptions.paths)
-                        .sweep(retention: updated.output.recordingRetention)
+                        .sweep(retention: updated.output.keepRecordings)
                     if swept.expired > 0 {
                         Stderr.write("Deleted \(swept.expired) kept recording\(swept.expired == 1 ? "" : "s").")
                     }

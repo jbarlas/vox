@@ -393,10 +393,12 @@ private struct RecordingControls: View {
                     Label("Re-transcribe with…", systemImage: "waveform")
                 }
                 .fixedSize()
-                .disabled(model.installedModels.isEmpty || result?.state == .running)
+                .disabled(model.installedModels.isEmpty || model.isRetranscribing)
                 .help(model.installedModels.isEmpty
                     ? "No models installed"
-                    : "Runs this recording through Vox again with another installed model. Your text stays as it is.")
+                    : model.isRetranscribing
+                        ? "Another re-transcription is running"
+                        : "Runs this recording through Vox again with another installed model. Your text stays as it is.")
                 Spacer(minLength: 0)
             }
             .controlSize(.small)

@@ -23,7 +23,8 @@ public struct OutputRouter {
 
     private let history: SessionHistory?
     private let insights: InsightsRecorder?
-    /// Set only when `output.keep_recordings` is on.
+    /// Gets each entry's audio; it keeps it only if `output.keep_recordings`
+    /// is on (on disk) for that app.
     private let recordings: RecordingKeeper?
 
     public init(history: SessionHistory? = nil, insights: InsightsRecorder? = nil, recordings: RecordingKeeper? = nil) {

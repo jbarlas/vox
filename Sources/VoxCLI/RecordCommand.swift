@@ -85,7 +85,11 @@ struct Transcribe: AsyncParsableCommand {
             --session re-transcribes a past dictation from its kept recording \
             (output.keep_recordings), for example with another --model. The id \
             (or a unique prefix of it) is listed by `vox recordings list`. The \
-            session's history entry is left as it was, and no new entry is written.
+            session's history entry is left as it was, and no new entry is written. \
+            A --session run is local only: it uses the raw mode (no LLM) unless \
+            --mode names another, prints to stdout (never the clipboard or a \
+            paste) unless --output says otherwise, and never downloads a model: \
+            the model, --model or the configured one, must be installed.
             """
     )
 
@@ -111,13 +115,19 @@ struct Transcribe: AsyncParsableCommand {
                 let id = try RecordingSessions.resolve(session, paths: paths)
                 url = RecordingStore(paths: paths).url(for: id)
                 // Never download for a re-run: pick from what's installed.
-                if let model = options.model { _ = try Retranscriber.installedModel(model, paths: paths) }
+                let model = try options.model ?? options.configOptions.loadConfig().model
+                _ = try Retranscriber.installedModel(model, paths: paths)
             } catch {
                 let voxError = (error as? VoxError) ?? VoxError.wrap(error, code: .config, message: "\(error)")
                 voxError.printToStderr()
                 throw ExitCode(voxError.exitCode)
             }
-            try await RecordRunner(options: options, inputFile: url, isRerun: true).run()
+            // Local and side-effect free unless asked otherwise: no LLM mode,
+            // nothing on the clipboard.
+            var rerun = options
+            rerun.mode = rerun.mode ?? "raw"
+            rerun.output = rerun.output ?? .stdout
+            try await RecordRunner(options: rerun, inputFile: url, isRerun: true).run()
             return
         }
         try await RecordRunner(
@@ -235,7 +245,8 @@ struct RecordRunner {
         let history = config.output.keepSessionHistory && !isRerun
             ? SessionHistory(paths: paths, limit: config.output.sessionHistoryLimit)
             : nil
-        // Microphone dictations only: a transcribed file already exists.
+        // Microphone dictations only: a transcribed file already exists. The
+        // keeper checks `config.json` again before encoding and committing.
         let keepsRecording = inputFile == nil && config.keepsRecording(for: app?.bundleID)
         let recordings = keepsRecording ? RecordingKeeper(store: RecordingStore(paths: paths), background: false) : nil
         let router = OutputRouter(
@@ -247,9 +258,10 @@ struct RecordRunner {
         )
         defer {
             // The app sweeps on launch and daily; a CLI-only user gets the
-            // same retention from here.
+            // same retention from here, per config.json as it is on disk
+            // now. A missing key or an unreadable file deletes nothing.
             if !isRerun {
-                RecordingStore(paths: paths).sweep(retention: config.output.recordingRetention)
+                RecordingStore(paths: paths).sweepPerConfig()
             }
         }
         let rendered = try router.deliver(

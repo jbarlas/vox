@@ -84,8 +84,6 @@ public final class RecordingStore: @unchecked Sendable {
     /// Owner-only: this is someone's voice, whatever `VOX_HOME` points at.
     public static let directoryPermissions = 0o700
     public static let filePermissions = 0o600
-    /// Touched by `deleteAll()`; a save requested before it is dropped.
-    static let clearedMarkerName = ".cleared"
 
     public struct Recording: Sendable, Equatable {
         public var id: UUID
@@ -138,14 +136,40 @@ public final class RecordingStore: @unchecked Sendable {
         fileManager.fileExists(atPath: url(for: id).path)
     }
 
-    /// Creates `recordings/` owner-only (0700), tightening an existing one.
+    /// Creates `recordings/` owner-only (0700), tightening an existing one,
+    /// and excluded from Time Machine. Refuses a symlink in its place: audio
+    /// stays inside the support directory.
     public func createDirectory() throws {
         try paths.createSupportDirectories()
+        if isSymlink(directory) {
+            throw VoxError.config(
+                "Not keeping recordings: \(directory.path) is a symbolic link",
+                detail: "Kept audio is only written inside the Vox support directory."
+            )
+        }
         try fileManager.createDirectory(
             at: directory, withIntermediateDirectories: true,
             attributes: [.posixPermissions: Self.directoryPermissions]
         )
         try fileManager.setAttributes([.posixPermissions: Self.directoryPermissions], ofItemAtPath: directory.path)
+        excludeFromBackup()
+    }
+
+    /// Kept audio doesn't go into Time Machine backups. (Snapshots taken
+    /// before this ran can still hold earlier copies until they expire.)
+    private func excludeFromBackup() {
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        var url = directory
+        try? url.setResourceValues(values)
+    }
+
+    func isExcludedFromBackup() -> Bool {
+        (try? directory.resourceValues(forKeys: [.isExcludedFromBackupKey]))?.isExcludedFromBackup == true
+    }
+
+    private func isSymlink(_ url: URL) -> Bool {
+        (try? fileManager.attributesOfItem(atPath: url.path))?[.type] as? FileAttributeType == .typeSymbolicLink
     }
 
     /// Owner read/write only (0600).
@@ -157,40 +181,64 @@ public final class RecordingStore: @unchecked Sendable {
     /// written before permissions were enforced). Run by every sweep.
     public func restrictExisting() {
         var isDirectory: ObjCBool = false
-        guard fileManager.fileExists(atPath: directory.path, isDirectory: &isDirectory), isDirectory.boolValue else { return }
+        guard !isSymlink(directory),
+            fileManager.fileExists(atPath: directory.path, isDirectory: &isDirectory), isDirectory.boolValue
+        else { return }
         try? fileManager.setAttributes([.posixPermissions: Self.directoryPermissions], ofItemAtPath: directory.path)
+        excludeFromBackup()
         for name in (try? fileManager.contentsOfDirectory(atPath: directory.path)) ?? [] {
-            try? restrict(directory.appendingPathComponent(name))
+            let url = directory.appendingPathComponent(name)
+            if !isSymlink(url) { try? restrict(url) }
         }
     }
 
     /// Moves a finished partial file into place — but only if the session
-    /// still wants it, decided under the history and recordings locks so a
-    /// concurrent clear, delete-all or "off" can't be undone by a late save:
+    /// still wants it, decided under the recordings lock so a concurrent
+    /// clear, delete-all or "off" can't be undone by a late save:
     ///
     /// - recordings are still on for `bundleID`, per `config.json` as it is
-    ///   on disk now (a CLI change applies at once, whatever the app cached);
+    ///   on disk now (a CLI change applies at once, whatever the app cached;
+    ///   an unreadable config keeps nothing);
     /// - the session is still in history;
-    /// - no delete-all ran after the save was requested.
+    /// - no delete-all ran since `generation` was read (`deleteAll()` bumps
+    ///   a counter, not a timestamp, so a clock change can't block saves).
     ///
     /// Otherwise the partial is deleted. Returns whether it was kept.
+    ///
+    /// History is read without its lock: it is replaced atomically, and
+    /// every removal from it deletes the entry's audio afterwards under the
+    /// recordings lock, so whichever side runs second cleans up. A dictation
+    /// appending to history never waits for this.
     @discardableResult
-    public func commit(partialAt partial: URL, id: UUID, bundleID: String?, requestedAt: Date) throws -> Bool {
-        try FileLock.withLock(at: paths.sessionsLockFile) {
-            try FileLock.withLock(at: paths.recordingsLockFile) {
-                let config = try? ConfigStore(paths: paths).load()
-                let wanted = config?.keepsRecording(for: bundleID) == true
-                    && SessionHistory(paths: paths, limit: nil).idsIfReadable()?.contains(id) == true
-                    && (lastClearedAt().map { $0 < requestedAt } ?? true)
-                guard wanted else {
-                    try? fileManager.removeItem(at: partial)
-                    return false
-                }
-                try restrict(partial)
-                try place(partial, id: id)
-                return true
+    public func commit(partialAt partial: URL, id: UUID, bundleID: String?, generation: Int) throws -> Bool {
+        try FileLock.withLock(at: paths.recordingsLockFile) {
+            let config = try? ConfigStore(paths: paths).load()
+            let wanted = config?.keepsRecording(for: bundleID) == true
+                && self.generation() == generation
+                && SessionHistory(paths: paths, limit: nil).idsIfReadable()?.contains(id) == true
+            guard wanted else {
+                try? fileManager.removeItem(at: partial)
+                return false
             }
+            try restrict(partial)
+            try place(partial, id: id)
+            return true
         }
+    }
+
+    /// Bumped by every `deleteAll()`. A save reads it when requested and is
+    /// dropped at commit if it changed.
+    public func generation() -> Int {
+        guard let data = try? Data(contentsOf: paths.recordingsGenerationFile),
+            let text = String(data: data, encoding: .utf8)
+        else { return 0 }
+        return Int(text.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+    }
+
+    private func bumpGeneration() {
+        try? paths.createSupportDirectories()
+        let next = String(generation() &+ 1)
+        try? Data(next.utf8).write(to: paths.recordingsGenerationFile, options: .atomic)
     }
 
     private func place(_ partial: URL, id: UUID) throws {
@@ -212,11 +260,6 @@ public final class RecordingStore: @unchecked Sendable {
         try fileManager.setAttributes([.modificationDate: Date()], ofItemAtPath: partial.path)
         try restrict(partial)
         try place(partial, id: id)
-    }
-
-    func lastClearedAt() -> Date? {
-        let marker = directory.appendingPathComponent(Self.clearedMarkerName)
-        return (try? fileManager.attributesOfItem(atPath: marker.path))?[.modificationDate] as? Date
     }
 
     /// Every finished recording, newest first.
@@ -247,16 +290,21 @@ public final class RecordingStore: @unchecked Sendable {
         }
     }
 
-    /// Deletes the recordings of these sessions, if any. Never throws: a
-    /// recording that can't be removed now goes at the next sweep, as an
-    /// orphan.
+    /// Deletes the recordings of these sessions, if any, under the
+    /// recordings lock (see `commit`). Never throws: a recording that can't
+    /// be removed now goes at the next sweep, as an orphan.
     @discardableResult
     public func delete<S: Sequence>(_ ids: S) -> Int where S.Element == UUID {
-        var deleted = 0
-        for id in ids {
-            if (try? fileManager.removeItem(at: url(for: id))) != nil { deleted += 1 }
+        let ids = Array(ids)
+        guard !ids.isEmpty else { return 0 }
+        let body = { () -> Int in
+            var deleted = 0
+            for id in ids {
+                if (try? self.fileManager.removeItem(at: self.url(for: id))) != nil { deleted += 1 }
+            }
+            return deleted
         }
-        return deleted
+        return (try? FileLock.withLock(at: paths.recordingsLockFile, body)) ?? body()
     }
 
     /// Every recording and partial write. Returns how many recordings went.
@@ -264,73 +312,103 @@ public final class RecordingStore: @unchecked Sendable {
     @discardableResult
     public func deleteAll() -> Int {
         let body = { () -> Int in
+            self.bumpGeneration()
             let count = self.recordings().count
-            guard let names = try? self.fileManager.contentsOfDirectory(atPath: self.directory.path) else { return count }
-            // Only when there is a directory: an encode in flight created it.
-            let marker = self.directory.appendingPathComponent(Self.clearedMarkerName)
-            if self.fileManager.createFile(atPath: marker.path, contents: nil, attributes: [.posixPermissions: Self.filePermissions]) {
-                try? self.fileManager.setAttributes([.modificationDate: Date()], ofItemAtPath: marker.path)
-            }
-            for name in names where Self.id(fromFileName: name) != nil || Self.isPartial(name) {
-                try? self.fileManager.removeItem(at: self.directory.appendingPathComponent(name))
-            }
+            self.removeFiles(partials: true)
             return count
         }
         return (try? FileLock.withLock(at: paths.recordingsLockFile, body)) ?? body()
     }
 
-    /// Enforces `retention` and tightens permissions:
-    /// - off: deletes every recording;
+    private func removeFiles(partials: Bool) {
+        guard let names = try? fileManager.contentsOfDirectory(atPath: directory.path) else { return }
+        for name in names where Self.id(fromFileName: name) != nil || (partials && Self.isPartial(name)) {
+            try? fileManager.removeItem(at: directory.appendingPathComponent(name))
+        }
+    }
+
+    /// Enforces `retention` and tightens permissions. Fails safe: only a
+    /// setting this build understands deletes anything.
+    /// - `nil` (the key is missing: never set, or dropped by an older Vox
+    ///   rewriting `config.json`) or an unknown (newer) value: deletes
+    ///   nothing but abandoned partial writes. Pass `nil` too when
+    ///   `config.json` can't be read.
+    /// - off (written explicitly): deletes every recording and partial.
     /// - 7 or 30 days: deletes recordings whose session started longer ago
     ///   (the file's date only when its session's date is unknown);
-    /// - an unknown (newer) value: deletes nothing for age;
-    /// - always: recordings whose session is no longer in history, and
-    ///   abandoned partial writes.
+    /// - a known setting also deletes recordings whose session is no longer
+    ///   in history, and abandoned partial writes.
     ///
     /// - Parameter sessions: each history entry's start date by id, or `nil`
-    ///   when the history file could not be read (then no recording counts
-    ///   as an orphan: a corrupt file must not wipe them).
+    ///   when the history file could not be read, or was once found corrupt
+    ///   (then no recording counts as an orphan: a corrupt file must not
+    ///   wipe them).
     @discardableResult
-    public func sweep(retention: RecordingRetention, sessions: [UUID: Date]?, now: Date = Date()) -> SweepResult {
+    public func sweep(retention: RecordingRetention?, sessions: [UUID: Date]?, now: Date = Date()) -> SweepResult {
         sweep(retention: retention, now: now, sessions: { sessions })
+    }
+
+    /// Sweeps per `config.json` as it is on disk now, against the current
+    /// session history. Returns `nil`, having deleted nothing, when the
+    /// config can't be read (missing, or a value this build can't decode):
+    /// never sweep by a fallback or default config.
+    @discardableResult
+    public func sweepPerConfig(now: Date = Date()) -> (config: VoxConfig, result: SweepResult)? {
+        guard let config = try? ConfigStore(paths: paths).load() else { return nil }
+        return (config, sweep(retention: config.output.keepRecordings, now: now))
     }
 
     /// Sweeps against the current session history (`sessions.json`).
     @discardableResult
-    public func sweep(retention: RecordingRetention, now: Date = Date()) -> SweepResult {
+    public func sweep(retention: RecordingRetention?, now: Date = Date()) -> SweepResult {
         let history = SessionHistory(paths: paths, limit: nil)
         return sweep(retention: retention, now: now, sessions: { history.startDatesIfReadable() })
     }
 
-    private func sweep(retention: RecordingRetention, now: Date, sessions: () -> [UUID: Date]?) -> SweepResult {
+    private func sweep(retention: RecordingRetention?, now: Date, sessions: () -> [UUID: Date]?) -> SweepResult {
         restrictExisting()
+        var result = SweepResult()
+        guard let retention, retention.isKnown else {
+            result.partials = sweepPartials(now: now, all: false)
+            return result
+        }
+        if retention == .off {
+            // Off means off now, partial writes included: a save in flight
+            // is dropped at commit anyway.
+            let body = { () -> Void in
+                result.expired = self.recordings().count
+                self.removeFiles(partials: false)
+                result.partials = self.sweepPartials(now: now, all: true)
+            }
+            if (try? FileLock.withLock(at: paths.recordingsLockFile, body)) == nil { body() }
+            return result
+        }
         // The files are listed before history is read: a recording is only
         // ever committed while its entry is in history, so every file listed
         // here already has its entry in what is read next.
         let listed = recordings()
         // Nothing kept: no need to read history.
         let known = listed.isEmpty ? nil : sessions()
-        var result = SweepResult()
         let cutoff = retention.days.map { now.addingTimeInterval(-Double($0) * 86_400) }
         for recording in listed {
             let date = known?[recording.id] ?? recording.modified
-            let expired = retention == .off || cutoff.map { date < $0 } ?? false
+            let expired = cutoff.map { date < $0 } ?? false
             let orphaned = known.map { $0[recording.id] == nil } ?? false
             guard expired || orphaned else { continue }
             guard (try? fileManager.removeItem(at: recording.url)) != nil else { continue }
             if expired { result.expired += 1 } else { result.orphaned += 1 }
         }
-        result.partials = sweepPartials(now: now)
+        result.partials = sweepPartials(now: now, all: false)
         return result
     }
 
-    private func sweepPartials(now: Date) -> Int {
+    private func sweepPartials(now: Date, all: Bool) -> Int {
         guard let names = try? fileManager.contentsOfDirectory(atPath: directory.path) else { return 0 }
         var removed = 0
         for name in names where Self.isPartial(name) {
             let url = directory.appendingPathComponent(name)
             let modified = (try? fileManager.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date ?? .distantPast
-            if now.timeIntervalSince(modified) > Self.partialMaxAge, (try? fileManager.removeItem(at: url)) != nil {
+            if all || now.timeIntervalSince(modified) > Self.partialMaxAge, (try? fileManager.removeItem(at: url)) != nil {
                 removed += 1
             }
         }

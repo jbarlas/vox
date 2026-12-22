@@ -63,24 +63,38 @@ public final class RecordingKeeper: @unchecked Sendable {
         self.queue = background ? DispatchQueue(label: "ai.vox.recordings", qos: .utility) : nil
     }
 
-    /// - Parameter bundleID: the dictation's app, re-checked against
-    ///   `config.json` on disk when the file is committed.
+    /// Hand over every finished dictation's audio: whether it is kept is
+    /// decided here, from `config.json` as it is on disk (read off the
+    /// caller's thread in the app), and again when the file is committed.
+    /// With recordings off, or a config that can't be read, nothing is
+    /// encoded or written.
+    ///
+    /// - Parameter bundleID: the dictation's app (excluded apps keep nothing).
     public func keep(_ audio: PCMAudio, id: UUID, bundleID: String?) {
         guard !audio.isEmpty else { return }
-        let requestedAt = Date()
+        // Read now, not when the encode starts: a delete-all in between
+        // must drop this save.
+        let generation = store.generation()
         if let queue {
-            queue.async { [store] in Self.save(audio, id: id, bundleID: bundleID, requestedAt: requestedAt, store: store) }
+            queue.async { [store] in Self.save(audio, id: id, bundleID: bundleID, generation: generation, store: store) }
         } else {
-            Self.save(audio, id: id, bundleID: bundleID, requestedAt: requestedAt, store: store)
+            Self.save(audio, id: id, bundleID: bundleID, generation: generation, store: store)
         }
     }
 
-    /// Waits for any queued save.
+    /// Runs `body` once every save queued so far has finished, without
+    /// blocking the caller.
+    public func whenIdle(_ body: @escaping @Sendable () -> Void) {
+        if let queue { queue.async(execute: body) } else { body() }
+    }
+
+    /// Waits for any queued save (tests and tooling; the app uses `whenIdle`).
     public func flush() {
         queue?.sync {}
     }
 
-    private static func save(_ audio: PCMAudio, id: UUID, bundleID: String?, requestedAt: Date, store: RecordingStore) {
+    private static func save(_ audio: PCMAudio, id: UUID, bundleID: String?, generation: Int, store: RecordingStore) {
+        guard (try? ConfigStore(paths: store.paths).load())?.keepsRecording(for: bundleID) == true else { return }
         let partial = store.partialURL(for: id)
         do {
             try store.createDirectory()
@@ -88,7 +102,7 @@ public final class RecordingKeeper: @unchecked Sendable {
             try RecordingEncoder.writeAAC(audio, to: partial)
             // Dropped if recordings were turned off, the entry was cleared,
             // or everything was deleted while this was encoding.
-            try store.commit(partialAt: partial, id: id, bundleID: bundleID, requestedAt: requestedAt)
+            try store.commit(partialAt: partial, id: id, bundleID: bundleID, generation: generation)
         } catch {
             try? FileManager.default.removeItem(at: partial)
         }
@@ -126,7 +140,18 @@ public final class Retranscriber: @unchecked Sendable {
         return (model, url)
     }
 
-    public func transcribe(audioAt url: URL, model id: String, config: VoxConfig) async throws -> String {
+    /// Stops the transcription in flight, if any, as soon as whisper.cpp
+    /// finishes its current step; it then throws `cancelled`.
+    public func cancel() {
+        (engine as? WhisperEngine)?.cancelInFlight()
+    }
+
+    /// - Parameter unloadAfter: release the model when done (the app's
+    ///   re-transcriptions: the picked model must not stay resident next to
+    ///   the dictation model). Queued behind the run on the engine's own
+    ///   queue, so it never blocks the caller.
+    public func transcribe(audioAt url: URL, model id: String, config: VoxConfig, unloadAfter: Bool = false) async throws -> String {
+        defer { if unloadAfter { (engine as? WhisperEngine)?.unloadModelWhenIdle() } }
         let (_, modelPath) = try Self.installedModel(id, paths: paths)
         let audio = try AudioNormalizer.pcm(fromFileAt: url)
         let result = try await engine.transcribe(
