@@ -30,8 +30,8 @@ public struct VoxConfig: Codable, Sendable, Equatable {
     /// from before this was tracked) means `originalBuiltInNames`.
     public var offeredBuiltInModes: [String]?
     /// Whether vocabulary seeded from the user's notes may go to an LLM
-    /// endpoint that isn't on this Mac (see `LLMGlossary`). `nil`/false keeps
-    /// it local; hand-added terms are sent either way.
+    /// endpoint that isn't on this Mac (see `LLMGlossary`). `nil`/false sends
+    /// them only to a loopback endpoint; hand-added terms are sent either way.
     public var sendSeededVocabToRemoteLLM: Bool?
 
     public var sendsSeededVocabToRemoteLLM: Bool { sendSeededVocabToRemoteLLM ?? false }

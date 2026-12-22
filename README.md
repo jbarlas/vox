@@ -395,8 +395,10 @@ skipped; hidden folders such as `.obsidian` and `.git` are not scanned.
 LLM mode's request also carries a short glossary: only terms the dictation
 sounds like (a near-spelling, or the term split into words), at most 12 seeded
 terms and 400 characters, hand-added terms first. Seeded terms come from your
-private notes, so they go only to an LLM endpoint on this Mac. If a mode uses a
-remote endpoint, it gets your hand-added terms but not the seeded ones, unless
+private notes, so by default they are sent only to an LLM endpoint on this Mac
+(localhost). If that endpoint is a proxy that forwards to a hosted model (e.g.
+LiteLLM routing to a cloud provider), the terms it receives go there too. If a
+mode uses a remote endpoint, it gets your hand-added terms but not the seeded ones, unless
 you turn on "Also send seeded terms to that endpoint" in Settings →
 Vocabulary (or `vox config set vocab.send_seeded_to_remote_llm true`). Files
 over 5 MB are skipped when seeding, and `vocab/corpus.json` is readable only

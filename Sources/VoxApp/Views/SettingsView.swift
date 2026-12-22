@@ -578,13 +578,14 @@ extension VocabularySettings {
         return Array(Set(hosts)).sorted()
     }
 
-    /// Where the terms go: seeded terms come from private notes, so they stay
-    /// on this Mac unless the user opts in.
+    /// Where the terms go: seeded terms come from private notes, so they're
+    /// sent only to a localhost endpoint unless the user opts in. A localhost
+    /// proxy can still forward them, so never promise they stay on the Mac.
     @ViewBuilder var llmDisclosure: some View {
         let hosts = remoteHosts
         if hosts.isEmpty {
             Label(
-                "LLM modes get only the few terms a dictation sounds like, and your LLM endpoint is on this Mac.",
+                "LLM modes get only the few terms a dictation sounds like, sent to your LLM endpoint on this Mac (localhost). If that endpoint forwards to a cloud model, they go there too.",
                 systemImage: "lock.fill"
             )
             .font(.caption)
@@ -592,7 +593,7 @@ extension VocabularySettings {
         } else {
             VStack(alignment: .leading, spacing: 6) {
                 Label(
-                    "LLM modes use \(hosts.joined(separator: ", ")), which isn't on this Mac. Hand-added terms a dictation sounds like are sent with it. Seeded terms stay on this Mac.",
+                    "LLM modes use \(hosts.joined(separator: ", ")), which isn't on this Mac. Hand-added terms a dictation sounds like are sent with it. Seeded terms are sent only to an endpoint on this Mac (localhost).",
                     systemImage: "network"
                 )
                 .font(.caption)

@@ -7,8 +7,9 @@ import Foundation
 /// - Terms seeded from the user's notes go only to an endpoint on this Mac,
 ///   unless the user opted in to sending them to a remote one
 ///   (`vocab.send_seeded_to_remote_llm`). They are mined from private
-///   writing (names, project codenames), so they never leave the Mac by
-///   default.
+///   writing (names, project codenames). "On this Mac" means a loopback
+///   endpoint; a local proxy that forwards to a hosted model still sends
+///   them on, which the UI and README say.
 /// - Seeded terms are included only when the transcript has something that
 ///   sounds like them (a near-spelling, or the term split into words, e.g.
 ///   "light switch" for "Lightswitch"), best matches first. A term already
