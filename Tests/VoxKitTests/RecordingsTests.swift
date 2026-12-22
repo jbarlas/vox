@@ -62,16 +62,16 @@ final class RecordingsTests: XCTestCase {
     func testSweepDropsRecordingsOlderThanTheRetentionPeriod() throws {
         let now = Date()
         let fresh = UUID(), week = UUID(), month = UUID()
-        try addRecording(fresh, age: 3600, now: now)
-        try addRecording(week, age: 8 * 86_400, now: now)
-        try addRecording(month, age: 31 * 86_400, now: now)
-        let ids: Set = [fresh, week, month]
+        for id in [fresh, week, month] { try addRecording(id, now: now) }
 
-        var result = store.sweep(retention: .thirtyDays, keptIDs: ids, now: now)
+        // Expiry goes by when the session was recorded, not the file's date
+        // (all three files were written just now).
+        let sessions = [fresh: now.addingTimeInterval(-3600), week: now.addingTimeInterval(-8 * 86_400), month: now.addingTimeInterval(-31 * 86_400)]
+        var result = store.sweep(retention: .thirtyDays, sessions: sessions, now: now)
         XCTAssertEqual(result.expired, 1)
         XCTAssertEqual(store.ids(), [fresh, week])
 
-        result = store.sweep(retention: .sevenDays, keptIDs: ids, now: now)
+        result = store.sweep(retention: .sevenDays, sessions: sessions, now: now)
         XCTAssertEqual(result.expired, 1)
         XCTAssertEqual(store.ids(), [fresh])
     }
@@ -79,13 +79,36 @@ final class RecordingsTests: XCTestCase {
     func testForeverKeepsOldRecordingsAndOffDeletesThemAll() throws {
         let now = Date()
         let old = UUID(), fresh = UUID()
-        try addRecording(old, age: 400 * 86_400, now: now)
+        try addRecording(old, now: now)
         try addRecording(fresh, now: now)
-        XCTAssertEqual(store.sweep(retention: .forever, keptIDs: [old, fresh], now: now).total, 0)
+        let sessions = [old: now.addingTimeInterval(-400 * 86_400), fresh: now]
+        XCTAssertEqual(store.sweep(retention: .forever, sessions: sessions, now: now).total, 0)
         XCTAssertEqual(store.ids(), [old, fresh])
 
-        XCTAssertEqual(store.sweep(retention: .off, keptIDs: [old, fresh], now: now).expired, 2)
+        XCTAssertEqual(store.sweep(retention: .off, sessions: sessions, now: now).expired, 2)
         XCTAssertTrue(store.ids().isEmpty)
+    }
+
+    func testFileDateIsOnlyAFallbackWhenTheSessionDateIsUnknown() throws {
+        let now = Date()
+        let old = UUID()
+        try addRecording(old, age: 40 * 86_400, now: now)
+        // History unreadable: no session dates, so the file's date decides.
+        XCTAssertEqual(store.sweep(retention: .thirtyDays, sessions: nil, now: now).expired, 1)
+    }
+
+    func testAnUnknownRetentionValueKeepsEverythingAndRecordsNothing() throws {
+        let now = Date()
+        let old = UUID(), orphan = UUID()
+        try addRecording(old, now: now)
+        try addRecording(orphan, now: now)
+        let newer = RecordingRetention(rawValue: "90d")
+        XCTAssertFalse(newer.isKnown)
+        XCTAssertFalse(newer.isOn, "this build can't honour it, so it doesn't record")
+        let result = store.sweep(retention: newer, sessions: [old: now.addingTimeInterval(-400 * 86_400)], now: now)
+        XCTAssertEqual(result.expired, 0, "nothing deleted for age")
+        XCTAssertEqual(result.orphaned, 1, "an entry gone from history still takes its audio")
+        XCTAssertEqual(store.ids(), [old])
     }
 
     func testSweepDeletesOrphansButNotWhenHistoryIsUnreadable() throws {
@@ -116,7 +139,7 @@ final class RecordingsTests: XCTestCase {
         try Self.syntheticWAV().write(to: writing)
         try FileManager.default.setAttributes([.modificationDate: now.addingTimeInterval(-2 * 3600)], ofItemAtPath: stale.path)
 
-        let result = store.sweep(retention: .forever, keptIDs: [], now: now)
+        let result = store.sweep(retention: .forever, sessions: [:], now: now)
         XCTAssertEqual(result.partials, 1)
         XCTAssertFalse(FileManager.default.fileExists(atPath: stale.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: writing.path))
@@ -151,18 +174,6 @@ final class RecordingsTests: XCTestCase {
         XCTAssertTrue(store.hasRecording(third.id))
     }
 
-    func testRemovingAnEntryDeletesItsRecording() throws {
-        let history = SessionHistory(paths: paths, limit: nil)
-        let keep = entry(), drop = entry()
-        for item in [keep, drop] {
-            try history.append(item)
-            try addRecording(item.id)
-        }
-        try history.remove(ids: [drop.id])
-        XCTAssertEqual(try history.entries().map(\.id), [keep.id])
-        XCTAssertEqual(store.ids(), [keep.id])
-    }
-
     func testClearingHistoryDeletesEveryRecording() throws {
         let history = SessionHistory(paths: paths, limit: nil)
         for _ in 0..<3 {
@@ -182,12 +193,105 @@ final class RecordingsTests: XCTestCase {
         try addRecording(item.id)
         XCTAssertTrue(try history.update(id: item.id) {
             $0.rawTranscript = "the re-transcribed text"
+            $0.retranscribedWith = "base.en"
             $0.id = UUID()  // ignored: the id is the recording's key
         })
-        XCTAssertEqual(try history.entries().first?.rawTranscript, "the re-transcribed text")
+        let updated = try XCTUnwrap(history.entries().first)
+        XCTAssertEqual(updated.rawTranscript, "the re-transcribed text")
+        XCTAssertEqual(updated.transcript, "the original transcript", "what was pasted is never rewritten")
+        XCTAssertEqual(InsightsSessionText(entry: updated)?.retranscribedWith, "base.en")
+        XCTAssertEqual(InsightsSessionText(entry: updated)?.pasted, "the original transcript")
         XCTAssertEqual(try history.entries().first?.id, item.id)
         XCTAssertTrue(store.hasRecording(item.id))
         XCTAssertFalse(try history.update(id: UUID()) { _ in })
+    }
+
+    // MARK: Permissions
+
+    func testRecordingsAreOwnerOnlyIncludingOnesWrittenBefore() throws {
+        // As an older build left them: world-readable.
+        try FileManager.default.createDirectory(at: store.directory, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o755])
+        let legacy = store.url(for: UUID())
+        try Self.syntheticWAV().write(to: legacy)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: legacy.path)
+
+        store.sweep(retention: .forever, sessions: nil)
+        XCTAssertEqual(try permissions(store.directory), 0o700)
+        XCTAssertEqual(try permissions(legacy), 0o600)
+
+        let fresh = try addRecording(UUID())
+        XCTAssertEqual(try permissions(fresh), 0o600)
+    }
+
+    func testANewSaveIsOwnerOnly() throws {
+        let (id, partial) = try prepareSave()
+        XCTAssertTrue(try store.commit(partialAt: partial, id: id, bundleID: nil, requestedAt: Date()))
+        XCTAssertEqual(try permissions(store.url(for: id)), 0o600)
+        XCTAssertEqual(try permissions(store.directory), 0o700)
+    }
+
+    private func permissions(_ url: URL) throws -> Int {
+        try XCTUnwrap(FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? NSNumber).intValue & 0o777
+    }
+
+    // MARK: Late saves
+
+    /// An entry in history, recordings on in config.json, and a finished
+    /// partial waiting to be committed: an encode in flight.
+    private func prepareSave(retention: RecordingRetention = .thirtyDays) throws -> (UUID, URL) {
+        var config = VoxConfig()
+        config.output.keepRecordings = retention
+        try ConfigStore(paths: paths).save(config)
+        let item = entry()
+        try SessionHistory(paths: paths, limit: nil).append(item)
+        try store.createDirectory()
+        let partial = store.partialURL(for: item.id)
+        try Self.syntheticWAV().write(to: partial)
+        return (item.id, partial)
+    }
+
+    func testASaveIsDroppedWhenRecordingsWereTurnedOffMeanwhile() throws {
+        let (id, partial) = try prepareSave()
+        // `vox config set output.keep_recordings off` while it encoded.
+        var config = try ConfigStore(paths: paths).load()
+        config.output.keepRecordings = nil
+        try ConfigStore(paths: paths).save(config)
+        XCTAssertFalse(try store.commit(partialAt: partial, id: id, bundleID: nil, requestedAt: Date()))
+        XCTAssertFalse(store.hasRecording(id))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: partial.path))
+    }
+
+    func testASaveIsDroppedWhenItsEntryWasClearedMeanwhile() throws {
+        let (id, partial) = try prepareSave()
+        try SessionHistory(paths: paths, limit: nil).clear()
+        XCTAssertFalse(try store.commit(partialAt: partial, id: id, bundleID: nil, requestedAt: Date()))
+        XCTAssertTrue(store.ids().isEmpty)
+    }
+
+    func testASaveRequestedBeforeDeleteAllIsDropped() throws {
+        let (id, partial) = try prepareSave()
+        let requestedAt = Date()
+        Thread.sleep(forTimeInterval: 0.01)
+        store.deleteAll()
+        // The partial was removed by delete-all; an encoder finishing late
+        // writes it again.
+        try Self.syntheticWAV().write(to: partial)
+        XCTAssertFalse(try store.commit(partialAt: partial, id: id, bundleID: nil, requestedAt: requestedAt))
+        XCTAssertFalse(store.hasRecording(id))
+        // A later dictation is kept as usual.
+        try Self.syntheticWAV().write(to: partial)
+        XCTAssertTrue(try store.commit(partialAt: partial, id: id, bundleID: nil, requestedAt: Date()))
+    }
+
+    func testASaveForAnAppExcludedFromHistoryIsDropped() throws {
+        let (id, partial) = try prepareSave()
+        var config = try ConfigStore(paths: paths).load()
+        config.insights = InsightsConfig(excludedApps: [
+            AppExclusion(bundleID: "com.example.Secrets", excludeFromInsights: false, skipSessionHistory: true)
+        ])
+        try ConfigStore(paths: paths).save(config)
+        XCTAssertFalse(try store.commit(partialAt: partial, id: id, bundleID: "com.example.Secrets", requestedAt: Date()))
     }
 
     // MARK: Exclusion
@@ -228,10 +332,13 @@ final class RecordingsTests: XCTestCase {
         XCTAssertNil(config.output.keepRecordings)
         XCTAssertThrowsError(try ConfigKeys.set("output.keep_recordings", to: "fortnight", in: &config))
 
-        // Older files lack the key; a newer build's value reads as off.
+        // A newer build's value survives a round trip and doesn't record.
         let json = #"{"destination":"clipboard","keepSessionHistory":true,"keepRecordings":"90d"}"#
         let decoded = try VoxJSON.decoder().decode(OutputConfig.self, from: Data(json.utf8))
-        XCTAssertEqual(decoded.recordingRetention, .off)
+        XCTAssertEqual(decoded.recordingRetention.rawValue, "90d")
+        XCTAssertFalse(decoded.recordingRetention.isOn)
+        let reencoded = try VoxJSON.decoder().decode(OutputConfig.self, from: VoxJSON.encoder().encode(decoded))
+        XCTAssertEqual(reencoded.keepRecordings?.rawValue, "90d")
     }
 
     func testResolvesASessionByIDOrUniquePrefix() throws {

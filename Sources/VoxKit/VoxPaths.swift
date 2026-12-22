@@ -53,6 +53,7 @@ public struct VoxPaths: Sendable {
     public var configLockFile: URL { supportDirectory.appendingPathComponent("config.json.lock") }
     public var sessionsLockFile: URL { supportDirectory.appendingPathComponent("sessions.json.lock") }
     public var corpusVocabularyLockFile: URL { vocabularyDirectory.appendingPathComponent("corpus.json.lock") }
+    public var recordingsLockFile: URL { supportDirectory.appendingPathComponent("recordings.lock") }
     public var insightsLockFile: URL { supportDirectory.appendingPathComponent("insights.jsonl.lock") }
 
     public func modelFile(for model: WhisperModel) -> URL {

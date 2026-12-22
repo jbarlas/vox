@@ -312,7 +312,10 @@ final class AppState: ObservableObject {
     }
 
     private func finish(with result: RecordResult, source: InsightsSource, app: AppRef?, audio: PCMAudio?) {
-        let keepsRecording = config.keepsRecording(for: app?.bundleID)
+        // From disk, not the cached config: `vox config set
+        // output.keep_recordings off` must stop recording at once even while
+        // this app runs (the keeper checks again when it commits).
+        let keepsRecording = ((try? store.load()) ?? config).keepsRecording(for: app?.bundleID)
         let router = OutputRouter(
             history: config.output.keepSessionHistory ? sessionHistory : nil,
             insights: InsightsRecorder(store: insightsStore, config: config),

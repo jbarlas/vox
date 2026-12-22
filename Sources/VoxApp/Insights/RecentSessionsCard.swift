@@ -313,6 +313,10 @@ private struct RecentSessionRow: View {
                     : "Only the delivered text is in session history for this dictation.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            } else if shown == .original, let model = text.retranscribedWith {
+                Text("Re-transcribed with \(model), replacing what Vox heard at the time. The pasted text is unchanged.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             } else if shown == .original {
                 Text("What Vox heard, before the \(InsightsFormat.modeName(item.row.mode ?? "selected")) mode cleaned it up.")
                     .font(.caption)
@@ -478,7 +482,7 @@ private struct RetranscriptionBox: View {
         .confirmationDialog("Replace the original transcript?", isPresented: $confirmingReplace) {
             Button("Replace with \(result.model)'s text") { onReplace() }
         } message: {
-            Text("Session history keeps this text as the session's original transcript instead (and as its pasted text, where those were the same). What was pasted at the time isn't changed anywhere else.")
+            Text("Session history keeps this text as the session's original transcript instead. The pasted text stays exactly what was pasted at the time.")
         }
     }
 

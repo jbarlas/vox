@@ -29,6 +29,11 @@ public struct SessionEntry: Codable, Sendable, Equatable, Identifiable {
     public var errorCode: VoxErrorCode?
     public var errorMessage: String?
     public var createdAt: Date
+    /// Set when the user replaced `rawTranscript` with a re-transcription
+    /// of the kept recording: the model that produced it, and when.
+    /// `transcript` (what was pasted at the time) is never rewritten.
+    public var retranscribedWith: String? = nil
+    public var retranscribedAt: Date? = nil
 
     public init(
         id: UUID = UUID(),
@@ -168,18 +173,6 @@ public final class SessionHistory {
         }
     }
 
-    /// Removes these entries and their recordings.
-    public func remove(ids: Set<UUID>) throws {
-        lock.lock()
-        defer { lock.unlock() }
-        try FileLock.withLock(at: paths.sessionsLockFile) {
-            let entries = try loadLocked()
-            let kept = entries.filter { !ids.contains($0.id) }
-            if kept.count != entries.count { try writeLocked(kept) }
-            recordings.delete(ids)
-        }
-    }
-
     /// Rewrites one entry in place (re-transcription the user chose to keep).
     /// Returns false when no entry has that id.
     @discardableResult
@@ -200,13 +193,19 @@ public final class SessionHistory {
     /// decoded — the recordings sweep must not treat a corrupt history as
     /// "every recording is an orphan".
     public func idsIfReadable() -> Set<UUID>? {
+        startDatesIfReadable().map { Set($0.keys) }
+    }
+
+    /// Each entry's start date by id (when it was recorded), or `nil` when
+    /// the file exists but can't be decoded. Recordings expire by this.
+    public func startDatesIfReadable() -> [UUID: Date]? {
         lock.lock()
         defer { lock.unlock() }
-        guard FileManager.default.fileExists(atPath: paths.sessionsFile.path) else { return [] }
+        guard FileManager.default.fileExists(atPath: paths.sessionsFile.path) else { return [:] }
         guard let data = try? Data(contentsOf: paths.sessionsFile),
             let entries = try? VoxJSON.decoder().decode([SessionEntry].self, from: data)
         else { return nil }
-        return Set(entries.map(\.id))
+        return Dictionary(entries.map { ($0.id, $0.startedAt ?? $0.createdAt) }, uniquingKeysWith: { first, _ in first })
     }
 
     private func loadLocked() throws -> [SessionEntry] {

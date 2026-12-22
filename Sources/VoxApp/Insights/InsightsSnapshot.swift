@@ -391,7 +391,7 @@ enum InsightsSnapshot {
                     ))
                     // The last few days also keep a recording: a synthetic
                     // tone, never anyone's voice.
-                    if day < 4 { keepSyntheticRecording(id: row.id, seconds: Double(audioMs) / 1000, started: started, paths: paths) }
+                    if day < 4 { keepSyntheticRecording(id: row.id, seconds: Double(audioMs) / 1000, paths: paths) }
                 }
             }
         }
@@ -400,14 +400,14 @@ enum InsightsSnapshot {
 
 /// A sine tone the length of the dictation, encoded like a real kept
 /// recording.
-private func keepSyntheticRecording(id: UUID, seconds: Double, started: Date, paths: VoxPaths) {
+private func keepSyntheticRecording(id: UUID, seconds: Double, paths: VoxPaths) {
     let count = Int(min(seconds, 20) * PCMAudio.sampleRate)
     let samples = (0..<count).map { Float(sin(2 * Double.pi * 220 * Double($0) / PCMAudio.sampleRate) * 0.2) }
-    let keeper = RecordingKeeper(store: RecordingStore(paths: paths), background: false)
-    keeper.keep(PCMAudio(samples: samples), id: id)
-    try? FileManager.default.setAttributes(
-        [.modificationDate: started], ofItemAtPath: RecordingStore(paths: paths).url(for: id).path
-    )
+    let store = RecordingStore(paths: paths)
+    let encoded = FileManager.default.temporaryDirectory.appendingPathComponent("vox-demo-\(id.uuidString).aac")
+    defer { try? FileManager.default.removeItem(at: encoded) }
+    guard (try? RecordingEncoder.writeAAC(PCMAudio(samples: samples), to: encoded)) != nil else { return }
+    try? store.importFile(at: encoded, id: id)
 }
 
 private struct SeededGenerator: RandomNumberGenerator {

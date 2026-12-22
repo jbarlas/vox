@@ -63,29 +63,34 @@ public final class RecordingKeeper: @unchecked Sendable {
         self.queue = background ? DispatchQueue(label: "ai.vox.recordings", qos: .utility) : nil
     }
 
-    public func keep(_ audio: PCMAudio, id: UUID) {
+    /// - Parameter bundleID: the dictation's app, re-checked against
+    ///   `config.json` on disk when the file is committed.
+    public func keep(_ audio: PCMAudio, id: UUID, bundleID: String?) {
         guard !audio.isEmpty else { return }
+        let requestedAt = Date()
         if let queue {
-            queue.async { [store] in Self.save(audio, id: id, store: store) }
+            queue.async { [store] in Self.save(audio, id: id, bundleID: bundleID, requestedAt: requestedAt, store: store) }
         } else {
-            Self.save(audio, id: id, store: store)
+            Self.save(audio, id: id, bundleID: bundleID, requestedAt: requestedAt, store: store)
         }
     }
 
-    /// Waits for any queued save (tests, and the app before a sweep).
+    /// Waits for any queued save.
     public func flush() {
         queue?.sync {}
     }
 
-    private static func save(_ audio: PCMAudio, id: UUID, store: RecordingStore) {
+    private static func save(_ audio: PCMAudio, id: UUID, bundleID: String?, requestedAt: Date, store: RecordingStore) {
+        let partial = store.partialURL(for: id)
         do {
             try store.createDirectory()
-            let partial = store.partialURL(for: id)
             try? FileManager.default.removeItem(at: partial)
             try RecordingEncoder.writeAAC(audio, to: partial)
-            try store.commit(partialAt: partial, id: id)
+            // Dropped if recordings were turned off, the entry was cleared,
+            // or everything was deleted while this was encoding.
+            try store.commit(partialAt: partial, id: id, bundleID: bundleID, requestedAt: requestedAt)
         } catch {
-            try? FileManager.default.removeItem(at: store.partialURL(for: id))
+            try? FileManager.default.removeItem(at: partial)
         }
     }
 }

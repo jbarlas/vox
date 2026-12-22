@@ -55,7 +55,7 @@ public struct OutputRouter {
             // was actually written gets one: an app excluded from history
             // never keeps audio.
             if (try? history.append(entry)) != nil, let recordings, let audio {
-                recordings.keep(audio, id: entry.id)
+                recordings.keep(audio, id: entry.id, bundleID: app?.bundleID)
             }
         }
         // Same id as the history entry, which is how the analysis pass finds

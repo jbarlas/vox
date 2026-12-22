@@ -630,17 +630,27 @@ saved as `recordings/<session id>.aac` in the support directory: AAC, 16 kHz
 mono at 24 kbit/s, about 3 KB per second of speech (6 MB is a little over half
 an hour of dictation). Recordings never leave the Mac.
 
+- The folder is owner-only (0700) and every recording 0600, whatever
+  `VOX_HOME` points at; files from before that are tightened at the next sweep.
 - A recording lives only as long as its session history entry: trimmed past
-  `output.session_history_limit`, removed, or cleared, its audio goes too. With
-  session history off, nothing is recorded, and an app set to "Don't keep in
-  session history" never keeps audio. `vox transcribe <file>` keeps none (the
-  file already exists).
-- Expired recordings are deleted when the app starts and once a day (and after
-  each `vox record`). Setting it back to `off` deletes every kept recording.
+  `output.session_history_limit` or cleared, its audio goes too. With session
+  history off, nothing is recorded, and an app set to "Don't keep in session
+  history" never keeps audio. `vox transcribe <file>` keeps none (the file
+  already exists).
+- 7 and 30 days count from when the dictation was recorded. Expired recordings
+  are deleted when the app starts, once a day, and after each `vox record`.
+- Off takes effect at once, from the app or `vox config set
+  output.keep_recordings off`: existing recordings are deleted right away, and
+  a running app re-reads the setting from `config.json` before saving each
+  recording (a save still encoding when recordings go off, or when history is
+  cleared or recordings deleted, is dropped).
+- A value written by a newer Vox (say `90d`) is kept as written: this version
+  records nothing and deletes nothing for age until you pick a period.
 - In Insights → Recent sessions, an expanded row with a recording has Play and
   "Re-transcribe with…" (any installed model). The result shows under the text
-  with the words that differ marked; it replaces the session's original
-  transcript in history only if you choose "Replace original transcript…".
+  with the words that differ marked. "Replace original transcript…" (confirmed)
+  makes it the session's original transcript in history and marks the entry
+  re-transcribed; the pasted text always stays what was pasted.
 
 ```bash
 vox config set output.keep_recordings 30d

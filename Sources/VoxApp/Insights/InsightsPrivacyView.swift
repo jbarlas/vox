@@ -255,12 +255,17 @@ struct InsightsPrivacyView: View {
     private var recordings: some View {
         Section {
             Picker(selection: keepRecordingsBinding) {
-                ForEach(RecordingRetention.allCases, id: \.self) { retention in
+                ForEach(retentionChoices, id: \.self) { retention in
                     Text(retention.label).tag(retention)
                 }
             } label: {
                 Text("Keep recordings")
                 Text("Saves each dictation's audio on this Mac, so you can play it back or re-transcribe it with another model from Recent sessions. Compressed (AAC), about 3 KB per second of speech.")
+            }
+            if !model.keepRecordings.isKnown {
+                Label("Set by a newer version of Vox. This version doesn't record and deletes nothing until you pick a period.", systemImage: "info.circle")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
             }
             if model.keepRecordings.isOn, !model.keepsHistory {
                 Label("Session history is off, so no audio is kept: each recording is filed under its history entry.", systemImage: "exclamationmark.triangle")
@@ -284,6 +289,11 @@ struct InsightsPrivacyView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
+    }
+
+    /// Plus a value a newer Vox wrote, so the picker can show it.
+    private var retentionChoices: [RecordingRetention] {
+        RecordingRetention.allCases + (model.keepRecordings.isKnown ? [] : [model.keepRecordings])
     }
 
     private var usageLine: String {

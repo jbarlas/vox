@@ -183,8 +183,15 @@ final class InsightsModel: ObservableObject {
     /// have changed it), off the main actor.
     func sweepRecordings() async {
         let store = recordingStore
-        let retention = loadConfig().output.recordingRetention
-        await Task.detached(priority: .utility) { store.sweep(retention: retention) }.value
+        let paths = paths
+        let cached = loadConfig().output.recordingRetention
+        let retention = await Task.detached(priority: .utility) { () -> RecordingRetention in
+            // A CLI change wins over the app's cached config.
+            let retention = (try? ConfigStore(paths: paths).load())?.output.recordingRetention ?? cached
+            _ = store.sweep(retention: retention)
+            return retention
+        }.value
+        keepRecordings = retention
         recordingsDidChange()
     }
 
@@ -698,21 +705,19 @@ final class InsightsModel: ObservableObject {
     }
 
     /// The user chose the re-transcription over the session's original
-    /// transcript: it replaces whisper's text in history (and the pasted
-    /// text too when that was the same text, as in raw mode).
+    /// transcript: it replaces the original transcript in history. The
+    /// pasted text is never rewritten.
     func replaceOriginal(_ id: UUID) {
         guard let result = retranscriptions[id], case .done(let text) = result.state else { return }
         let paths = paths
         Task.detached(priority: .userInitiated) {
+            // What was pasted at the time (`transcript`), the model that
+            // transcribed it, the stats row and any analysis stay as they
+            // were: only whisper's text is replaced, and the entry says so.
             let updated = try? SessionHistory(paths: paths, limit: nil).update(id: id) { entry in
-                let original = entry.rawTranscript ?? entry.transcript
-                if entry.transcript.trimmingCharacters(in: .whitespacesAndNewlines)
-                    == original.trimmingCharacters(in: .whitespacesAndNewlines)
-                {
-                    entry.transcript = text
-                }
                 entry.rawTranscript = text
-                entry.model = result.model
+                entry.retranscribedWith = result.model
+                entry.retranscribedAt = Date()
             }
             await MainActor.run {
                 if updated == true {
