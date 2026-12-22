@@ -1,6 +1,8 @@
+import AVFoundation
 import AppKit
 import Combine
 import Foundation
+import VoxCore
 import VoxKit
 
 /// The data object behind every Insights view (Settings pane, Privacy & data,
@@ -59,6 +61,43 @@ final class InsightsModel: ObservableObject {
     /// Apps seen in the stats, for the "Add app" menu in Privacy & data.
     @Published private(set) var knownApps: [AppRef] = []
 
+    // Keep recordings (`output.keep_recordings`).
+    /// `output.keep_recordings` as on disk; `nil` when the key is missing.
+    @Published private(set) var keepRecordingsSetting: RecordingRetention?
+    /// What the picker shows (`.notSet` for a missing key with recordings).
+    var keepRecordings: RecordingRetention {
+        RecordingRetention.display(setting: keepRecordingsSetting, hasRecordings: recordingUsage.count > 0)
+    }
+    /// `output.keep_session_history` and `output.session_history_limit`:
+    /// a recording only lives as long as its history entry.
+    @Published private(set) var keepsHistory = true
+    @Published private(set) var historyLimit: Int?
+    @Published private(set) var recordingUsage = RecordingStore.Usage()
+    /// Sessions with a kept recording.
+    @Published private(set) var recordedSessions: Set<UUID> = []
+    /// `sessions.corrupt-*.json`: history files that couldn't be read and
+    /// were set aside when a new history was started. They still hold
+    /// transcripts, so Privacy & data lists them with a Delete button.
+    @Published private(set) var historyBackups: [URL] = []
+    /// Backups the History notice was dismissed for (by file name), so it
+    /// shows once per set-aside file.
+    @Published private var dismissedBackupNotices: Set<String> =
+        Set(UserDefaults.standard.stringArray(forKey: InsightsModel.dismissedBackupNoticesKey) ?? [])
+    static let dismissedBackupNoticesKey = "dismissedHistoryBackupNotices"
+
+    /// Show History's one-time notice: a backup nobody dismissed yet.
+    var showsHistoryBackupNotice: Bool {
+        historyBackups.contains { !dismissedBackupNotices.contains($0.lastPathComponent) }
+    }
+    /// Installed models, for "Re-transcribe with…".
+    @Published private(set) var installedModels: [String] = []
+    /// Re-transcriptions shown next to a session's text, until dismissed.
+    /// Never written to history unless the user replaces the original.
+    @Published var retranscriptions: [UUID: Retranscription] = [:]
+    @Published private(set) var playing: UUID?
+    /// Offscreen renders only: the models "Re-transcribe with…" lists.
+    var previewModels: [String]?
+
     private let store: InsightsStore
     private let paths: VoxPaths
     private let loadConfig: () -> VoxConfig
@@ -70,8 +109,27 @@ final class InsightsModel: ObservableObject {
     /// Session history's text per session, for Recent sessions (read on
     /// refresh, off the main actor; never leaves this Mac).
     private var history: InsightsSessionText.Index?
-    /// `output.keep_session_history`, for why a session's text isn't kept.
-    private var keepsHistory = true
+    private let recordingStore: RecordingStore
+    /// Re-transcribes a kept recording: (audio, model, config) → text, off
+    /// the main actor. Replaceable so offscreen renders never load a model.
+    var retranscriber: @Sendable (URL, String, VoxConfig, WhisperEngine.CancelToken) async throws -> String
+    /// The running re-transcription's own token: cancelling it stops that
+    /// run only, even before it has reached whisper.cpp.
+    private var retranscribeToken: WhisperEngine.CancelToken?
+
+    /// Stops the re-transcription in flight (a dictation is starting, or
+    /// its result was dismissed).
+    func cancelRetranscription() {
+        retranscribeToken?.cancel()
+        retranscribeToken = nil
+    }
+    /// One re-transcription at a time, app-wide: each loads its own model.
+    var isRetranscribing: Bool { retranscriptions.values.contains { $0.state == .running } }
+    private var player: AVAudioPlayer?
+    private var playerDelegate: PlayerDelegate?
+    private var sweepTimer: Task<Void, Never>?
+    /// Recordings are swept on launch and then this often.
+    static let recordingSweepInterval: TimeInterval = 24 * 3600
     private var analysisTask: Task<Void, Never>?
     private var idleTimer: Task<Void, Never>?
     private var lastCompaction: Date?
@@ -100,7 +158,18 @@ final class InsightsModel: ObservableObject {
         self.loadConfig = loadConfig
         self.saveConfig = saveConfig
         self.isDictating = isDictating
+        self.recordingStore = RecordingStore(paths: paths)
+        // Its own engine, unloaded after each run (on the engine's queue,
+        // never on main): a model picked here must not stay resident next to
+        // the dictation model.
+        let retranscriber = Retranscriber(paths: paths, engine: WhisperEngine())
+        self.retranscriber = { url, model, config, token in
+            try await retranscriber.transcribe(audioAt: url, model: model, config: config, unloadAfter: true, cancel: token)
+        }
         let config = loadConfig()
+        self.keepRecordingsSetting = config.output.keepRecordings
+        self.keepsHistory = config.output.keepSessionHistory
+        self.historyLimit = config.output.sessionHistoryLimit
         self.settings = config.insightsSettings
         self.analysisLLM = config.insightsSettings.effectiveLLM(base: config.llm)
         let empty = InsightsAggregator.report(rows: [], analyses: [:], range: .week)
@@ -133,6 +202,31 @@ final class InsightsModel: ObservableObject {
                 self.scheduleBackgroundAnalysis()
             }
         }
+        scheduleRecordingSweeps()
+    }
+
+    /// Recordings expire on launch and then daily, whether or not anything
+    /// is dictated (the app can stay up for weeks).
+    private func scheduleRecordingSweeps() {
+        sweepTimer?.cancel()
+        sweepTimer = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.sweepRecordings()
+                try? await Task.sleep(nanoseconds: UInt64(Self.recordingSweepInterval * 1_000_000_000))
+            }
+        }
+    }
+
+    /// Enforces `output.keep_recordings` as it is on disk now (the CLI may
+    /// have changed it), off the main actor. A `config.json` that can't be
+    /// read deletes nothing: never the app's cached (or default) config.
+    func sweepRecordings() async {
+        let store = recordingStore
+        let swept = await Task.detached(priority: .utility) {
+            store.sweepPerConfig().map { $0.config.output.keepRecordings }
+        }.value
+        if let setting = swept { keepRecordingsSetting = setting }
+        recordingsDidChange()
     }
 
     /// A hotkey press or popover start: stop any analysis immediately.
@@ -140,6 +234,9 @@ final class InsightsModel: ObservableObject {
         idleTimer?.cancel()
         idleTimer = nil
         analysisTask?.cancel()
+        // The dictation gets the GPU to itself: a re-transcription stops at
+        // whisper.cpp's next step and says why.
+        if isRetranscribing { cancelRetranscription() }
     }
 
     func dictationDidFinish() {
@@ -172,6 +269,11 @@ final class InsightsModel: ObservableObject {
         }
         analysisLLM = config.insightsSettings.effectiveLLM(base: config.llm)
         keepsHistory = config.output.keepSessionHistory
+        historyLimit = config.output.sessionHistoryLimit
+        let retentionWas = keepRecordingsSetting
+        keepRecordingsSetting = config.output.keepRecordings
+        // A shorter period (or off) applies at once.
+        if keepRecordingsSetting != retentionWas { Task { await sweepRecordings() } }
         if !settings.analysisEnabled { analysisTask?.cancel() }
         recompute()
     }
@@ -190,6 +292,26 @@ final class InsightsModel: ObservableObject {
                 self.analyses = analyses
                 self.history = history
                 self.recompute()
+            }
+        }
+        recordingsDidChange()
+    }
+
+    /// Re-reads which sessions have a recording and the installed models.
+    func recordingsDidChange() {
+        let store = recordingStore
+        let paths = paths
+        Task.detached(priority: .userInitiated) {
+            let recordings = store.recordings()
+            let models = Retranscriber.installedModels(paths: paths)
+            let backups = SessionHistory(paths: paths, limit: nil).corruptBackups()
+            await MainActor.run {
+                self.historyBackups = backups
+                self.recordedSessions = Set(recordings.map(\.id))
+                self.recordingUsage = RecordingStore.Usage(
+                    count: recordings.count, bytes: recordings.reduce(0) { $0 + $1.bytes }
+                )
+                self.installedModels = self.previewModels ?? models
             }
         }
     }
@@ -546,11 +668,33 @@ final class InsightsModel: ObservableObject {
         analysisTask?.cancel()
         do {
             try store.deleteAll()
-            statusMessage = "Insights data deleted. Session history was not touched."
+            // A set-aside history is old transcripts nobody can see: it goes
+            // with "delete all" too. The current history stays.
+            let backups = SessionHistory(paths: paths, limit: nil).deleteCorruptBackups()
+            statusMessage = backups > 0
+                ? "Insights data and the set-aside session history deleted. Current session history was not touched."
+                : "Insights data deleted. Session history was not touched."
         } catch {
             statusMessage = error.localizedDescription
         }
         refresh()
+    }
+
+    func dismissHistoryBackupNotice() {
+        dismissedBackupNotices.formUnion(historyBackups.map(\.lastPathComponent))
+        UserDefaults.standard.set(Array(dismissedBackupNotices), forKey: Self.dismissedBackupNoticesKey)
+    }
+
+    /// Privacy & data's Delete (confirmed first).
+    func deleteHistoryBackups() {
+        let paths = paths
+        Task.detached(priority: .userInitiated) {
+            let deleted = SessionHistory(paths: paths, limit: nil).deleteCorruptBackups()
+            await MainActor.run {
+                self.statusMessage = "Deleted the set-aside session history (\(deleted) file\(deleted == 1 ? "" : "s"))."
+                self.recordingsDidChange()
+            }
+        }
     }
 
     /// Removes existing rows and analyses for one app (offered when it is
@@ -561,6 +705,131 @@ final class InsightsModel: ObservableObject {
         Task.detached(priority: .userInitiated) {
             try? store.forget { $0.app?.bundleID?.caseInsensitiveCompare(bundleID) == .orderedSame }
             await MainActor.run { self.refresh() }
+        }
+    }
+
+    // MARK: Recordings
+
+    /// Saved through `updateConfig` (`AppState.save`); the config change
+    /// then sweeps, so switching to off deletes every kept recording (the
+    /// view confirms that first).
+    func setKeepRecordings(_ retention: RecordingRetention) {
+        // Off is written as "off": a missing key means "not set" and never
+        // deletes anything (see `RecordingStore.sweep`).
+        // "Not set" is only shown, never written.
+        guard retention != .notSet else { return }
+        updateConfig { $0.output.keepRecordings = retention }
+    }
+
+    func deleteAllRecordings() {
+        stopPlayback()
+        retranscriptions = [:]
+        let store = recordingStore
+        Task.detached(priority: .userInitiated) {
+            let deleted = store.deleteAll()
+            await MainActor.run {
+                self.statusMessage = "Deleted \(deleted) recording\(deleted == 1 ? "" : "s"). Session history was not touched."
+                self.recordingsDidChange()
+            }
+        }
+    }
+
+    func recordingURL(_ id: UUID) -> URL? {
+        recordedSessions.contains(id) ? recordingStore.url(for: id) : nil
+    }
+
+    func togglePlayback(_ id: UUID) {
+        if playing == id {
+            stopPlayback()
+            return
+        }
+        stopPlayback()
+        guard let url = recordingURL(id) else { return }
+        do {
+            let player = try AVAudioPlayer(contentsOf: url)
+            let delegate = PlayerDelegate { [weak self] in
+                Task { @MainActor in if self?.playing == id { self?.stopPlayback() } }
+            }
+            player.delegate = delegate
+            player.play()
+            self.player = player
+            playerDelegate = delegate
+            playing = id
+        } catch {
+            statusMessage = "Couldn't play the recording: \(error.localizedDescription)"
+        }
+    }
+
+    func stopPlayback() {
+        player?.stop()
+        player = nil
+        playerDelegate = nil
+        playing = nil
+    }
+
+    /// Runs a session's recording through `model` and shows the result next
+    /// to its text. Nothing in history changes.
+    func retranscribe(_ id: UUID, with model: String) {
+        guard let url = recordingURL(id) else { return }
+        guard !isDictating() else {
+            retranscriptions[id] = Retranscription(model: model, state: .failed("Finish dictating first."))
+            return
+        }
+        guard !isRetranscribing else { return }
+        retranscriptions[id] = Retranscription(model: model, state: .running)
+        let run = retranscriber
+        let config = loadConfig()
+        let token = WhisperEngine.CancelToken()
+        retranscribeToken = token
+        Task {
+            do {
+                // Off the main actor: whisper runs on the engine's queue and
+                // nothing here waits on it from main.
+                let text = try await Task.detached(priority: .userInitiated) {
+                    try await run(url, model, config, token)
+                }.value
+                guard self.retranscriptions[id]?.model == model else { return }
+                self.retranscriptions[id] = Retranscription(model: model, state: .done(text))
+            } catch {
+                guard self.retranscriptions[id]?.model == model else { return }
+                let voxError = error as? VoxError
+                let message = voxError?.code == .cancelled
+                    ? "Stopped so a dictation could run. Try again when it's done."
+                    : voxError.map { [$0.message, $0.detail].compactMap { $0 }.joined(separator: ". ") }
+                        ?? error.localizedDescription
+                self.retranscriptions[id] = Retranscription(model: model, state: .failed(message))
+            }
+        }
+    }
+
+    func dismissRetranscription(_ id: UUID) {
+        if retranscriptions[id]?.state == .running { cancelRetranscription() }
+        retranscriptions[id] = nil
+    }
+
+    /// The user chose the re-transcription over the session's original
+    /// transcript: it replaces the original transcript in history. The
+    /// pasted text is never rewritten.
+    func replaceOriginal(_ id: UUID) {
+        guard let result = retranscriptions[id], case .done(let text) = result.state else { return }
+        let paths = paths
+        Task.detached(priority: .userInitiated) {
+            // What was pasted at the time (`transcript`), the model that
+            // transcribed it, the stats row and any analysis stay as they
+            // were: only whisper's text is replaced, and the entry says so.
+            let updated = try? SessionHistory(paths: paths, limit: nil).update(id: id) { entry in
+                entry.rawTranscript = text
+                entry.retranscribedWith = result.model
+                entry.retranscribedAt = Date()
+            }
+            await MainActor.run {
+                if updated == true {
+                    self.retranscriptions[id] = nil
+                } else {
+                    self.statusMessage = "That session is no longer in history."
+                }
+                self.refresh()
+            }
         }
     }
 
@@ -584,5 +853,29 @@ final class InsightsModel: ObservableObject {
         } catch {
             statusMessage = "Export failed: \(error.localizedDescription)"
         }
+    }
+}
+
+/// A re-transcription shown in Recent sessions.
+struct Retranscription: Equatable {
+    enum State: Equatable {
+        case running
+        case done(String)
+        case failed(String)
+    }
+
+    var model: String
+    var state: State
+}
+
+private final class PlayerDelegate: NSObject, AVAudioPlayerDelegate {
+    let onFinish: () -> Void
+
+    init(onFinish: @escaping () -> Void) {
+        self.onFinish = onFinish
+    }
+
+    func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        onFinish()
     }
 }

@@ -14,6 +14,9 @@ public struct InsightsSessionText: Sendable, Equatable {
     /// The mode's error when it failed and the original transcript was
     /// pasted instead.
     public var modeFailure: String?
+    /// The model whose re-transcription replaced the original transcript
+    /// (Recent sessions › Replace original transcript…).
+    public var retranscribedWith: String?
 
     public enum Tab: String, Sendable, CaseIterable {
         case pasted
@@ -35,6 +38,7 @@ public struct InsightsSessionText: Sendable, Equatable {
         // original transcript delivered (DictationPipeline).
         let failure = entry.success == false ? (entry.errorMessage ?? "The mode failed") : nil
         self.init(pasted: entry.transcript, original: entry.rawTranscript, modeFailure: failure)
+        self.retranscribedWith = entry.retranscribedWith
     }
 
     /// The Pasted text | Original transcript switch only shows when there

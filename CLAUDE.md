@@ -20,7 +20,10 @@ renders it offscreen from synthetic data in a throwaway `VOX_HOME` (default and
 minimum window size, light and dark, every range) without showing a window or
 starting the hotkey/microphone. `--recent` renders just Recent sessions in each
 state (hover Copy, expanded, original transcript, raw and failed modes, text
-not kept, search, keyboard focus ring); its demo session history is synthetic too.
+not kept, search, keyboard focus ring, and a kept recording: play,
+re-transcribing, re-transcribed, failed); its demo session history and
+recordings (sine tones) are synthetic too. `--privacy` renders Privacy & data
+with Keep recordings on.
 `--check-hover-layout` lays the card out with each row hovered, then
 expanded, in turn, and exits non-zero if hovering or the keyboard focus ring
 moves a row's text, or if Copy isn't in the same slot hovered and expanded (the script runs it).

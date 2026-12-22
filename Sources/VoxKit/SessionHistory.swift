@@ -29,6 +29,11 @@ public struct SessionEntry: Codable, Sendable, Equatable, Identifiable {
     public var errorCode: VoxErrorCode?
     public var errorMessage: String?
     public var createdAt: Date
+    /// Set when the user replaced `rawTranscript` with a re-transcription
+    /// of the kept recording: the model that produced it, and when.
+    /// `transcript` (what was pasted at the time) is never rewritten.
+    public var retranscribedWith: String? = nil
+    public var retranscribedAt: Date? = nil
 
     public init(
         id: UUID = UUID(),
@@ -117,14 +122,23 @@ public struct SessionEntry: Codable, Sendable, Equatable, Identifiable {
 /// A user-clearable log of past transcripts, for recovering a lost clipboard
 /// paste and for reviewing/correcting past output. Unbounded by default
 /// (`limit == nil`); set `output.session_history_limit` to cap it.
+///
+/// An entry's kept recording (`RecordingStore`) goes with it: trimmed past
+/// the limit, removed, or cleared, its audio is deleted too.
 public final class SessionHistory {
     private let paths: VoxPaths
     private let limit: Int?
     private let lock = NSLock()
+    private let recordings: RecordingStore
+    /// Set when this instance's last `append` found `sessions.json`
+    /// unreadable, moved it here and started a new history (the CLI says so
+    /// once, on stderr).
+    public private(set) var lastSetAside: URL?
 
     public init(paths: VoxPaths = VoxPaths(), limit: Int? = OutputConfig.default.sessionHistoryLimit) {
         self.paths = paths
         self.limit = limit.map { max(1, $0) }
+        self.recordings = RecordingStore(paths: paths)
     }
 
     public func entries() throws -> [SessionEntry] {
@@ -141,21 +155,101 @@ public final class SessionHistory {
         // finishing together would otherwise both read the same array and the
         // later write would drop the other's entry.
         try FileLock.withLock(at: paths.sessionsLockFile) {
-            var entries = (try? loadLocked()) ?? []
+            lastSetAside = nil
+            var entries = try loadForWritingLocked()
             entries.insert(entry, at: 0)
+            var dropped: [UUID] = []
             if let limit, entries.count > limit {
+                dropped = entries.dropFirst(limit).map(\.id)
                 entries = Array(entries.prefix(limit))
             }
             try writeLocked(entries)
+            recordings.delete(dropped)
         }
     }
 
+    /// Clears the history and deletes every kept recording with it, and any
+    /// corrupt history set aside earlier (it holds transcripts too).
     public func clear() throws {
         lock.lock()
         defer { lock.unlock() }
         try FileLock.withLock(at: paths.sessionsLockFile) {
             try writeLocked([])
+            for backup in corruptBackups() { try? FileManager.default.removeItem(at: backup) }
+            recordings.deleteAll()
         }
+    }
+
+    /// Deletes every set-aside history file (Privacy & data's Delete, and
+    /// "Delete all Insights data"). Returns how many went. Afterwards,
+    /// recordings without an entry in the current history count as orphans
+    /// again.
+    @discardableResult
+    public func deleteCorruptBackups() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        let body = { () -> Int in
+            self.corruptBackups().reduce(0) { count, url in
+                count + ((try? FileManager.default.removeItem(at: url)) != nil ? 1 : 0)
+            }
+        }
+        return (try? FileLock.withLock(at: paths.sessionsLockFile, body)) ?? body()
+    }
+
+    /// `sessions.json` files that couldn't be decoded and were set aside.
+    public func corruptBackups() -> [URL] {
+        let directory = paths.supportDirectory
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        return names
+            .filter { $0.hasPrefix(VoxPaths.corruptSessionsPrefix) && $0.hasSuffix(".json") }
+            .sorted()
+            .map { directory.appendingPathComponent($0) }
+    }
+
+    /// Rewrites one entry in place (re-transcription the user chose to keep).
+    /// Returns false when no entry has that id.
+    @discardableResult
+    public func update(id: UUID, _ mutate: (inout SessionEntry) -> Void) throws -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return try FileLock.withLock(at: paths.sessionsLockFile) {
+            var entries = try loadLocked()
+            guard let index = entries.firstIndex(where: { $0.id == id }) else { return false }
+            mutate(&entries[index])
+            entries[index].id = id
+            try writeLocked(entries)
+            return true
+        }
+    }
+
+    /// The ids in the current `sessions.json`, or `nil` when it exists but
+    /// can't be decoded. A set-aside backup doesn't matter here: a new
+    /// dictation's recording commits against the new history as usual.
+    public func idsIfReadable() -> Set<UUID>? {
+        startDatesIfReadable().map { Set($0.keys) }
+    }
+
+    /// Each entry's start date by id (when it was recorded), or `nil` when
+    /// `sessions.json` exists but can't be decoded. Recordings expire by
+    /// this. For the orphan decision use `orphanReferenceIfSafe()`.
+    public func startDatesIfReadable() -> [UUID: Date]? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard FileManager.default.fileExists(atPath: paths.sessionsFile.path) else { return [:] }
+        guard let data = try? Data(contentsOf: paths.sessionsFile),
+            let entries = try? VoxJSON.decoder().decode([SessionEntry].self, from: data)
+        else { return nil }
+        return Dictionary(entries.map { ($0.id, $0.startedAt ?? $0.createdAt) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    /// What the recordings sweep may judge orphans against: the start dates
+    /// in `sessions.json`, or `nil` when it can't be decoded or a corrupt
+    /// history is set aside (its entries' recordings have no entry in the
+    /// new history, but aren't orphans) — then nothing counts as an orphan
+    /// until that backup is deleted.
+    public func orphanReferenceIfSafe() -> [UUID: Date]? {
+        guard corruptBackups().isEmpty else { return nil }
+        return startDatesIfReadable()
     }
 
     private func loadLocked() throws -> [SessionEntry] {
@@ -163,6 +257,24 @@ public final class SessionHistory {
         let data = try Data(contentsOf: paths.sessionsFile)
         // A corrupt history file must never break a transcription.
         return (try? VoxJSON.decoder().decode([SessionEntry].self, from: data)) ?? []
+    }
+
+    /// Like `loadLocked`, but a file that can't be decoded is moved aside
+    /// (`sessions.corrupt-<time>.json`, owner-only) rather than overwritten
+    /// by the next write: its transcripts can still be recovered, and kept
+    /// recordings aren't mistaken for orphans of a history that only looks
+    /// empty.
+    private func loadForWritingLocked() throws -> [SessionEntry] {
+        let file = paths.sessionsFile
+        guard FileManager.default.fileExists(atPath: file.path) else { return [] }
+        let data = try Data(contentsOf: file)
+        if let entries = try? VoxJSON.decoder().decode([SessionEntry].self, from: data) { return entries }
+        let backup = paths.corruptSessionsBackup(at: Date())
+        try? FileManager.default.removeItem(at: backup)
+        try FileManager.default.moveItem(at: file, to: backup)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: backup.path)
+        lastSetAside = backup
+        return []
     }
 
     private func writeLocked(_ entries: [SessionEntry]) throws {

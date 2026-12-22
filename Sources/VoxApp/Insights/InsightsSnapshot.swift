@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import VoxCore
 import VoxKit
 
 /// Offscreen renders of the Insights pane for design review, used by
@@ -59,6 +60,11 @@ enum InsightsSnapshot {
                 )]
             }
         }
+        if arguments.contains("--privacy") {
+            config.output.keepRecordings = .thirtyDays
+            renderPrivacy(paths: paths, config: config, to: output)
+            exit(0)
+        }
         if arguments.contains("--check-hover-layout") {
             exit(checkHoverLayout(paths: paths, config: config) ? 0 : 1)
         }
@@ -116,14 +122,20 @@ enum InsightsSnapshot {
     /// default and minimum window and a wide one, in each of its states.
     private static func renderRecentSessions(paths: VoxPaths, config: VoxConfig, to output: URL) {
         let widths: [(String, CGFloat)] = [("default", 660), ("minimum", 520), ("wide", 1000)]
-        enum State: String, CaseIterable { case rest, hover, hoverExpanded = "hover-expanded", expanded, original, raw, failed, notKept = "not-kept", search, searchOriginal = "search-original", focus, focusExpanded = "focus-expanded" }
+        enum State: String, CaseIterable {
+            case rest, hover, hoverExpanded = "hover-expanded", expanded, original, raw, failed, notKept = "not-kept", search, searchOriginal = "search-original", focus, focusExpanded = "focus-expanded"
+            // A kept recording: Play and Re-transcribe with…, then a run in
+            // progress, a finished one beside the text, and a failed one.
+            case recording, retranscribing, retranscribed, retranscribeFailed = "retranscribe-failed"
+        }
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             for state in State.allCases {
                 for (sizeName, width) in widths where state == .hover || state == .rest || state == .hoverExpanded || sizeName == "default" {
                     let model = InsightsModel(paths: paths, loadConfig: { config }, saveConfig: { _ in nil }, isDictating: { false })
+                    model.previewModels = ["tiny.en", "base.en", "small.en"]
                     model.range = .month
                     model.refresh()
-                    waitUntil(timeout: 5) { model.recent.contains { $0.text != nil } }
+                    waitUntil(timeout: 5) { model.recent.contains { $0.text != nil } && !model.recordedSessions.isEmpty }
                     let items = model.recent.prefix(RecentSessionsCard.shown)
                     switch state {
                     case .rest:
@@ -155,6 +167,22 @@ enum InsightsSnapshot {
                         RunLoop.main.run(until: Date().addingTimeInterval(0.6))
                         waitUntil(timeout: 5) { model.recent.allSatisfy { $0.text?.contains("weeks") ?? true } }
                         model.expandedSession = model.recent.dropFirst().first { $0.text?.matchesOnlyOriginal("weeks") == true }?.id
+                    case .recording, .retranscribing, .retranscribed, .retranscribeFailed:
+                        let item = items.first { model.recordedSessions.contains($0.id) && $0.text?.showsSwitch == true }
+                        model.expandedSession = item?.id
+                        if let item, let text = item.text {
+                            let original = text.original ?? text.pasted
+                            let state: Retranscription.State? = switch state {
+                            case .retranscribing: .running
+                            case .retranscribed: .done(DemoTopics.retranscribed(original))
+                            case .retranscribeFailed: .failed("Model 'medium.en' is not installed. Run `vox models download medium.en` first.")
+                            default: nil
+                            }
+                            if let state {
+                                let name = if case .failed = state { "medium.en" } else { "small.en" }
+                                model.retranscriptions[item.id] = Retranscription(model: name, state: state)
+                            }
+                        }
                     case .search:
                         model.searchQuery = "branch"
                         model.searchChanged()
@@ -174,6 +202,27 @@ enum InsightsSnapshot {
                     print(output.appendingPathComponent(name).path)
                 }
             }
+        }
+    }
+
+    /// Vox window › Privacy & data, the whole pane, light and dark:
+    /// Recordings on, with synthetic recordings kept. Writes that setting to
+    /// the scratch `VOX_HOME`'s config.json (the pane reads `AppState`).
+    private static func renderPrivacy(paths: VoxPaths, config: VoxConfig, to output: URL) {
+        try? ConfigStore(paths: paths).save(config)
+        let state = AppState(paths: paths)
+        state.insights.refresh()
+        waitUntil(timeout: 5) { state.insights.recordingUsage.count > 0 }
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            let url = output.appendingPathComponent("privacy-\(appearance == .darkAqua ? "dark" : "light").png")
+            render(
+                WindowStandIn(state: state, section: .privacy),
+                size: CGSize(width: VoxWindow.defaultSize.width, height: 2000),
+                appearance: appearance,
+                to: url,
+                hiddenTitleBar: true
+            )
+            print(url.path)
         }
     }
 
@@ -480,10 +529,25 @@ enum InsightsSnapshot {
                         errorMessage: failed ? "Mode 'smooth' failed: the LLM endpoint wasn't reachable" : nil,
                         createdAt: started
                     ))
+                    // The last few days also keep a recording: a synthetic
+                    // tone, never anyone's voice.
+                    if day < 4 { keepSyntheticRecording(id: row.id, seconds: Double(audioMs) / 1000, paths: paths) }
                 }
             }
         }
     }
+}
+
+/// A sine tone the length of the dictation, encoded like a real kept
+/// recording.
+private func keepSyntheticRecording(id: UUID, seconds: Double, paths: VoxPaths) {
+    let count = Int(min(seconds, 20) * PCMAudio.sampleRate)
+    let samples = (0..<count).map { Float(sin(2 * Double.pi * 220 * Double($0) / PCMAudio.sampleRate) * 0.2) }
+    let store = RecordingStore(paths: paths)
+    let encoded = FileManager.default.temporaryDirectory.appendingPathComponent("vox-demo-\(id.uuidString).aac")
+    defer { try? FileManager.default.removeItem(at: encoded) }
+    guard (try? RecordingEncoder.writeAAC(PCMAudio(samples: samples), to: encoded)) != nil else { return }
+    try? store.importFile(at: encoded, id: id)
 }
 
 private struct SeededGenerator: RandomNumberGenerator {
@@ -573,6 +637,19 @@ private func with<T>(_ value: T, _ mutate: (inout T) -> Void) -> T {
 /// Synthetic topics and summaries for the demo data, deliberately as
 /// specific as a small model's free-form topics tend to be.
 enum DemoTopics {
+    /// A stand-in "other model" output for an original transcript: the same
+    /// words with a few plausible differences (fillers dropped, one word
+    /// misheard, a compound split).
+    static func retranscribed(_ original: String) -> String {
+        var words = original.split(separator: " ").map(String.init)
+        words.removeAll { ["um", "uh"].contains($0.lowercased()) }
+        if let index = words.firstIndex(where: { $0.count > 5 && $0.allSatisfy(\.isLetter) }) {
+            words[index] = words[index].lowercased() == "feature" ? "future" : String(words[index].dropLast()) + "s"
+        }
+        if let index = words.firstIndex(where: { $0.lowercased() == "on" }) { words[index] = "in" }
+        return words.joined(separator: " ")
+    }
+
     struct Sample {
         let topic: String
         let summary: String

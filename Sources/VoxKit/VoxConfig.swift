@@ -416,19 +416,27 @@ public struct OutputConfig: Codable, Sendable, Equatable {
     /// With `autoPaste`, put back whatever was on the clipboard before the
     /// transcript was pasted. `nil` means on.
     public var restoreClipboardAfterPaste: Bool?
+    /// Keep each dictation's audio next to its session history entry, for
+    /// replaying and re-transcribing it. `nil` (never set, or dropped by an
+    /// older Vox rewriting the file) records nothing and deletes nothing;
+    /// only an explicit `.off` deletes what is kept.
+    public var keepRecordings: RecordingRetention?
 
     public var restoresClipboardAfterPaste: Bool { restoreClipboardAfterPaste ?? true }
+    public var recordingRetention: RecordingRetention { keepRecordings ?? .off }
 
     public init(
         destination: Destination = .clipboard,
         keepSessionHistory: Bool = true,
         sessionHistoryLimit: Int? = 50,
-        restoreClipboardAfterPaste: Bool? = nil
+        restoreClipboardAfterPaste: Bool? = nil,
+        keepRecordings: RecordingRetention? = nil
     ) {
         self.destination = destination
         self.keepSessionHistory = keepSessionHistory
         self.sessionHistoryLimit = sessionHistoryLimit
         self.restoreClipboardAfterPaste = restoreClipboardAfterPaste
+        self.keepRecordings = keepRecordings
     }
 
     public static let `default` = OutputConfig()

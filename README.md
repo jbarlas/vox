@@ -339,6 +339,8 @@ into a remote-desktop/VM viewer, where the transcript is left on the clipboard;
 `vox record --output autoPaste` therefore waits that extra second before
 exiting while restore is on),
 `output.session_history_limit` (`null`/`off` keeps every entry forever),
+`output.keep_recordings` (`off` by default; `7d`, `30d` or `forever`, see
+[Kept recordings](#kept-recordings)),
 `feedback.*`, `llm.provider`, `llm.base_url`, `llm.model`, `llm.api_key_env_var`,
 `llm.max_output_tokens` (`null` by default, which omits the cap entirely).
 
@@ -635,6 +637,79 @@ vox config set output.session_history_limit 200        # cap it instead of keepi
 
 In the app, Privacy & data → Session history has the same controls plus "View
 session data" (opens the file) and "Clear history now…" (asks first).
+
+### Kept recordings
+
+Off by default. With `output.keep_recordings` set to `7d`, `30d` or `forever`
+(the Vox window → Privacy & data → Recordings), each dictation's audio is
+saved as `recordings/<session id>.aac` in the support directory: AAC, 16 kHz
+mono at 24 kbit/s, about 3 KB per second of speech (6 MB is a little over half
+an hour of dictation). Recordings never leave the Mac.
+
+- The folder is owner-only (0700) and every recording 0600, whatever
+  `VOX_HOME` points at; files from before that are tightened at the next sweep.
+  It is excluded from Time Machine (a local snapshot taken before can still
+  hold a copy until macOS removes it). A symlink in place of `recordings/` is
+  refused, never followed.
+- A recording lives only as long as its session history entry: trimmed past
+  `output.session_history_limit` or cleared, its audio goes too. With session
+  history off, nothing is recorded, and an app set to "Don't keep in session
+  history" never keeps audio. `vox transcribe <file>` keeps none (the file
+  already exists).
+- 7 and 30 days count from when the dictation was recorded. Expired recordings
+  are deleted when the app starts, once a day, and after each `vox record`.
+- Off takes effect at once, from the app or `vox config set
+  output.keep_recordings off`: existing recordings are deleted right away, and
+  a running app re-reads the setting from `config.json` before saving each
+  recording (a save still encoding when recordings go off, or when history is
+  cleared or recordings deleted, is dropped).
+- Fail safe: only a setting this version understands deletes anything.
+  - "off" is written out explicitly. A missing key (never set, or dropped by
+    an older `vox` rewriting `config.json`) records nothing and deletes
+    nothing. It is shown as such, never as Off: `vox config get` prints
+    `unset`, and with recordings kept, Privacy & data and `vox recordings
+    list` say "Not set" (kept, not expiring, not recording) until you pick a
+    period, or Off to delete them. `vox config set output.keep_recordings
+    unset` removes the key.
+  - A `config.json` that can't be read (a value from a newer Vox, a typo)
+    records nothing and deletes nothing; the app never falls back to its
+    cached or default config for this.
+  - A value written by a newer Vox (say `90d`) is kept as written: this
+    version records nothing and deletes nothing until you pick a period.
+  - A `sessions.json` that can't be decoded is moved aside as
+    `sessions.corrupt-<time>.json` (0600) instead of being overwritten by the
+    next dictation, which starts a new history; dictation and recordings carry
+    on as usual. History shows a one-time notice, `vox record` says so on
+    stderr, and Privacy & data › Session history lists the file with Show in
+    Finder and Delete. While it exists, recordings from before aren't treated
+    as orphans. Delete, Clear history and "Delete all Insights data" remove
+    it.
+  - A clock change doesn't block saves: delete-all bumps a counter in
+    `recordings.generation` rather than stamping a time. Expiry does follow
+    the wall clock, so a clock set far ahead expires 7- and 30-day recordings
+    early.
+- In History, an expanded row with a recording has Play and
+  "Re-transcribe with…" (any installed model). One re-transcription runs at a
+  time, and starting a dictation stops it (even before it reaches
+  whisper.cpp; a model still loading finishes loading first). The result shows under the text
+  with the words that differ marked. "Replace original transcript…" (confirmed)
+  makes it the session's original transcript in history and marks the entry
+  re-transcribed; the pasted text always stays what was pasted.
+
+```bash
+vox config set output.keep_recordings 30d
+vox recordings list                                  # sessions with a recording (id prefix, length, model)
+vox transcribe --session 3f2a9c1e --model base.en    # re-run one; raw mode to stdout, installed models only; history is untouched
+vox recordings eval small.en base.en                 # WER of base.en against small.en + a word diff per session
+vox recordings eval small.en base.en --changed-only --limit 50 --json
+vox recordings clear --yes                           # delete them all (history stays)
+```
+
+`vox recordings eval` transcribes every kept recording with both models (raw,
+no mode or LLM; both must already be installed) and reports the word error rate
+of B with A as the reference, over all sessions and per session, with diffs in
+`[-only in A-]{+only in B+}` form. Neither model is ground truth, so the number
+measures how much they disagree; the diffs show where.
 
 Insights keeps its own files next to it: `insights.jsonl` (one row of counts
 per dictation, no text) and `insights-analysis.jsonl` (LLM categories, topics,
