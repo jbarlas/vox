@@ -20,10 +20,10 @@ renders it offscreen from synthetic data in a throwaway `VOX_HOME` (default and
 minimum window size, light and dark, every range) without showing a window or
 starting the hotkey/microphone. `--recent` renders just Recent sessions in each
 state (hover Copy, expanded, original transcript, raw and failed modes, text
-not kept, search); its demo session history is synthetic too.
+not kept, search, keyboard focus ring); its demo session history is synthetic too.
 `--check-hover-layout` lays the card out with each row hovered, then
-expanded, in turn, and exits non-zero if hovering moves a row's text or if
-Copy isn't in the same slot hovered and expanded (the script runs it).
+expanded, in turn, and exits non-zero if hovering or the keyboard focus ring
+moves a row's text, or if Copy isn't in the same slot hovered and expanded (the script runs it).
 Offscreen windows don't deliver clicks to SwiftUI gestures, so click routing
 in the expanded row isn't covered by it.
 
