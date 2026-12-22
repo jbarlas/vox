@@ -53,7 +53,9 @@ final class AppState: ObservableObject {
     /// Everything the Insights views show. Created once in `init`.
     private(set) var insights: InsightsModel!
 
-    init(paths: VoxPaths = VoxPaths()) {
+    /// `tracksApps: false` (offscreen renders) leaves `lastExternalApp` nil
+    /// rather than showing whatever app is in front on this Mac.
+    init(paths: VoxPaths = VoxPaths(), tracksApps: Bool = true) {
         let store = ConfigStore(paths: paths)
         var loadError: String?
         var config: VoxConfig
@@ -86,16 +88,27 @@ final class AppState: ObservableObject {
             isDictating: { [weak self] in self?.status.isBusy ?? false }
         )
         insights.launch()
-        lastExternalApp = Self.frontmostApp()
+        guard tracksApps else { return }
+        lastExternalApp = NSWorkspace.shared.frontmostApplication.flatMap(Self.externalApp)
         activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
         ) { [weak self] note in
             guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
-                app.processIdentifier != ProcessInfo.processInfo.processIdentifier
+                let ref = Self.externalApp(app)
             else { return }
-            let ref = AppRef(bundleID: app.bundleIdentifier, name: app.localizedName)
             MainActor.assumeIsolated { self?.lastExternalApp = ref }
         }
+    }
+
+    /// An app the text could be pasted into: not Vox, and a regular app.
+    /// System processes that briefly take focus (loginwindow after an
+    /// unlock, the screenshot UI) are skipped, so they don't replace the
+    /// app the user was actually in.
+    nonisolated static func externalApp(_ app: NSRunningApplication) -> AppRef? {
+        guard app.processIdentifier != ProcessInfo.processInfo.processIdentifier,
+            app.activationPolicy == .regular, app.bundleIdentifier != nil
+        else { return nil }
+        return AppRef(bundleID: app.bundleIdentifier, name: app.localizedName)
     }
 
     // MARK: - App modes

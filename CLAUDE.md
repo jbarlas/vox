@@ -15,14 +15,14 @@ make install  # rebuilds + installs vox to $(brew --prefix)/bin
 
 `VoxCore`/`VoxCLI`/`VoxApp` are macOS-only/GUI and have no automated test
 coverage — verify changes there by actually running the CLI or the app.
-For the Settings → Insights pane, `scripts/render-insights-snapshots.sh [DIR]`
+For the Vox window's Insights pane, `scripts/render-insights-snapshots.sh [DIR]`
 renders it offscreen from synthetic data in a throwaway `VOX_HOME` (default and
 minimum window size, light and dark, every range) without showing a window or
 starting the hotkey/microphone. `--recent` renders just Recent sessions in each
 state (hover Copy, expanded, original transcript, raw and failed modes, text
 not kept, search, keyboard focus ring); its demo session history is synthetic too.
-`VOX_HOME=<scratch> VoxApp --render-app-modes <dir>` renders Settings → App
-modes and the menu bar's Mode menu from synthetic rules. Only run a render
+`VOX_HOME=<scratch> VoxApp --render-app-modes <dir>` renders the window's
+App modes pane and the menu bar's Mode menu from synthetic rules. Only run a render
 after `swift build` succeeds: an older VoxApp binary doesn't know a new flag
 and launches as the real menu bar app instead.
 `--check-hover-layout` lays the card out with each row hovered, then
@@ -30,6 +30,21 @@ expanded, in turn, and exits non-zero if hovering or the keyboard focus ring
 moves a row's text, or if Copy isn't in the same slot hovered and expanded (the script runs it).
 Offscreen windows don't deliver clicks to SwiftUI gestures, so click routing
 in the expanded row isn't covered by it.
+It also renders every pane of the Vox window and the popover into `DIR/window`
+(`--window`). Real Liquid Glass (`glassEffect`, the system sidebar) never
+draws offscreen — not with `ImageRenderer`, an unshown window's
+`cacheDisplay`, or `CALayer.render` — so those renders set `VOX_NO_GLASS=1`
+(the macOS 13–15 fallback look) and draw a stand-in for the sidebar. Check
+real glass on screen after installing. `--check-window-presence` drives the
+real `VoxWindowController` (window never ordered in) through open/close
+cycles with a recording `ActivationHost` and fails on a wrong
+activation-policy call or a lost window frame; the rules themselves are
+`WindowPresence` in VoxKit, unit-tested. On the last close it never
+activates a remembered app (it may be stale or quit); it yields activation
+and lets macOS pick. Each window pane lives in `Sources/VoxApp/Panes/` (or
+`Insights/` for History, Insights and Privacy & data); `VoxWindowView` is
+only the sidebar and the section switch. The accessibility tree of an
+offscreen SwiftUI view is empty, so VoiceOver labels can't be checked there.
 
 ## Things that will bite you
 

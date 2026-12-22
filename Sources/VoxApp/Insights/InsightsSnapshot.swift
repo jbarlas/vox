@@ -66,12 +66,19 @@ enum InsightsSnapshot {
             renderRecentSessions(paths: paths, config: config, to: output)
             exit(0)
         }
+        if arguments.contains("--check-window-presence") {
+            exit(checkWindowPresence(paths: paths) ? 0 : 1)
+        }
+        if arguments.contains("--window") {
+            renderWindow(paths: paths, to: output)
+            exit(0)
+        }
         let sizes = [
-            Size(name: "default", width: SettingsWindow.defaultSize.width, height: SettingsWindow.defaultSize.height),
-            Size(name: "minimum", width: SettingsWindow.minimumSize.width, height: SettingsWindow.minimumSize.height),
+            Size(name: "default", width: VoxWindow.defaultSize.width, height: VoxWindow.defaultSize.height),
+            Size(name: "minimum", width: VoxWindow.minimumSize.width, height: VoxWindow.minimumSize.height),
             // The whole scrollable pane at the default width, for review.
-            Size(name: "default-full", width: SettingsWindow.defaultSize.width, height: 1500),
-            Size(name: "minimum-full", width: SettingsWindow.minimumSize.width, height: 1700),
+            Size(name: "default-full", width: VoxWindow.defaultSize.width, height: 1500),
+            Size(name: "minimum-full", width: VoxWindow.minimumSize.width, height: 1700),
         ]
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             for size in sizes {
@@ -170,6 +177,131 @@ enum InsightsSnapshot {
         }
     }
 
+    /// The whole Vox window on each section, and the popover, light and
+    /// dark. Real Liquid Glass only draws on screen, so the script sets
+    /// `VOX_NO_GLASS=1` and these show the macOS 13–15 fallback look.
+    private static func renderWindow(paths: VoxPaths, to output: URL) {
+        let state = AppState(paths: paths, tracksApps: false)
+        state.insights.range = .month
+        state.insights.refresh()
+        waitUntil(timeout: 5) { state.insights.recent.contains { $0.text != nil } }
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            let scheme = appearance == .darkAqua ? "dark" : "light"
+            for section in VoxSection.allCases {
+                let url = output.appendingPathComponent("window-\(section.rawValue)-\(scheme).png")
+                render(WindowStandIn(state: state, section: section), size: VoxWindow.defaultSize, appearance: appearance, to: url, hiddenTitleBar: true)
+                print(url.path)
+            }
+            let popover = PopoverView(state: state)
+            let probe = NSHostingView(rootView: popover)
+            probe.frame = NSRect(x: 0, y: 0, width: 320, height: 10)
+            let url = output.appendingPathComponent("popover-\(scheme).png")
+            render(popover, size: CGSize(width: 320, height: probe.fittingSize.height), appearance: appearance, to: url)
+            print(url.path)
+        }
+    }
+
+    /// Drives the real `VoxWindowController` and its window — never ordered
+    /// in — through open / reopen / close cycles with a recording host, and
+    /// checks the activation-policy calls, the window's chrome, and that a
+    /// saved frame survives a reopen. Prints each failure.
+    private static func checkWindowPresence(paths: VoxPaths) -> Bool {
+        final class RecordingHost: ActivationHost {
+            var isActive = true
+            var calls: [String] = []
+            func setActivationPolicy(_ policy: WindowPresence.Policy) { calls.append("policy \(policy)") }
+            func activateSelf() { calls.append("activate self") }
+            func yieldActivation() { calls.append("yield activation") }
+            func closeAuxiliaryWindows() { calls.append("close auxiliary") }
+        }
+        var ok = true
+        func expect(_ got: [String], _ want: [String], _ step: String) {
+            if got != want { ok = false; print("\(step): got \(got), want \(want)") }
+        }
+        func expect(_ condition: Bool, _ step: String) {
+            if !condition { ok = false; print("\(step): failed") }
+        }
+        let defaults = UserDefaults.standard
+        let frameKey = "NSWindow Frame \(VoxWindowController.autosaveName)"
+        let savedSection = defaults.object(forKey: VoxWindowView.sectionKey)
+        defaults.removeObject(forKey: frameKey)
+        defer {
+            defaults.removeObject(forKey: frameKey)
+            defaults.set(savedSection, forKey: VoxWindowView.sectionKey)
+        }
+        let state = AppState(paths: paths, tracksApps: false)
+        let host = RecordingHost()
+        var controller: VoxWindowController? = VoxWindowController(host: host, ordersFront: false) {
+            NSHostingController(rootView: VoxWindowView(state: state))
+        }
+        // The first close goes through AppKit (`close()` posts
+        // windowWillClose to the delegate). A window that was never on screen
+        // gets that notification only once, so later cycles deliver it to
+        // the delegate directly, as AppKit does for an on-screen window.
+        var closedOnce = false
+        func closeAndSettle() {
+            guard let window = controller?.window else { return }
+            if closedOnce {
+                controller?.windowWillClose(Notification(name: NSWindow.willCloseNotification, object: window))
+            } else {
+                window.close()
+                closedOnce = true
+            }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        }
+
+        controller?.open(section: .privacy)
+        expect(host.calls, ["policy regular", "activate self"], "first open")
+        expect(VoxSection.resolve(defaults.string(forKey: VoxWindowView.sectionKey)) == .privacy, "open on a section")
+        if let window = controller?.window {
+            expect(window.title == "Vox", "window title")
+            expect(window.titleVisibility == .hidden && window.titlebarAppearsTransparent, "hidden title bar")
+            expect(window.styleMask.contains(.fullSizeContentView), "full-size content")
+            expect(window.contentMinSize == VoxWindow.minimumSize, "minimum size")
+            expect(window.delegate === controller, "window delegate")
+        } else {
+            expect(false, "window created")
+        }
+
+        // Back to the open window (popover, Cmd-Tab, Dock), then Cmd-W: Vox
+        // yields to whatever macOS picks next and never raises an app it
+        // remembered from opening — that one may be stale or have quit.
+        host.calls = []
+        controller?.open()
+        expect(host.calls, ["activate self"], "reopen while open")
+
+        host.calls = []
+        closeAndSettle()
+        expect(host.calls, ["close auxiliary", "policy accessory", "yield activation"], "close, Vox active")
+
+        host.calls = []
+        controller?.open()
+        host.isActive = false
+        closeAndSettle()
+        expect(host.calls, ["policy regular", "activate self", "close auxiliary", "policy accessory"], "open, close with another app active")
+
+        // A moved window reopens where it was, in a new controller too.
+        host.calls = []
+        controller?.open()
+        let moved = NSRect(x: 140, y: 120, width: 980, height: 700)
+        controller?.window?.setFrame(moved, display: false)
+        controller?.window?.saveFrame(usingName: VoxWindowController.autosaveName)
+        closeAndSettle()
+        controller = nil
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        controller = VoxWindowController(host: host, ordersFront: false) {
+            NSHostingController(rootView: VoxWindowView(state: state))
+        }
+        closedOnce = false
+        controller?.open()
+        expect(controller?.window?.frame == moved, "saved frame survives a reopen (\(String(describing: controller?.window?.frame)))")
+        closeAndSettle()
+        expect(controller?.presence.policy == .accessory, "ends menu-bar-only")
+
+        print(ok ? "window presence: open/reopen/close cycles, chrome and frame restore OK" : "window presence: FAILED")
+        return ok
+    }
+
     /// Offscreen layout checks for Recent sessions rows, at the default,
     /// minimum and wide widths; prints each failure.
     /// - Hovering a row never moves or re-wraps its text.
@@ -192,11 +324,12 @@ enum InsightsSnapshot {
             hosting.layoutSubtreeIfNeeded()
         }
         var checked = 0
-        for width: CGFloat in [660, 520, 1000] {
+        // The last pass is History's header-less card at the default width.
+        for (width, showsHeader): (CGFloat, Bool) in [(660, true), (520, true), (1000, true), (660, false)] {
             model.previewHover = nil
             model.expandedSession = nil
             let frames = Frames()
-            let view = RecentSessionsCard(model: model, width: width, shown: rows.count)
+            let view = RecentSessionsCard(model: model, width: width, shown: rows.count, showsHeader: showsHeader)
                 .frame(width: width)
                 .onPreferenceChange(RowTextFrameKey.self) { frames.text = $0 }
                 .onPreferenceChange(CopySlotFrameKey.self) { frames.slot = $0 }
@@ -245,13 +378,17 @@ enum InsightsSnapshot {
         RunLoop.main.run(until: Date().addingTimeInterval(0.3))
     }
 
-    static func render<V: View>(_ view: V, size: CGSize, appearance: NSAppearance.Name, to url: URL) {
+    static func render<V: View>(_ view: V, size: CGSize, appearance: NSAppearance.Name, to url: URL, hiddenTitleBar: Bool = false) {
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
-            styleMask: [.titled, .closable, .resizable],
+            styleMask: hiddenTitleBar ? [.titled, .closable, .resizable, .fullSizeContentView] : [.titled, .closable, .resizable],
             backing: .buffered,
             defer: false
         )
+        if hiddenTitleBar {
+            window.titleVisibility = .hidden
+            window.titlebarAppearsTransparent = true
+        }
         window.appearance = NSAppearance(named: appearance)
         let host = NSHostingView(rootView: view.frame(width: size.width, height: size.height))
         host.frame = NSRect(origin: .zero, size: size)
@@ -368,8 +505,8 @@ private struct SnapshotChrome: View {
 
     var body: some View {
         NavigationSplitView(columnVisibility: .constant(.all)) {
-            List(selection: .constant(SettingsSection.insights as SettingsSection?)) {
-                ForEach(SettingsSection.Group.allCases) { group in
+            List(selection: .constant(VoxSection.insights as VoxSection?)) {
+                ForEach(VoxSection.Group.allCases) { group in
                     Section(group.title) {
                         ForEach(group.sections) { section in
                             Label(section.title, systemImage: section.systemImage).tag(section)
@@ -383,6 +520,47 @@ private struct SnapshotChrome: View {
             InsightsPane(model: model)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
+    }
+}
+
+/// The Vox window for offscreen renders: the real detail pane, beside a
+/// plain stand-in for the sidebar. The real sidebar is a system list whose
+/// glass (macOS 26+) never draws offscreen; this one only shows where it is.
+struct WindowStandIn: View {
+    @ObservedObject var state: AppState
+    let section: VoxSection
+
+    var body: some View {
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(VoxSection.Group.allCases) { group in
+                    Text(group.title)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.leading, 10)
+                        .padding(.top, 10)
+                        .padding(.bottom, 2)
+                    ForEach(group.sections) { item in
+                        let selected = item == section
+                        SidebarRow(section: item)
+                            .foregroundStyle(selected ? Color.white : Color.primary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(selected ? VoxTheme.accent : .clear))
+                    }
+                }
+                Spacer()
+            }
+            .padding(.top, 40)
+            .padding(.horizontal, 10)
+            .frame(width: 200)
+            .frame(maxHeight: .infinity)
+            .background(Color.primary.opacity(0.04))
+            Divider()
+            VoxWindowView.pane(for: section, state: state, show: { _ in })
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .tint(VoxTheme.accent)
     }
 }
 

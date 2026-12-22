@@ -93,5 +93,11 @@ final class LLMGlossaryTests: XCTestCase {
         try ConfigKeys.set("vocab.send_seeded_to_remote_llm", to: "true", in: &config)
         XCTAssertTrue(config.sendsSeededVocabToRemoteLLM)
         XCTAssertEqual(try ConfigKeys.get("vocab.send_seeded_to_remote_llm", from: config), "true")
+
+        // And it survives the trip through config.json.
+        let data = try VoxJSON.encoder().encode(config)
+        XCTAssertTrue(String(decoding: data, as: UTF8.self).contains("\"send_seeded_vocab_to_remote_llm\":true"))
+        let decoded = try VoxJSON.decoder().decode(VoxConfig.self, from: data)
+        XCTAssertTrue(decoded.sendsSeededVocabToRemoteLLM)
     }
 }

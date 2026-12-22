@@ -23,9 +23,13 @@
 	<!-- Lets the updater distinguish older apps that exit during dictation. -->
 	<key>VoxWaitsForDictationOnQuit</key>
 	<true/>
-	<!-- Menu bar only: no Dock icon, no app switcher entry. -->
+	<!-- Menu bar only at launch: no Dock icon, no app switcher entry. The
+	     Vox window switches the app to a regular one while it is open. -->
 	<key>LSUIElement</key>
 	<true/>
+	<!-- Vox's soft indigo, from Assets.car (scripts/bundle-app.sh). -->
+	<key>NSAccentColorName</key>
+	<string>AccentColor</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Vox records audio so it can transcribe your speech locally on this Mac.</string>
 	<key>NSHighResolutionCapable</key>

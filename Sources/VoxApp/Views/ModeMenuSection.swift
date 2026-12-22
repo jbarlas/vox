@@ -6,7 +6,7 @@ import VoxKit
 /// It shows the mode the next dictation will use in the last app you were
 /// in (`app`). Picking a different one applies to the next dictation only,
 /// hotkey or Start; "Always use … in <app>" makes it that app's rule in one
-/// click. The default mode is set in Settings → Modes or App modes.
+/// click. The default mode is set in the Modes or App modes pane.
 ///
 /// Plain inputs (no `AppState`) so offscreen renders can show it.
 struct ModeMenuSection: View {

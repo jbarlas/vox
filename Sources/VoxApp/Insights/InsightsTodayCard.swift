@@ -4,7 +4,6 @@ import VoxKit
 /// The popover's compact "Today" glance. Takes only an `InsightsModel`.
 struct InsightsTodayCard: View {
     @ObservedObject var model: InsightsModel
-    let openInsights: () -> Void
 
     private var report: InsightsReport { model.todayReport }
 
@@ -30,13 +29,9 @@ struct InsightsTodayCard: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
-            Button("Open Insights…", action: openInsights)
-                .buttonStyle(.link)
-                .font(.callout)
         }
-        .padding(10)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .controlBackgroundColor)))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.secondary.opacity(0.2)))
+        .padding(12)
+        .voxInset()
     }
 
     private func metric(_ value: String, _ label: String) -> some View {
@@ -50,13 +45,18 @@ struct InsightsTodayCard: View {
     private var weekBars: some View {
         let days = Array(report.daily.suffix(7))
         let maxWords = max(1, days.map(\.words).max() ?? 1)
-        return HStack(alignment: .bottom, spacing: 3) {
+        return HStack(alignment: .bottom, spacing: 2) {
             ForEach(Array(days.enumerated()), id: \.element.id) { index, day in
                 VStack(spacing: 2) {
                     RoundedRectangle(cornerRadius: 2)
-                        .fill(index == days.count - 1 ? Color.accentColor : Color.accentColor.opacity(0.35))
+                        .fill(index == days.count - 1 ? VoxTheme.accent : VoxTheme.accent.opacity(0.35))
                         .frame(width: 8, height: max(2, 30 * CGFloat(day.words) / CGFloat(maxWords)))
-                    Text(Self.weekdayInitial(day.date)).font(.system(size: 8)).foregroundStyle(.secondary)
+                        .frame(width: 10)
+                    Text(Self.weekdayInitial(day.date))
+                        .font(.system(size: 8))
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                        .frame(width: 10)
                 }
             }
         }

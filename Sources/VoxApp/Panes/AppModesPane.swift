@@ -3,10 +3,9 @@ import SwiftUI
 import UniformTypeIdentifiers
 import VoxKit
 
-/// Settings → App modes: which mode Vox uses in each app.
+/// The Vox window's App modes pane: which mode Vox uses in each app.
 ///
-/// Self-contained on purpose (plain inputs, no `AppState`), so the window
-/// redesign can host it in its own pane and the offscreen renders can feed
+/// Self-contained on purpose (plain inputs, no `AppState`), so the offscreen renders can feed
 /// it synthetic data. The rules live in `VoxConfig.appModes`; resolution is
 /// `ModeResolution` in VoxKit.
 struct AppModesPane: View {
@@ -22,36 +21,31 @@ struct AppModesPane: View {
     @State private var error: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Vox picks the mode from the app in front when you start dictating. Picking a mode in the menu bar overrides it for one dictation.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+        VoxPane(
+            title: "App modes",
+            subtitle: "Vox picks the mode from the app in front when you start dictating. Picking a mode in the menu bar overrides it for one dictation.",
+            trailing: { addMenu }
+        ) {
             VStack(spacing: 0) {
                 HStack {
                     Text("App"); Spacer(); Text("Mode").padding(.trailing, 30)
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
                 ForEach(config.appModeRules) { rule in
-                    Divider()
+                    Divider().padding(.horizontal, 14)
                     ruleRow(rule)
                 }
-                Divider()
+                Divider().padding(.horizontal, 14)
                 defaultRow
             }
-            .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.04)))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.primary.opacity(0.08)))
-            HStack {
-                addMenu
-                Spacer()
-            }
+            .padding(.vertical, 4)
+            .voxCard()
             if let error {
                 Text(error).font(.caption).foregroundStyle(.orange)
             }
-            Spacer(minLength: 0)
         }
         .onAppear { usage = loadUsage() }
     }
@@ -97,8 +91,8 @@ struct AppModesPane: View {
             .help("Remove: \(rule.appName ?? "this app") uses the default mode again")
             .accessibilityLabel("Remove \(rule.appName ?? rule.bundleId)")
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 7)
     }
 
     private var defaultRow: some View {
@@ -119,8 +113,8 @@ struct AppModesPane: View {
             .fixedSize()
             Image(systemName: "minus.circle").hidden()
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 7)
     }
 
     // MARK: Add app
@@ -158,7 +152,10 @@ struct AppModesPane: View {
         } label: {
             Label("Add app", systemImage: "plus")
         }
+        .menuIndicator(.hidden)
+        .voxProminentButton()
         .fixedSize()
+        .help("Pick the mode Vox uses in another app")
     }
 
     /// A new rule starts on the default mode, so adding changes nothing
