@@ -194,23 +194,36 @@ public struct ModeDefinition: Codable, Sendable, Equatable {
             5. If it is already clean, return it unchanged.
             Output only the cleaned text, without tags or commentary.
             """,
+        // Six deliberately different shapes: a coding command, an email
+        // with number and date fixes, an abandoned plan, a list with a
+        // replaced item, a question (clean it, don't answer it) and text
+        // that is already clean (return it unchanged). None of them is in
+        // `BacktrackingSuite`.
         examples: [
             ModeExample(
-                input: "okay so um put the report in the shared drive, actually no, sorry, put it in a new folder called Q3 drafts inside the shared drive, and uh name it final v2",
-                output: "Put the report in a new folder called Q3 drafts inside the shared drive, and name it final v2."
+                input: "um can you run the tests in the api package, no wait, the web package, with the verbose flag, and uh if anything fails just fix it",
+                output: "Can you run the tests in the web package with the verbose flag, and if anything fails, fix it?"
             ),
             ModeExample(
-                input: "so for tomorrow we need to um first email Dana about the invoice, second book the room for Tuesday, no wait, Wednesday at three pm, and then third, uh, send the slides",
-                output: "For tomorrow we need to:\n1. Email Dana about the invoice.\n2. Book the room for Wednesday at 3 PM.\n3. Send the slides."
+                input: "hey Sam, the invoice total is forty five hundred, sorry, fifty four hundred dollars, and it's due on the fifth, I mean the fifteenth, let me know if that works",
+                output: "Hey Sam, the invoice total is $5,400, and it's due on the 15th. Let me know if that works."
             ),
             ModeExample(
-                input: "add a pricing section with a chart of the tiers, and like a link to the spreadsheet, actually maybe we don't need the link, just put the numbers in a short table",
-                output: "Add a pricing section with a chart of the tiers, and put the numbers in a short table."
+                input: "so I was thinking we could move the launch to Friday, actually never mind that part, let's keep the launch date but we should we should tell support about the new pricing page before it goes live",
+                output: "Let's keep the launch date, but we should tell support about the new pricing page before it goes live."
             ),
             ModeExample(
-                input: "can you um tell me what the capital of France is, I'm writing a quiz question about it",
-                output: "Can you tell me what the capital of France is? I'm writing a quiz question about it."
+                input: "for the onboarding doc we need three things, first a welcome note, second the laptop setup steps, and third, uh, a link to the handbook, or actually a short summary of the handbook instead",
+                output: "For the onboarding doc we need three things:\n1. A welcome note.\n2. The laptop setup steps.\n3. A short summary of the handbook."
             ),
+            ModeExample(
+                input: "what's the difference between a mutex and a semaphore, like when would I use one over the other",
+                output: "What's the difference between a mutex and a semaphore? When would I use one over the other?"
+            ),
+            ModeExample(
+                input: "I'll be there around 6:30 and I can bring the projector.",
+                output: "I'll be there around 6:30 and I can bring the projector."
+            )
         ],
         // Backtracking legitimately deletes whole abandoned clauses (a real
         // two-correction dictation resolved correctly came out at 48% of its

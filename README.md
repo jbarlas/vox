@@ -410,6 +410,22 @@ word ratio, and guard flags. The report goes under
 `~/Library/Application Support/Vox/evals/`. It only runs against a localhost
 endpoint, because requests and reports contain your real transcripts.
 
+To check self-correction handling without your history, run the built-in
+synthetic backtracking suite:
+
+```bash
+vox modes eval --mode smooth --suite backtracking --models phi4-mini:3.8b-q4_K_M,gemma4:26b
+vox modes eval --suite backtracking --category numbers,multiple
+```
+
+It has 40 invented dictations: coding commands, messages, numbers and dates,
+abandoned ideas, lists with a replaced item, questions, several corrections in
+one, and some with nothing to correct (wording such as "X is one option, or maybe
+Y" must survive). Each output is scored **correction resolved** (no abandoned
+phrase left in) and **content kept** (every phrase that must survive is still
+there). The report shows totals per model and a per-category table. None of the
+suite's cases are the Smooth mode's own few-shot examples.
+
 ```bash
 vox modes add bullets --prompt "Rewrite the given transcript as terse bullet points. Output only the bullets, no tags or commentary."
 vox modes test bullets "so we should probably ship the fix today and tell support"
