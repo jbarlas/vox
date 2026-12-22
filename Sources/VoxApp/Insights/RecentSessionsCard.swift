@@ -93,6 +93,8 @@ private struct RecentSessionRow: View {
         Group {
             if expanded { expandedBody } else { collapsedBody }
         }
+        .modifier(RowKeys(expanded: expanded, toggle: toggle))
+        .accessibilityAction(named: expanded ? "Collapse" : "Expand") { toggle() }
         .onAppear {
             if let preview = model.previewTab, expanded { tab = preview } else if expanded, matchesOnlyOriginal { tab = .original }
         }
@@ -120,13 +122,7 @@ private struct RecentSessionRow: View {
             })
             // A fixed slot, empty until hover, so hovering never re-wraps
             // the text (checked by --check-hover-layout).
-            Color.clear
-                .frame(width: CopyIconButton.size, height: CopyIconButton.size)
-                .overlay {
-                    if hovered, let text = item.text {
-                        CopyIconButton(copied: copied) { copy(text.pasted) }
-                    }
-                }
+            copySlot(visible: hovered)
         }
         .padding(.vertical, 7)
         .padding(.horizontal, 8)
@@ -172,14 +168,20 @@ private struct RecentSessionRow: View {
 
     // MARK: Expanded
 
+    /// Expanded, the row keeps the collapsed row's insets, so Copy sits in
+    /// exactly the slot the hover Copy uses (checked by
+    /// --check-hover-layout). Clicking the header, the summary line or the
+    /// row's background collapses it again. The toggle is never on an
+    /// ancestor of the selectable text, so selecting text can't collapse
+    /// the row, and the switch, Copy and Move to category… take their own
+    /// clicks before the header's or footer's tap.
     private var expandedBody: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                SessionMeta(item: item)
-                Spacer(minLength: 8)
-                Button { toggle() } label: { Image(systemName: "chevron.up") }
-                    .buttonStyle(.borderless)
-                    .help("Collapse")
+            HStack(alignment: .center, spacing: 10) {
+                SessionMeta(item: item).frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onTapGesture { toggle() }
+                copySlot(visible: true)
             }
             if let text = item.text {
                 textBlock(text)
@@ -187,9 +189,12 @@ private struct RecentSessionRow: View {
                 notKept
             }
             HStack(spacing: 8) {
-                if let summary = item.analysis?.summary {
-                    Text(summary).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                }
+                // The summary and topic toggle the row; the menu takes its
+                // own clicks.
+                HStack(spacing: 8) {
+                    if let summary = item.analysis?.summary {
+                        Text(summary).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    }
                 if let topic = item.analysis?.topic, !topic.isEmpty {
                     Text(topic)
                         .font(.caption)
@@ -199,8 +204,11 @@ private struct RecentSessionRow: View {
                         .padding(.vertical, 1)
                         .overlay(Capsule().strokeBorder(.secondary.opacity(0.4)))
                         .fixedSize()
+                    }
+                    Spacer(minLength: 8)
                 }
-                Spacer(minLength: 8)
+                .contentShape(Rectangle())
+                .onTapGesture { toggle() }
                 if item.analysis?.status == .analyzed {
                     Menu {
                         ForEach(model.settings.categoryList, id: \.self) { name in
@@ -219,20 +227,51 @@ private struct RecentSessionRow: View {
                 }
             }
         }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.05)))
+        .padding(.top, 7)
+        .padding(.bottom, 12)
+        .padding(.horizontal, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.06))
+                // Only where nothing in front takes the click: the margins
+                // and the gaps between parts.
+                .onTapGesture { toggle() }
+        )
         .overlay(alignment: .leading) {
             RoundedRectangle(cornerRadius: 2)
                 .fill(InsightsCategoryColor.color(item.category))
                 .frame(width: 3)
                 .padding(.vertical, 10)
+                .offset(x: -1)
         }
         .padding(.horizontal, -8)
-        .padding(.vertical, 4)
+        .padding(.bottom, 4)
+    }
+
+    /// The tab whose text Copy takes.
+    private func shownTab(_ text: InsightsSessionText) -> InsightsSessionText.Tab {
+        text.showsSwitch ? tab : .pasted
+    }
+
+    /// The trailing Copy slot shared by both states: always reserved, the
+    /// button shown on hover (collapsed) or always (expanded).
+    private func copySlot(visible: Bool) -> some View {
+        Color.clear
+            .frame(width: CopyIconButton.size, height: CopyIconButton.size)
+            .overlay {
+                if visible, let text = item.text {
+                    let shown = expanded ? shownTab(text) : .pasted
+                    CopyIconButton(copied: copied, label: shown == .original ? "Copy original transcript" : "Copy") {
+                        copy(text.text(for: shown))
+                    }
+                }
+            }
+            .background(GeometryReader { proxy in
+                Color.clear.preference(key: CopySlotFrameKey.self, value: [item.id: proxy.frame(in: .named(RowTextFrameKey.space))])
+            })
     }
 
     private func textBlock(_ text: InsightsSessionText) -> some View {
-        let shown: InsightsSessionText.Tab = text.showsSwitch ? tab : .pasted
+        let shown = shownTab(text)
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 if text.showsSwitch {
@@ -250,10 +289,7 @@ private struct RecentSessionRow: View {
                         .foregroundStyle(.tertiary)
                         .textCase(.uppercase)
                 }
-                Spacer(minLength: 8)
-                CopyButton(copied: copied, title: shown == .original ? "Copy original" : "Copy") {
-                    copy(text.text(for: shown))
-                }
+                Spacer(minLength: 0)
             }
             Text(InsightsHighlight.attributed(text.text(for: shown), query: query))
                 .foregroundStyle(shown == .original ? .secondary : .primary)
@@ -275,7 +311,7 @@ private struct RecentSessionRow: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else if shown == .original {
-                Text("What whisper heard, before the \(InsightsFormat.modeName(item.row.mode ?? "selected")) mode cleaned it up.")
+                Text("What Vox heard, before the \(InsightsFormat.modeName(item.row.mode ?? "selected")) mode cleaned it up.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -378,6 +414,7 @@ private struct SessionMeta: View {
 private struct CopyIconButton: View {
     static let size: CGFloat = 24
     let copied: Bool
+    var label = "Copy"
     let action: () -> Void
 
     var body: some View {
@@ -390,22 +427,43 @@ private struct CopyIconButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(copied ? "Copied" : "Copy")
+        .accessibilityLabel(copied ? "Copied" : label)
     }
 }
 
-private struct CopyButton: View {
-    let copied: Bool
-    var title = "Copy"
-    let action: () -> Void
+/// Where each row's Copy slot sits, collapsed or expanded, so the offscreen
+/// check can prove Copy doesn't move when a row expands.
+struct CopySlotFrameKey: PreferenceKey {
+    static let defaultValue: [UUID: CGRect] = [:]
+    static func reduce(value: inout [UUID: CGRect], nextValue: () -> [UUID: CGRect]) {
+        value.merge(nextValue()) { $1 }
+    }
+}
 
-    var body: some View {
-        Button(action: action) {
-            Label(copied ? "Copied" : title, systemImage: copied ? "checkmark" : "doc.on.doc")
+/// Return or Space toggles the focused row; Escape collapses it.
+private struct RowKeys: ViewModifier {
+    let expanded: Bool
+    let toggle: () -> Void
+
+    func body(content: Content) -> some View {
+        if #available(macOS 14.0, *) {
+            content
+                .focusable()
+                .focusEffectDisabled()
+                .onKeyPress(keys: [.return, .space]) { _ in
+                    toggle()
+                    return .handled
+                }
+                .onKeyPress(.escape) {
+                    guard expanded else { return .ignored }
+                    toggle()
+                    return .handled
+                }
+        } else {
+            content
+                .focusable()
+                .onExitCommand { if expanded { toggle() } }
         }
-        .buttonStyle(.borderedProminent)
-        .controlSize(.small)
-        .fixedSize()
     }
 }
 

@@ -109,10 +109,10 @@ enum InsightsSnapshot {
     /// default and minimum window and a wide one, in each of its states.
     private static func renderRecentSessions(paths: VoxPaths, config: VoxConfig, to output: URL) {
         let widths: [(String, CGFloat)] = [("default", 660), ("minimum", 520), ("wide", 1000)]
-        enum State: String, CaseIterable { case rest, hover, expanded, original, raw, failed, notKept = "not-kept", search, searchOriginal = "search-original" }
+        enum State: String, CaseIterable { case rest, hover, hoverExpanded = "hover-expanded", expanded, original, raw, failed, notKept = "not-kept", search, searchOriginal = "search-original" }
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             for state in State.allCases {
-                for (sizeName, width) in widths where state == .hover || state == .rest || sizeName == "default" {
+                for (sizeName, width) in widths where state == .hover || state == .rest || state == .hoverExpanded || sizeName == "default" {
                     let model = InsightsModel(paths: paths, loadConfig: { config }, saveConfig: { _ in nil }, isDictating: { false })
                     model.range = .month
                     model.refresh()
@@ -121,6 +121,9 @@ enum InsightsSnapshot {
                     switch state {
                     case .rest:
                         break
+                    case .hoverExpanded:
+                        // The row the hover render hovers, expanded: Copy stays put.
+                        model.expandedSession = items.dropFirst().first { $0.text != nil }?.id
                     case .hover:
                         model.previewHover = items.dropFirst().first { $0.text != nil }?.id
                     case .expanded, .original:
@@ -145,7 +148,7 @@ enum InsightsSnapshot {
                         RunLoop.main.run(until: Date().addingTimeInterval(0.6))
                         waitUntil(timeout: 5) { model.recent.allSatisfy { $0.text?.contains("branch") ?? true } }
                     }
-                    let name = "recent-\(state.rawValue)\(state == .hover || state == .rest ? "-\(sizeName)" : "")-\(appearance == .darkAqua ? "dark" : "light").png"
+                    let name = "recent-\(state.rawValue)\(state == .hover || state == .rest || state == .hoverExpanded ? "-\(sizeName)" : "")-\(appearance == .darkAqua ? "dark" : "light").png"
                     // Enough rows to include the one shown expanded.
                     let target = model.expandedSession.flatMap { id in model.recent.firstIndex { $0.id == id } } ?? 0
                     let view = RecentSessionsCard(model: model, width: width, shown: max(7, target + 3))
@@ -161,47 +164,61 @@ enum InsightsSnapshot {
         }
     }
 
-    /// Lays Recent sessions out with each of its first rows hovered in turn
-    /// and checks that the row's text frame is exactly what it is unhovered,
-    /// at the default, minimum and wide widths. Prints each mismatch.
+    /// Offscreen layout checks for Recent sessions rows, at the default,
+    /// minimum and wide widths; prints each failure.
+    /// - Hovering a row never moves or re-wraps its text.
+    /// - Copy sits in the same slot collapsed-and-hovered as expanded.
     private static func checkHoverLayout(paths: VoxPaths, config: VoxConfig) -> Bool {
-        final class Frames { var value: [UUID: CGRect] = [:] }
+        final class Frames {
+            var text: [UUID: CGRect] = [:]
+            var slot: [UUID: CGRect] = [:]
+        }
         let model = InsightsModel(paths: paths, loadConfig: { config }, saveConfig: { _ in nil }, isDictating: { false })
         model.range = .month
         model.refresh()
         waitUntil(timeout: 5) { model.recent.contains { $0.text != nil } }
         let rows = Array(model.recent.prefix(10))
-        func layout(width: CGFloat, hover: UUID?) -> [UUID: CGRect] {
-            model.previewHover = hover
+        var ok = true
+        func fail(_ message: String) { ok = false; print(message) }
+        func settle(_ hosting: NSView) {
+            hosting.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+            hosting.layoutSubtreeIfNeeded()
+        }
+        var checked = 0
+        for width: CGFloat in [660, 520, 1000] {
+            model.previewHover = nil
+            model.expandedSession = nil
             let frames = Frames()
             let view = RecentSessionsCard(model: model, width: width, shown: rows.count)
                 .frame(width: width)
-                .onPreferenceChange(RowTextFrameKey.self) { frames.value = $0 }
-            let host = NSHostingView(rootView: view)
-            host.frame = NSRect(x: 0, y: 0, width: width, height: 2000)
-            host.layoutSubtreeIfNeeded()
-            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
-            host.layoutSubtreeIfNeeded()
-            return frames.value
-        }
-        var ok = true
-        var checked = 0
-        for width: CGFloat in [660, 520, 1000] {
-            let rest = layout(width: width, hover: nil)
+                .onPreferenceChange(RowTextFrameKey.self) { frames.text = $0 }
+                .onPreferenceChange(CopySlotFrameKey.self) { frames.slot = $0 }
+            let hosting = NSHostingView(rootView: view)
+            hosting.frame = NSRect(x: 0, y: 0, width: width, height: 2400)
+            settle(hosting)
+            let rest = frames.text
             for row in rows {
-                let hovered = layout(width: width, hover: row.id)
-                guard let before = rest[row.id], let after = hovered[row.id] else {
-                    print("width \(Int(width)): no frame for a row"); ok = false; continue
+                model.previewHover = row.id
+                settle(hosting)
+                let hoverSlot = frames.slot[row.id]
+                if rest[row.id] == nil || frames.text[row.id] != rest[row.id] {
+                    fail("width \(Int(width)): hover moved row text \(String(describing: rest[row.id])) -> \(String(describing: frames.text[row.id]))")
                 }
+                model.previewHover = nil
+                model.expandedSession = row.id
+                settle(hosting)
+                if row.text != nil, hoverSlot == nil || frames.slot[row.id] != hoverSlot {
+                    fail("width \(Int(width)): Copy moved when expanding, \(String(describing: hoverSlot)) -> \(String(describing: frames.slot[row.id]))")
+                }
+                model.expandedSession = nil
+                settle(hosting)
                 checked += 1
-                if before != after {
-                    ok = false
-                    print("width \(Int(width)): hover moved row text \(before) -> \(after)")
-                }
             }
         }
-        model.previewHover = nil
-        print(ok ? "hover layout: \(checked) rows, text frame identical hovered and not" : "hover layout: FAILED")
+        print(ok
+            ? "row checks: \(checked) rows: text frame identical hovered and not; Copy identical hovered and expanded"
+            : "row checks: FAILED")
         return ok
     }
 

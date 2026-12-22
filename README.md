@@ -199,7 +199,7 @@ still in history.
 history on this Mac, grouped by day. Each row leads with the text that was
 pasted or copied, then the time, app, mode and category. Hover a row for
 **Copy**; click it to expand the full text. When a mode changed the text, a
-**Pasted text | Original transcript** switch shows whisper's raw transcript,
+**Pasted text | Original transcript** switch shows what Vox heard before the mode,
 each with its own Copy. If the mode failed, the row says so and that the
 original was delivered. Search covers both texts as well as summaries, apps and
 categories; a match only in the original shows an excerpt of it, and the row
