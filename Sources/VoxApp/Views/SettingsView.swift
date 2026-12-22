@@ -791,11 +791,12 @@ private struct LLMSettings: View {
     @State private var model = ""
     @State private var apiKeyEnvVar = ""
     @State private var error: String?
-    /// What `GET {baseURL}/models` returned for a local endpoint; `nil` while
-    /// unqueried, hosted, or after a failed probe (see `modelListError`).
-    @State private var installedModels: [String]?
-    @State private var modelListError: String?
-    @State private var isLoadingModels = false
+    /// What `GET {baseURL}/models` returned for the local endpoint being
+    /// edited; only the latest probe's answer is applied.
+    @State private var modelList = ModelListState()
+    private var installedModels: [String]? { modelList.installed }
+    private var modelListError: String? { modelList.error }
+    private var isLoadingModels: Bool { modelList.isLoading }
 
     /// Tag for "none of the presets" — an endpoint the catalog doesn't know.
     private static let customProvider = ""
@@ -927,21 +928,19 @@ private struct LLMSettings: View {
     private func refreshModelList() async {
         let config = edited()
         guard ModelListClient.shouldQuery(config) else {
-            installedModels = nil
-            modelListError = nil
+            modelList.reset()
             return
         }
-        isLoadingModels = true
-        defer { isLoadingModels = false }
+        // Refresh runs in an unstructured task that isn't cancelled when the
+        // endpoint changes, so results are matched to the request that asked.
+        let request = modelList.begin(endpoint: config.modelsURL?.absoluteString ?? config.baseURL)
         do {
             let models = try await ModelListClient(config: config).listModels()
-            guard !Task.isCancelled else { return }
-            installedModels = models
-            modelListError = nil
+            guard !Task.isCancelled else { return modelList.abandon(request) }
+            modelList.finish(request, models: models)
         } catch {
-            guard !Task.isCancelled else { return }
-            installedModels = nil
-            modelListError = (error as? VoxError)?.message ?? error.localizedDescription
+            guard !Task.isCancelled else { return modelList.abandon(request) }
+            modelList.finish(request, error: (error as? VoxError)?.message ?? error.localizedDescription)
         }
     }
 

@@ -135,3 +135,74 @@ extension LLMConfig {
         URL(string: baseURL.hasSuffix("/") ? baseURL + "models" : baseURL + "/models")
     }
 }
+
+/// Settings' model list for the endpoint being edited, safe against
+/// responses that arrive out of order. Each probe (the automatic one when the
+/// endpoint changes, or Refresh) takes a `Request`; only the latest request's
+/// result is applied, so a slow answer from endpoint A can't label A's
+/// models as installed on B, or erase B's list with A's failure. Switching
+/// endpoint clears the list at once.
+public struct ModelListState: Sendable, Equatable {
+    /// What the current endpoint reported; nil while unqueried, hosted, or
+    /// after a failed probe (see `error`).
+    public private(set) var installed: [String]?
+    public private(set) var error: String?
+    public private(set) var isLoading = false
+    /// The endpoint the list describes (its `/models` URL).
+    public private(set) var endpoint: String?
+    private var generation = 0
+
+    public struct Request: Sendable, Equatable {
+        let generation: Int
+        public let endpoint: String
+    }
+
+    public init() {}
+
+    /// Starts a probe of `endpoint`, superseding any earlier one.
+    public mutating func begin(endpoint: String) -> Request {
+        generation += 1
+        if endpoint != self.endpoint {
+            installed = nil
+            error = nil
+            self.endpoint = endpoint
+        }
+        isLoading = true
+        return Request(generation: generation, endpoint: endpoint)
+    }
+
+    /// No list to show (a hosted endpoint): forgets the last one, and any
+    /// probe still in flight.
+    public mutating func reset() {
+        generation += 1
+        installed = nil
+        error = nil
+        isLoading = false
+        endpoint = nil
+    }
+
+    /// Applies a probe's models if it is still the latest; returns whether it was.
+    @discardableResult
+    public mutating func finish(_ request: Request, models: [String]) -> Bool {
+        guard request.generation == generation else { return false }
+        installed = models
+        error = nil
+        isLoading = false
+        return true
+    }
+
+    /// Applies a probe's failure if it is still the latest; returns whether it was.
+    @discardableResult
+    public mutating func finish(_ request: Request, error message: String) -> Bool {
+        guard request.generation == generation else { return false }
+        installed = nil
+        error = message
+        isLoading = false
+        return true
+    }
+
+    /// A probe that was cancelled: stops the spinner if nothing newer started.
+    public mutating func abandon(_ request: Request) {
+        if request.generation == generation { isLoading = false }
+    }
+}

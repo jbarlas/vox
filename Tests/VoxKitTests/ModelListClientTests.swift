@@ -197,3 +197,62 @@ final class ModelListClientTests: XCTestCase {
         }
     }
 }
+
+/// Settings' model list: a slow answer for an earlier endpoint or request
+/// never overwrites the latest one.
+final class ModelListStateTests: XCTestCase {
+    private let a = "http://127.0.0.1:11434/v1/models"
+    private let b = "http://localhost:4000/v1/models"
+
+    func testResponsesInReverseOrderKeepTheLatestEndpoint() {
+        var state = ModelListState()
+        let slowA = state.begin(endpoint: a)  // Refresh on A, slow
+        let fastB = state.begin(endpoint: b)  // switched to B; its probe answers first
+        XCTAssertTrue(state.finish(fastB, models: ["gemma4:26b"]))
+        XCTAssertFalse(state.finish(slowA, models: ["phi4-mini"]), "A's late answer is dropped")
+        XCTAssertEqual(state.installed, ["gemma4:26b"])
+        XCTAssertEqual(state.endpoint, b)
+        XCTAssertFalse(state.isLoading)
+
+        // A late failure from A can't erase B's list either.
+        XCTAssertFalse(state.finish(slowA, error: "Could not connect"))
+        XCTAssertEqual(state.installed, ["gemma4:26b"])
+        XCTAssertNil(state.error)
+    }
+
+    func testSwitchingEndpointClearsTheOldListAtOnce() {
+        var state = ModelListState()
+        state.finish(state.begin(endpoint: a), models: ["phi4-mini"])
+        _ = state.begin(endpoint: b)
+        XCTAssertNil(state.installed, "A's models are never shown as B's")
+        XCTAssertTrue(state.isLoading)
+    }
+
+    func testRefreshOnTheSameEndpointKeepsTheListUntilItAnswers() {
+        var state = ModelListState()
+        state.finish(state.begin(endpoint: a), models: ["phi4-mini"])
+        let first = state.begin(endpoint: a)
+        let second = state.begin(endpoint: a)
+        XCTAssertEqual(state.installed, ["phi4-mini"])
+        XCTAssertTrue(state.finish(second, error: "timed out"))
+        XCTAssertFalse(state.finish(first, models: ["stale"]))
+        XCTAssertNil(state.installed)
+        XCTAssertEqual(state.error, "timed out")
+    }
+
+    func testCancelAndResetStopTheSpinnerOnlyForTheLatest() {
+        var state = ModelListState()
+        let old = state.begin(endpoint: a)
+        let current = state.begin(endpoint: a)
+        state.abandon(old)
+        XCTAssertTrue(state.isLoading, "a newer probe is still running")
+        state.abandon(current)
+        XCTAssertFalse(state.isLoading)
+
+        let inFlight = state.begin(endpoint: a)
+        state.reset()  // switched to a hosted endpoint
+        XCTAssertFalse(state.finish(inFlight, models: ["phi4-mini"]))
+        XCTAssertNil(state.installed)
+        XCTAssertNil(state.endpoint)
+    }
+}
