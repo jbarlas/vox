@@ -275,6 +275,13 @@ struct RecordRunner {
             source: .cli,
             audio: keepsRecording ? pipeline.capturedAudio : nil
         )
+        if let backup = history?.lastSetAside {
+            // Once, when it happens: the new history works as usual.
+            Stderr.write(
+                "Session history couldn't be read, so Vox moved it to \(backup.path) and started a new one. "
+                    + "It still holds your earlier transcripts; delete it with Clear history or in Privacy & data."
+            )
+        }
         if !quiet {
             if let modeError = result.modeError {
                 // whisper.cpp already succeeded; only the mode step (an LLM

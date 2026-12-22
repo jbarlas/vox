@@ -137,6 +137,28 @@ final class RecordingsTests: XCTestCase {
         XCTAssertFalse(try store.commit(partialAt: partial, id: id, bundleID: nil, generation: store.generation()))
     }
 
+    /// Round 3 (adversarial M-A): a missing key with recordings kept shows
+    /// as its own state, never as "Off" (which deletes everywhere else).
+    func testAMissingKeyIsShownAsNotSetNotOff() throws {
+        var config = VoxConfig()
+        XCTAssertNil(config.output.keepRecordings)
+        XCTAssertEqual(try ConfigKeys.get("output.keep_recordings", from: config), "unset")
+        XCTAssertEqual(RecordingRetention.display(setting: nil, hasRecordings: true), .notSet)
+        XCTAssertEqual(RecordingRetention.display(setting: nil, hasRecordings: true).label, "Not set")
+        XCTAssertEqual(RecordingRetention.display(setting: nil, hasRecordings: false), .off, "a fresh install: nothing kept")
+        XCTAssertEqual(RecordingRetention.display(setting: .sevenDays, hasRecordings: true), .sevenDays)
+        XCTAssertFalse(RecordingRetention.notSet.isOn)
+        XCTAssertNil(RecordingRetention(argument: "not set"), "never written from the CLI")
+        try ConfigKeys.set("output.keep_recordings", to: "30d", in: &config)
+        try ConfigKeys.set("output.keep_recordings", to: "unset", in: &config)
+        XCTAssertNil(config.output.keepRecordings, "get's output feeds back into set")
+        // Picking Off from there is a real change: it is written and deletes.
+        try ConfigKeys.set("output.keep_recordings", to: "off", in: &config)
+        XCTAssertEqual(try ConfigKeys.get("output.keep_recordings", from: config), "off")
+        try addRecording(UUID())
+        XCTAssertEqual(store.sweep(retention: config.output.keepRecordings, sessions: [:]).expired, 1)
+    }
+
     /// Only an explicit "off" deletes, and `config set … off` writes it out.
     func testOffIsWrittenExplicitly() throws {
         var config = VoxConfig()
@@ -170,37 +192,62 @@ final class RecordingsTests: XCTestCase {
     }
 
     /// MEDIUM 3: a corrupt sessions.json is set aside, not overwritten by the
-    /// next dictation, and recordings stay until history is cleared.
-    func testACorruptHistoryProtectsRecordingsBeyondTheNextDictation() throws {
+    /// next dictation, and its recordings stay while the backup does.
+    /// Round 3: recording carries on normally against the new history.
+    func testACorruptHistoryIsSetAsideAndRecordingCarriesOn() throws {
         try editConfig { $0["keep_recordings"] = "forever" }
         let history = SessionHistory(paths: paths, limit: nil)
-        let items = [entry(), entry(), entry()]
-        for item in items {
+        let before = [entry(), entry(), entry()]
+        for item in before {
             try history.append(item)
             try addRecording(item.id)
         }
+        XCTAssertNil(history.lastSetAside)
         try Data("not json".utf8).write(to: paths.sessionsFile)
 
+        // The next dictation starts a fresh history and says so, once.
         let next = entry(text: "after the corruption")
         try history.append(next)
+        let backup = try XCTUnwrap(history.lastSetAside)
+        XCTAssertEqual(history.corruptBackups(), [backup])
+        XCTAssertEqual(try Data(contentsOf: backup), Data("not json".utf8), "the old history can still be recovered")
+        XCTAssertEqual(try permissions(backup), 0o600)
         XCTAssertEqual(try history.entries().map(\.id), [next.id])
-        let backups = history.corruptBackups()
-        XCTAssertEqual(backups.count, 1)
-        XCTAssertEqual(try Data(contentsOf: backups[0]), Data("not json".utf8), "the old history can still be recovered")
-        XCTAssertEqual(try permissions(backups[0]), 0o600)
 
-        // The sweep after that append (`vox record`'s own) and every later one.
-        XCTAssertNil(history.startDatesIfReadable())
+        // Its recording (and every later one) commits as usual.
+        try store.createDirectory()
+        var partial = store.partialURL(for: next.id)
+        try Self.syntheticWAV().write(to: partial)
+        XCTAssertTrue(try store.commit(partialAt: partial, id: next.id, bundleID: nil, generation: store.generation()))
+        let later = entry()
+        try history.append(later)
+        XCTAssertNil(history.lastSetAside, "set aside once, not on every append")
+        partial = store.partialURL(for: later.id)
+        try Self.syntheticWAV().write(to: partial)
+        XCTAssertTrue(try store.commit(partialAt: partial, id: later.id, bundleID: nil, generation: store.generation()))
+
+        // Recordings from before aren't orphans while the backup is there,
+        // through `vox record`'s own sweep and every later one.
+        XCTAssertNil(history.orphanReferenceIfSafe())
         XCTAssertEqual(try XCTUnwrap(store.sweepPerConfig()).result.total, 0)
+        XCTAssertEqual(store.ids(), Set(before.map(\.id) + [next.id, later.id]))
+
+        // Deleting the backup (Privacy & data, or "Delete all Insights
+        // data") lets them go as orphans; the new ones stay.
+        XCTAssertEqual(history.deleteCorruptBackups(), 1)
+        XCTAssertEqual(try XCTUnwrap(store.sweepPerConfig()).result.orphaned, 3)
+        XCTAssertEqual(store.ids(), [next.id, later.id])
+    }
+
+    func testClearingHistoryRemovesASetAsideBackup() throws {
+        let history = SessionHistory(paths: paths, limit: nil)
         try history.append(entry())
-        XCTAssertEqual(try XCTUnwrap(store.sweepPerConfig()).result.total, 0)
-        XCTAssertEqual(store.ids(), Set(items.map(\.id)))
-
-        // Clearing history removes the set-aside copy with everything else.
+        try Data("not json".utf8).write(to: paths.sessionsFile)
+        try history.append(entry())
+        XCTAssertEqual(history.corruptBackups().count, 1)
         try history.clear()
         XCTAssertTrue(history.corruptBackups().isEmpty)
-        XCTAssertTrue(store.ids().isEmpty)
-        XCTAssertEqual(history.startDatesIfReadable(), [:])
+        XCTAssertEqual(history.orphanReferenceIfSafe(), [:])
     }
 
     /// LOW 5: off removes partial writes at once, however new.

@@ -140,28 +140,34 @@ public final class Retranscriber: @unchecked Sendable {
         return (model, url)
     }
 
-    /// Stops the transcription in flight, if any, as soon as whisper.cpp
-    /// finishes its current step; it then throws `cancelled`.
-    public func cancel() {
-        (engine as? WhisperEngine)?.cancelInFlight()
-    }
-
     /// - Parameter unloadAfter: release the model when done (the app's
     ///   re-transcriptions: the picked model must not stay resident next to
     ///   the dictation model). Queued behind the run on the engine's own
     ///   queue, so it never blocks the caller.
-    public func transcribe(audioAt url: URL, model id: String, config: VoxConfig, unloadAfter: Bool = false) async throws -> String {
+    /// - Parameter cancel: this run's own token, made by the caller before
+    ///   the run starts, so a cancel is never lost: checked before decoding
+    ///   the file, before whisper.cpp starts, and at each of its steps.
+    public func transcribe(
+        audioAt url: URL, model id: String, config: VoxConfig,
+        unloadAfter: Bool = false, cancel token: WhisperEngine.CancelToken = WhisperEngine.CancelToken()
+    ) async throws -> String {
         defer { if unloadAfter { (engine as? WhisperEngine)?.unloadModelWhenIdle() } }
+        if token.isCancelled { throw VoxError(code: .cancelled, message: "Transcription was stopped") }
         let (_, modelPath) = try Self.installedModel(id, paths: paths)
         let audio = try AudioNormalizer.pcm(fromFileAt: url)
-        let result = try await engine.transcribe(
-            TranscriptionRequest(
-                audio: audio,
-                modelPath: modelPath,
-                language: config.language,
-                initialPrompt: VocabInjector.initialPrompt(vocabulary: config.vocabulary)
-            )
+        let request = TranscriptionRequest(
+            audio: audio,
+            modelPath: modelPath,
+            language: config.language,
+            initialPrompt: VocabInjector.initialPrompt(vocabulary: config.vocabulary)
         )
+        let result: TranscriptionResult
+        if let whisper = engine as? WhisperEngine {
+            result = try await whisper.transcribe(request, cancel: token)
+        } else {
+            if token.isCancelled { throw VoxError(code: .cancelled, message: "Transcription was stopped") }
+            result = try await engine.transcribe(request)
+        }
         return result.text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }

@@ -28,6 +28,7 @@ struct PrivacyPane: View {
     @State private var confirmingClearHistory = false
     @State private var confirmingDeleteRecordings = false
     @State private var confirmingRecordingsOff = false
+    @State private var confirmingDeleteBackups = false
 
     private var settings: InsightsConfig { model.settings }
 
@@ -55,7 +56,7 @@ struct PrivacyPane: View {
         ) {
             Button("Delete Insights data", role: .destructive) { model.deleteAll() }
         } message: {
-            Text("Removes insights.jsonl and insights-analysis.jsonl (stats, categories, topics and summaries). Session history is not touched; clear it under Session history.")
+            Text("Removes insights.jsonl and insights-analysis.jsonl (stats, categories, topics and summaries), and any session history Vox set aside because it couldn't be read. Current session history is not touched; clear it under Session history.")
         }
         .confirmationDialog(
             "Also delete existing Insights data for \(forgetCandidate?.name ?? forgetCandidate?.bundleID ?? "this app")?",
@@ -70,7 +71,12 @@ struct PrivacyPane: View {
         .confirmationDialog("Clear session history?", isPresented: $confirmingClearHistory) {
             Button("Clear history", role: .destructive) { state.clearHistory() }
         } message: {
-            Text("Removes every transcript from sessions.json, and the audio of any kept recordings. History then shows \"Text not kept\" for those sessions; their stats stay.")
+            Text("Removes every transcript from sessions.json and from any history Vox set aside, and the audio of any kept recordings. History then shows \"Text not kept\" for those sessions; their stats stay.")
+        }
+        .confirmationDialog("Delete the set-aside session history?", isPresented: $confirmingDeleteBackups) {
+            Button("Delete", role: .destructive) { model.deleteHistoryBackups() }
+        } message: {
+            Text("Removes the history file Vox couldn't read, with the transcripts it holds. The current history is not touched. Recordings that belonged to it are then deleted at the next cleanup.")
         }
         .confirmationDialog("Delete all recordings?", isPresented: $confirmingDeleteRecordings) {
             Button("Delete \(recordingCount)", role: .destructive) { model.deleteAllRecordings() }
@@ -195,6 +201,9 @@ struct PrivacyPane: View {
                     )
                 }
             }
+            if !model.historyBackups.isEmpty {
+                historyBackupRow
+            }
             HStack {
                 Button("View session data") {
                     NSWorkspace.shared.open(state.sessionsFileURL)
@@ -208,6 +217,39 @@ struct PrivacyPane: View {
                     .disabled(state.history.isEmpty)
             }
         }
+    }
+
+    /// A `sessions.json` that couldn't be read was set aside and a new
+    /// history started: say so, and offer to delete it.
+    private var historyBackupRow: some View {
+        LabeledContent {
+            HStack {
+                Button("Show in Finder") {
+                    NSWorkspace.shared.activateFileViewerSelecting(model.historyBackups)
+                }
+                .buttonStyle(.link)
+                Button("Delete…", role: .destructive) { confirmingDeleteBackups = true }
+                    .voxGlassButton()
+                    .controlSize(.small)
+            }
+        } label: {
+            RowLabel(
+                title: "Set-aside history",
+                detail: "Vox couldn't read session history\(backupDate.map { " on \($0)" } ?? ""), so it moved the file aside and started a new one. It still holds your earlier transcripts, on this Mac only. While it is there, recordings from before are kept."
+            )
+        }
+    }
+
+    /// From the newest backup's name (`sessions.corrupt-<UTC time>.json`).
+    private var backupDate: String? {
+        guard let name = model.historyBackups.last?.deletingPathExtension().lastPathComponent else { return nil }
+        let stamp = String(name.dropFirst(VoxPaths.corruptSessionsPrefix.count))
+        let parser = DateFormatter()
+        parser.locale = Locale(identifier: "en_US_POSIX")
+        parser.timeZone = TimeZone(identifier: "UTC")
+        parser.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
+        guard let date = parser.date(from: stamp) else { return nil }
+        return date.formatted(date: .abbreviated, time: .shortened)
     }
 
     // MARK: Collection
@@ -397,7 +439,11 @@ struct PrivacyPane: View {
                     detail: "Saves each dictation's audio on this Mac, so you can play it back or re-transcribe it with another model from History. Compressed (AAC), about 3 KB per second of speech."
                 )
             }
-            if !model.keepRecordings.isKnown {
+            if model.keepRecordings == .notSet {
+                Label("Not set: an older version of Vox may have removed this setting. The \(recordingCount) below are kept and don't expire, and nothing new is recorded. Pick a period, or Off to delete them.", systemImage: "exclamationmark.triangle")
+                    .font(.callout)
+                    .foregroundStyle(.orange)
+            } else if !model.keepRecordings.isKnown {
                 Label("Set by a newer version of Vox. This version doesn't record and deletes nothing until you pick a period.", systemImage: "info.circle")
                     .font(.callout)
                     .foregroundStyle(.secondary)
@@ -423,7 +469,7 @@ struct PrivacyPane: View {
         }
     }
 
-    /// Plus a value a newer Vox wrote, so the picker can show it.
+    /// Plus "Not set" or a value a newer Vox wrote, so the picker can show it.
     private var retentionChoices: [RecordingRetention] {
         RecordingRetention.allCases + (model.keepRecordings.isKnown ? [] : [model.keepRecordings])
     }

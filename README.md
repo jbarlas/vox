@@ -666,7 +666,11 @@ an hour of dictation). Recordings never leave the Mac.
 - Fail safe: only a setting this version understands deletes anything.
   - "off" is written out explicitly. A missing key (never set, or dropped by
     an older `vox` rewriting `config.json`) records nothing and deletes
-    nothing.
+    nothing. It is shown as such, never as Off: `vox config get` prints
+    `unset`, and with recordings kept, Privacy & data and `vox recordings
+    list` say "Not set" (kept, not expiring, not recording) until you pick a
+    period, or Off to delete them. `vox config set output.keep_recordings
+    unset` removes the key.
   - A `config.json` that can't be read (a value from a newer Vox, a typo)
     records nothing and deletes nothing; the app never falls back to its
     cached or default config for this.
@@ -674,15 +678,20 @@ an hour of dictation). Recordings never leave the Mac.
     version records nothing and deletes nothing until you pick a period.
   - A `sessions.json` that can't be decoded is moved aside as
     `sessions.corrupt-<time>.json` (0600) instead of being overwritten by the
-    next dictation, and recordings are then never treated as orphans of the
-    new history until you clear history (which deletes that copy too).
+    next dictation, which starts a new history; dictation and recordings carry
+    on as usual. History shows a one-time notice, `vox record` says so on
+    stderr, and Privacy & data › Session history lists the file with Show in
+    Finder and Delete. While it exists, recordings from before aren't treated
+    as orphans. Delete, Clear history and "Delete all Insights data" remove
+    it.
   - A clock change doesn't block saves: delete-all bumps a counter in
     `recordings.generation` rather than stamping a time. Expiry does follow
     the wall clock, so a clock set far ahead expires 7- and 30-day recordings
     early.
 - In History, an expanded row with a recording has Play and
   "Re-transcribe with…" (any installed model). One re-transcription runs at a
-  time, and starting a dictation stops it. The result shows under the text
+  time, and starting a dictation stops it (even before it reaches
+  whisper.cpp; a model still loading finishes loading first). The result shows under the text
   with the words that differ marked. "Replace original transcript…" (confirmed)
   makes it the session's original transcript in history and marks the entry
   re-transcribed; the pasted text always stays what was pasted.

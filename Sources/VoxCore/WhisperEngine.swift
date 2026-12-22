@@ -78,24 +78,23 @@ public final class WhisperEngine: TranscriptionEngine {
         queue.async { [cache] in cache.release() }
     }
 
-    /// Asks the transcription in flight (or the next one, if it hasn't
-    /// started yet) to stop at whisper.cpp's next encode/decode step; it then
-    /// throws a `cancelled` error. Cleared by the next `transcribe` call.
-    public func cancelInFlight() {
-        abortFlag.set(true)
-    }
-
-    /// Read by whisper.cpp's abort callback on its own thread.
-    private final class AbortFlag: @unchecked Sendable {
+    /// Stops one transcription: pass it to `transcribe(_:cancel:)` and call
+    /// `cancel()` at any time, before or during the run. whisper.cpp stops at
+    /// its next encode/decode step and the call throws `cancelled`. One token
+    /// per run, so cancelling an old run never touches a newer one.
+    public final class CancelToken: @unchecked Sendable {
         private let lock = NSLock()
-        private var value = false
-        func set(_ newValue: Bool) { lock.lock(); value = newValue; lock.unlock() }
-        func get() -> Bool { lock.lock(); defer { lock.unlock() }; return value }
+        private var cancelled = false
+        public init() {}
+        public func cancel() { lock.lock(); cancelled = true; lock.unlock() }
+        public var isCancelled: Bool { lock.lock(); defer { lock.unlock() }; return cancelled }
     }
-
-    private let abortFlag = AbortFlag()
 
     public func transcribe(_ request: TranscriptionRequest) async throws -> TranscriptionResult {
+        try await transcribe(request, cancel: nil)
+    }
+
+    public func transcribe(_ request: TranscriptionRequest, cancel token: CancelToken?) async throws -> TranscriptionResult {
         guard !request.audio.isEmpty else {
             throw VoxError(
                 code: .transcription,
@@ -113,11 +112,13 @@ public final class WhisperEngine: TranscriptionEngine {
             )
         }
 
-        abortFlag.set(false)
         return try await withCheckedThrowingContinuation { continuation in
             queue.async { [self] in
                 do {
-                    continuation.resume(returning: try runSynchronously(request))
+                    if token?.isCancelled == true {
+                        throw VoxError(code: .cancelled, message: "Transcription was stopped")
+                    }
+                    continuation.resume(returning: try runSynchronously(request, cancel: token))
                 } catch {
                     continuation.resume(
                         throwing: VoxError.wrap(error, code: .transcription, message: "Transcription failed")
@@ -127,7 +128,7 @@ public final class WhisperEngine: TranscriptionEngine {
         }
     }
 
-    private func runSynchronously(_ request: TranscriptionRequest) throws -> TranscriptionResult {
+    private func runSynchronously(_ request: TranscriptionRequest, cancel token: CancelToken?) throws -> TranscriptionResult {
         let context = try cache.context(forModelAt: request.modelPath.path, useGPU: useGPU)
 
         var params = whisper_full_default_params(WHISPER_SAMPLING_GREEDY)
@@ -140,12 +141,14 @@ public final class WhisperEngine: TranscriptionEngine {
         params.print_timestamps = false
         params.print_special = false
         params.suppress_blank = true
-        let flag = Unmanaged.passUnretained(abortFlag).toOpaque()
-        params.abort_callback = { data in
-            guard let data else { return false }
-            return Unmanaged<AbortFlag>.fromOpaque(data).takeUnretainedValue().get()
+        if let token {
+            // `token` outlives the call: this function holds it.
+            params.abort_callback = { data in
+                guard let data else { return false }
+                return Unmanaged<CancelToken>.fromOpaque(data).takeUnretainedValue().isCancelled
+            }
+            params.abort_callback_user_data = Unmanaged.passUnretained(token).toOpaque()
         }
-        params.abort_callback_user_data = flag
 
         // The C struct borrows these strings for the duration of the call, so
         // they must outlive `whisper_full` — hence the nested `withCString`.
@@ -157,7 +160,7 @@ public final class WhisperEngine: TranscriptionEngine {
                 let status = request.audio.samples.withUnsafeBufferPointer { buffer in
                     whisper_full(context, params, buffer.baseAddress, Int32(buffer.count))
                 }
-                if status != 0, abortFlag.get() {
+                if status != 0, token?.isCancelled == true {
                     throw VoxError(code: .cancelled, message: "Transcription was stopped")
                 }
                 guard status == 0 else {

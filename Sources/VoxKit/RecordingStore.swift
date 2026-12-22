@@ -17,6 +17,21 @@ public struct RecordingRetention: RawRepresentable, Codable, Sendable, Hashable 
     public static let thirtyDays = RecordingRetention(rawValue: "30d")
     public static let forever = RecordingRetention(rawValue: "forever")
     public static let allCases: [RecordingRetention] = [.off, .sevenDays, .thirtyDays, .forever]
+    /// Display only, never written: the key is missing from config.json
+    /// (an older Vox rewriting the file drops it) while recordings are kept.
+    /// Nothing new is recorded and nothing is deleted until a period, or
+    /// Off, is picked. See `display(setting:hasRecordings:)`.
+    public static let notSet = RecordingRetention(rawValue: "not set")
+    /// What `vox config get output.keep_recordings` prints for a missing
+    /// key, and what `config set` takes to remove it.
+    public static let unsetArgument = "unset"
+
+    /// What to show for `output.keep_recordings`: the setting, or for a
+    /// missing key `.notSet` while recordings exist (they are kept, not
+    /// expiring) and Off when there are none (a fresh install).
+    public static func display(setting: RecordingRetention?, hasRecordings: Bool) -> RecordingRetention {
+        setting ?? (hasRecordings ? .notSet : .off)
+    }
 
     /// False for a value this build doesn't know (a newer Vox wrote it).
     public var isKnown: Bool { Self.allCases.contains(self) }
@@ -40,6 +55,7 @@ public struct RecordingRetention: RawRepresentable, Codable, Sendable, Hashable 
         case .sevenDays: "7 days"
         case .thirtyDays: "30 days"
         case .forever: "Forever"
+        case .notSet: "Not set"
         default: "\(rawValue) (newer Vox)"
         }
     }
@@ -362,7 +378,7 @@ public final class RecordingStore: @unchecked Sendable {
     @discardableResult
     public func sweep(retention: RecordingRetention?, now: Date = Date()) -> SweepResult {
         let history = SessionHistory(paths: paths, limit: nil)
-        return sweep(retention: retention, now: now, sessions: { history.startDatesIfReadable() })
+        return sweep(retention: retention, now: now, sessions: { history.orphanReferenceIfSafe() })
     }
 
     private func sweep(retention: RecordingRetention?, now: Date, sessions: () -> [UUID: Date]?) -> SweepResult {

@@ -31,6 +31,19 @@ struct HistoryPane: View {
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
                 }
+                if model.showsHistoryBackupNotice {
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        Text("Vox couldn't read your session history, so it set the file aside and started a new one. Dictation and recordings work as usual. The old file still holds your earlier transcripts: delete it in Privacy & data › Session history.")
+                            .font(.callout)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 8)
+                        Button("Dismiss") { model.dismissHistoryBackupNotice() }
+                            .controlSize(.small)
+                    }
+                    .padding(12)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.orange.opacity(0.1)))
+                }
                 RecentSessionsCard(
                     model: model, width: contentWidth, shown: shown,
                     showsMore: true, onShowMore: { shown += RecentSessionsCard.shown }, showsHeader: false

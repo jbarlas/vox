@@ -130,6 +130,10 @@ public final class SessionHistory {
     private let limit: Int?
     private let lock = NSLock()
     private let recordings: RecordingStore
+    /// Set when this instance's last `append` found `sessions.json`
+    /// unreadable, moved it here and started a new history (the CLI says so
+    /// once, on stderr).
+    public private(set) var lastSetAside: URL?
 
     public init(paths: VoxPaths = VoxPaths(), limit: Int? = OutputConfig.default.sessionHistoryLimit) {
         self.paths = paths
@@ -151,6 +155,7 @@ public final class SessionHistory {
         // finishing together would otherwise both read the same array and the
         // later write would drop the other's entry.
         try FileLock.withLock(at: paths.sessionsLockFile) {
+            lastSetAside = nil
             var entries = try loadForWritingLocked()
             entries.insert(entry, at: 0)
             var dropped: [UUID] = []
@@ -173,6 +178,22 @@ public final class SessionHistory {
             for backup in corruptBackups() { try? FileManager.default.removeItem(at: backup) }
             recordings.deleteAll()
         }
+    }
+
+    /// Deletes every set-aside history file (Privacy & data's Delete, and
+    /// "Delete all Insights data"). Returns how many went. Afterwards,
+    /// recordings without an entry in the current history count as orphans
+    /// again.
+    @discardableResult
+    public func deleteCorruptBackups() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        let body = { () -> Int in
+            self.corruptBackups().reduce(0) { count, url in
+                count + ((try? FileManager.default.removeItem(at: url)) != nil ? 1 : 0)
+            }
+        }
+        return (try? FileLock.withLock(at: paths.sessionsLockFile, body)) ?? body()
     }
 
     /// `sessions.json` files that couldn't be decoded and were set aside.
@@ -201,26 +222,34 @@ public final class SessionHistory {
         }
     }
 
-    /// The ids in history, or `nil` when the file exists but can't be
-    /// decoded — the recordings sweep must not treat a corrupt history as
-    /// "every recording is an orphan".
+    /// The ids in the current `sessions.json`, or `nil` when it exists but
+    /// can't be decoded. A set-aside backup doesn't matter here: a new
+    /// dictation's recording commits against the new history as usual.
     public func idsIfReadable() -> Set<UUID>? {
         startDatesIfReadable().map { Set($0.keys) }
     }
 
     /// Each entry's start date by id (when it was recorded), or `nil` when
-    /// the file exists but can't be decoded — or a corrupt history was set
-    /// aside (see `append`), since its entries' recordings aren't orphans
-    /// either. Recordings expire by this.
+    /// `sessions.json` exists but can't be decoded. Recordings expire by
+    /// this. For the orphan decision use `orphanReferenceIfSafe()`.
     public func startDatesIfReadable() -> [UUID: Date]? {
         lock.lock()
         defer { lock.unlock() }
-        guard corruptBackups().isEmpty else { return nil }
         guard FileManager.default.fileExists(atPath: paths.sessionsFile.path) else { return [:] }
         guard let data = try? Data(contentsOf: paths.sessionsFile),
             let entries = try? VoxJSON.decoder().decode([SessionEntry].self, from: data)
         else { return nil }
         return Dictionary(entries.map { ($0.id, $0.startedAt ?? $0.createdAt) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    /// What the recordings sweep may judge orphans against: the start dates
+    /// in `sessions.json`, or `nil` when it can't be decoded or a corrupt
+    /// history is set aside (its entries' recordings have no entry in the
+    /// new history, but aren't orphans) — then nothing counts as an orphan
+    /// until that backup is deleted.
+    public func orphanReferenceIfSafe() -> [UUID: Date]? {
+        guard corruptBackups().isEmpty else { return nil }
+        return startDatesIfReadable()
     }
 
     private func loadLocked() throws -> [SessionEntry] {
@@ -244,6 +273,7 @@ public final class SessionHistory {
         try? FileManager.default.removeItem(at: backup)
         try FileManager.default.moveItem(at: file, to: backup)
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: backup.path)
+        lastSetAside = backup
         return []
     }
 

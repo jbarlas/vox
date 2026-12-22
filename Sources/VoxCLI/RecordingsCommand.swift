@@ -54,7 +54,11 @@ extension Recordings {
                 return
             }
             let usage = store.usage()
-            Stdout.write("Keep recordings: \(config.output.recordingRetention.label) · \(usage.count) recording\(usage.count == 1 ? "" : "s"), \(ByteCountFormatter.string(fromByteCount: usage.bytes, countStyle: .file))")
+            let shown = RecordingRetention.display(setting: config.output.keepRecordings, hasRecordings: usage.count > 0)
+            if shown == .notSet {
+                Stderr.write("output.keep_recordings is not set (an older vox may have removed it): these are kept and don't expire, and nothing new is recorded. Set a period, or `off` to delete them.")
+            }
+            Stdout.write("Keep recordings: \(shown.label) · \(usage.count) recording\(usage.count == 1 ? "" : "s"), \(ByteCountFormatter.string(fromByteCount: usage.bytes, countStyle: .file))")
             let formatter = DateFormatter()
             formatter.dateFormat = "yyyy-MM-dd HH:mm"
             for entry in sessions {

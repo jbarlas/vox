@@ -76,7 +76,8 @@ public enum ConfigKeys {
         case "output.session_history_limit":
             return config.output.sessionHistoryLimit.map { String($0) } ?? "off"
         case "output.restore_clipboard_after_paste": return String(config.output.restoresClipboardAfterPaste)
-        case "output.keep_recordings": return config.output.recordingRetention.rawValue
+        // A missing key isn't "off" (that deletes): say what it is.
+        case "output.keep_recordings": return config.output.keepRecordings?.rawValue ?? RecordingRetention.unsetArgument
         case "feedback.sounds_enabled": return String(config.feedback.soundsEnabled)
         case "feedback.start_sound": return config.feedback.startSound ?? "off"
         case "feedback.stop_sound": return config.feedback.stopSound ?? "off"
@@ -166,15 +167,20 @@ public enum ConfigKeys {
         case "output.restore_clipboard_after_paste":
             config.output.restoreClipboardAfterPaste = try bool(value, key)
         case "output.keep_recordings":
-            guard let retention = RecordingRetention(argument: value) else {
+            // `unset` (what `get` prints for a missing key) removes the key:
+            // keep what is recorded, record nothing, delete nothing.
+            if value.lowercased() == RecordingRetention.unsetArgument {
+                config.output.keepRecordings = nil
+            } else if let retention = RecordingRetention(argument: value) {
+                // "off" is written out: a missing key means "not set", which
+                // never deletes anything (an older Vox drops keys it doesn't know).
+                config.output.keepRecordings = retention
+            } else {
                 throw VoxError.config(
                     "Invalid output.keep_recordings '\(value)'",
-                    detail: "Expected one of: \(RecordingRetention.allCases.map(\.rawValue).joined(separator: ", "))"
+                    detail: "Expected one of: \(RecordingRetention.allCases.map(\.rawValue).joined(separator: ", ")), or unset"
                 )
             }
-            // "off" is written out: a missing key means "not set", which
-            // never deletes anything (an older Vox drops keys it doesn't know).
-            config.output.keepRecordings = retention
         case "feedback.sounds_enabled":
             config.feedback.soundsEnabled = try bool(value, key)
         case "feedback.start_sound":
