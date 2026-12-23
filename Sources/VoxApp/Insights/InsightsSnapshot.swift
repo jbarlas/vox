@@ -337,6 +337,22 @@ enum InsightsSnapshot {
             let url = output.appendingPathComponent("popover-\(scheme).png")
             render(popover, size: CGSize(width: 320, height: probe.fittingSize.height), appearance: appearance, to: url)
             print(url.path)
+            // With a last app and a last dictation, then with a one-time
+            // mode pick (the chip reads "next only" with ✕).
+            for (name, pick) in [("full", nil), ("next-only", "email" as String?)] {
+                let full = AppState(paths: paths, tracksApps: false)
+                full.pinPopoverStateForRender(
+                    app: AppRef(bundleID: "com.tinyspeck.slackmacgap", name: "Slack"),
+                    transcript: "Hey team, the release is tomorrow night at 9, so please don't merge anything after 6 unless it's a fix.",
+                    pickedMode: pick
+                )
+                let view = PopoverView(state: full)
+                let fullProbe = NSHostingView(rootView: view)
+                fullProbe.frame = NSRect(x: 0, y: 0, width: 320, height: 10)
+                let fullURL = output.appendingPathComponent("popover-\(name)-\(scheme).png")
+                render(view, size: CGSize(width: 320, height: fullProbe.fittingSize.height), appearance: appearance, to: fullURL)
+                print(fullURL.path)
+            }
         }
         renderMissingPermissions(paths: paths, to: output)
     }

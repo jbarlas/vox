@@ -61,9 +61,9 @@ enum AppModesSnapshot {
                     setAppMode: { _, _ in }, removeAppMode: { _ in }, openAppModes: {}
                 )
                 .padding(14)
-                .frame(width: 320, height: 130, alignment: .topLeading)
+                .frame(width: 320, height: 52, alignment: .topLeading)
                 let url = output.appendingPathComponent("mode-menu-\(kind)-\(scheme).png")
-                InsightsSnapshot.render(menu, size: CGSize(width: 320, height: 130), appearance: appearance, to: url)
+                InsightsSnapshot.render(menu, size: CGSize(width: 320, height: 52), appearance: appearance, to: url)
                 print(url.path)
             }
         }
