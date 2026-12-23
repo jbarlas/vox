@@ -20,6 +20,8 @@ public struct AppRef: Codable, Sendable, Equatable, Hashable {
 public enum InsightsSource: String, Codable, Sendable {
     case hotkey
     case popover
+    /// The on-screen Vox pill's Start button.
+    case pill
     case cli
     /// Recreated from `sessions.json` on first launch with Insights.
     case backfill

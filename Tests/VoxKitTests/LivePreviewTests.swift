@@ -422,6 +422,8 @@ final class LivePreviewConfigTests: XCTestCase {
         XCTAssertNil(config.livePreview)
         XCTAssertFalse(config.livePreviewSettings.isEnabled)
         XCTAssertFalse(config.feedback.showsPill)
+        // Dictated text stays out of screen captures unless the user opts in.
+        XCTAssertFalse(config.feedback.showsTextInScreenCapture)
         XCTAssertTrue(VoxConfig.knownJSONKeys.contains("live_preview"))
     }
 
@@ -430,6 +432,7 @@ final class LivePreviewConfigTests: XCTestCase {
         try ConfigKeys.set("live_preview.enabled", to: "true", in: &config)
         try ConfigKeys.set("live_preview.model", to: "tiny.en", in: &config)
         try ConfigKeys.set("feedback.show_pill", to: "on", in: &config)
+        try ConfigKeys.set("feedback.show_text_in_screen_capture", to: "on", in: &config)
         XCTAssertThrowsError(try ConfigKeys.set("live_preview.model", to: "huge", in: &config))
         let data = try VoxJSON.encoder().encode(config)
         let json = String(decoding: data, as: UTF8.self)
@@ -438,6 +441,7 @@ final class LivePreviewConfigTests: XCTestCase {
         let decoded = try VoxJSON.decoder().decode(VoxConfig.self, from: data)
         XCTAssertEqual(decoded.livePreview, config.livePreview)
         XCTAssertTrue(decoded.feedback.showsPill)
+        XCTAssertTrue(decoded.feedback.showsTextInScreenCapture)
         XCTAssertNoThrow(try decoded.validate())
     }
 

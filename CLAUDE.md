@@ -135,6 +135,13 @@ tiny/base/small.en into it).
   preview text reach `RecordResult`, modes, history or recordings. Its
   model is never auto-downloaded: a missing one is just no preview.
 
+- **Dictated text on screen is out of screen captures by default.** The
+  pill's text bubbles use `sharingType = .none` unless
+  `feedback.show_text_in_screen_capture` is on. AppKit won't take a window
+  back out of `.none` (setting `.readOnly` afterwards reads back `.none`),
+  so `LiveTextBubbleController` builds a new panel for the opt-in.
+  `--check-pill-presence` covers both directions.
+
 - **`make app` and `make install` can drift out of sync.** Both build the
   `vox` CLI, but only `make install` copies it to `$PATH`. If you change
   `VoxConfig`'s shape and only run `make app`, the app picks up the new

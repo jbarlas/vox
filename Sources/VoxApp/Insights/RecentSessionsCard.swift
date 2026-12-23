@@ -571,6 +571,8 @@ private struct SessionMeta: View {
             parts.append(app)
         } else if item.row.source == .popover {
             parts.append("Popover")
+        } else if item.row.source == .pill {
+            parts.append("Vox pill")
         } else if item.row.source == .cli {
             parts.append("Command line")
         }

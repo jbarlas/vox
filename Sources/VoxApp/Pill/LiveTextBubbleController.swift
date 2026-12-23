@@ -33,8 +33,28 @@ final class LiveTextBubbleController {
     private var anchor: Anchor?
     private var dismissTask: Task<Void, Never>?
     /// Keeps dictated text out of screen captures (`sharingType = .none`).
-    var hidesFromCapture = false {
-        didSet { panel?.sharingType = hidesFromCapture ? .none : .readOnly }
+    /// On unless the user opts in to showing it (`feedback.show_text_in_screen_capture`).
+    var hidesFromCapture = true {
+        didSet {
+            guard hidesFromCapture != oldValue, let panel else { return }
+            if hidesFromCapture {
+                panel.sharingType = .none
+            } else {
+                // AppKit won't take a window back out of `.none` (it reads
+                // back `.none` after `.readOnly`), so the opt-in gets a new
+                // panel: now if the bubble is hidden, else when it next shows.
+                rebuildPanel = true
+                if !panel.isVisible { dropPanel() }
+            }
+        }
+    }
+    private var rebuildPanel = false
+
+    private func dropPanel() {
+        panel?.orderOut(nil)
+        panel = nil
+        hosting = nil
+        rebuildPanel = false
     }
 
     init(ordersFront: Bool = true, anchor: @escaping () -> Anchor?) {
@@ -75,6 +95,7 @@ final class LiveTextBubbleController {
         }
         guard let anchor else { return }
         model.edge = anchor.edge
+        if !wasVisible, rebuildPanel { dropPanel() }
         let panel = self.panel ?? makePanel()
         self.panel = panel
         panel.ignoresMouseEvents = !content.acceptsMouse

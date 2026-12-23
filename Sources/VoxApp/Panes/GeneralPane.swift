@@ -443,14 +443,32 @@ private struct FeedbackSettings: View {
 
                 Toggle("Show the Vox pill", isOn: pillBinding)
                 Text(
-                    "A small pill that stays on screen in every app and Space. Hover it to start dictating; drag it anywhere, and on a side edge it turns vertical. Right-click it to hide it, or bring it back from the menu bar."
+                    "A small pill that stays on screen in every app and Space. Hover it to start dictating; drag it anywhere, and on a side edge it turns vertical. After each dictation it shows what was pasted for a few seconds. Right-click it to hide it, or bring it back from the menu bar."
                 )
                 .font(.caption)
-                .foregroundStyle(VoxTheme.secondaryText)
+                .foregroundStyle(.secondary)
+
+                if state.config.feedback.showsPill || state.config.livePreviewSettings.isEnabled {
+                    Toggle("Show dictated text in screen shares and recordings", isOn: captureBinding)
+                    Text(
+                        state.config.feedback.showsTextInScreenCapture
+                            ? "The text bubbles appear in screen shares, screenshots and recordings, like any window. Some meeting apps capture them either way."
+                            : "Off: the text bubbles are left out of screen shares, screenshots and your own recordings; only you see them. The pill itself still shows. Some meeting apps may capture them anyway."
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
             }
 
             LivePreviewSettings(state: state)
         }
+    }
+
+    private var captureBinding: Binding<Bool> {
+        Binding(
+            get: { state.config.feedback.showsTextInScreenCapture },
+            set: { newValue in state.save { $0.feedback.showTextInScreenCapture = newValue } }
+        )
     }
 
     private var pillBinding: Binding<Bool> {
@@ -529,12 +547,6 @@ private struct LivePreviewSettings: View {
             .foregroundStyle(.secondary)
             if settings.isEnabled {
                 status
-                Toggle("Hide live text from screen sharing and screenshots", isOn: binding(\.hideFromScreenCapture))
-                Text(
-                    "Keeps the text bubbles out of every screen capture, including your own screenshots and recordings. The pill still shows. Some meeting apps may capture them anyway."
-                )
-                .font(.caption)
-                .foregroundStyle(.secondary)
             }
         }
     }

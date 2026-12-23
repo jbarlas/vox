@@ -291,6 +291,13 @@ public struct FeedbackConfig: Codable, Sendable, Equatable {
     public var showPill: Bool?
 
     public var showsPill: Bool { showPill ?? false }
+    /// Whether the text bubbles (live preview, and what was just pasted)
+    /// appear in screen shares, screenshots and recordings. `nil`/false keeps
+    /// them out (`NSWindow.sharingType = .none`): dictated text is private
+    /// by default. The pill itself always shows.
+    public var showTextInScreenCapture: Bool?
+
+    public var showsTextInScreenCapture: Bool { showTextInScreenCapture ?? false }
 
     public init(
         soundsEnabled: Bool = true,

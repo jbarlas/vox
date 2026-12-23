@@ -53,7 +53,8 @@ print("| model | chunk s | full window | trimmed audio_ctx | audio_ctx |")
 print("|---|---|---|---|---|")
 for id in ["tiny.en", "base.en"] {
     let path = try await model(id)
-    let engine = WhisperEngine()
+    // As the app's preview engine: no token timestamps.
+    let engine = WhisperEngine(tokenTimestamps: false)
     // Warm-up: loads the model and compiles Metal shaders.
     _ = try await engine.transcribe(TranscriptionRequest(audio: chunk(2), modelPath: path, language: "en", initialPrompt: nil, threadCount: 2))
     for seconds in chunks {
@@ -85,7 +86,7 @@ print("\n## Stop → final (final model small.en, 8 s of speech; preview base.en
 let finalPath = try await model("small.en")
 let previewPath = try await model("base.en")
 let finalEngine = WhisperEngine()
-let previewEngine = WhisperEngine()
+let previewEngine = WhisperEngine(tokenTimestamps: false)
 let finalAudio = chunk(8)
 func finalRequest() -> TranscriptionRequest {
     TranscriptionRequest(audio: finalAudio, modelPath: finalPath, language: "en", initialPrompt: nil)

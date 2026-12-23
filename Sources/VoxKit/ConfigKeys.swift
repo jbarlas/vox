@@ -34,7 +34,7 @@ public enum ConfigKeys {
         "live_preview.enabled",
         "live_preview.model",
         "live_preview.interval_seconds",
-        "live_preview.hide_from_screen_capture",
+        "feedback.show_text_in_screen_capture",
         "llm.provider",
         "llm.base_url",
         "llm.model",
@@ -93,7 +93,7 @@ public enum ConfigKeys {
         case "live_preview.enabled": return String(config.livePreviewSettings.isEnabled)
         case "live_preview.model": return config.livePreview?.model ?? "default"
         case "live_preview.interval_seconds": return String(config.livePreviewSettings.interval)
-        case "live_preview.hide_from_screen_capture": return String(config.livePreviewSettings.hidesFromScreenCapture)
+        case "feedback.show_text_in_screen_capture": return String(config.feedback.showsTextInScreenCapture)
         case "llm.provider": return config.llm.provider?.id ?? "custom"
         case "llm.base_url": return config.llm.baseURL
         case "llm.model": return config.llm.model
@@ -224,10 +224,8 @@ public enum ConfigKeys {
             var preview = config.livePreviewSettings
             preview.intervalSeconds = seconds
             config.livePreview = preview
-        case "live_preview.hide_from_screen_capture":
-            var preview = config.livePreviewSettings
-            preview.hideFromScreenCapture = try bool(value, key)
-            config.livePreview = preview
+        case "feedback.show_text_in_screen_capture":
+            config.feedback.showTextInScreenCapture = try bool(value, key)
         // Sets the endpoint and the key variable that goes with it in one
         // step; the model is left alone, since no two providers share ids.
         case "llm.provider":

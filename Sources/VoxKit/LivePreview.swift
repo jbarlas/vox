@@ -19,27 +19,21 @@ public struct LivePreviewConfig: Codable, Sendable, Equatable {
     public var model: String?
     /// Seconds between partial decodes. `nil` is `defaultInterval`.
     public var intervalSeconds: Double?
-    /// Keeps the text bubbles out of screen captures (`sharingType = .none`):
-    /// screen shares, screenshots and the user's own recordings alike.
-    public var hideFromScreenCapture: Bool?
 
     public init(
         enabled: Bool? = nil,
         model: String? = nil,
-        intervalSeconds: Double? = nil,
-        hideFromScreenCapture: Bool? = nil
+        intervalSeconds: Double? = nil
     ) {
         self.enabled = enabled
         self.model = model
         self.intervalSeconds = intervalSeconds
-        self.hideFromScreenCapture = hideFromScreenCapture
     }
 
     public static let defaultInterval: Double = 0.75
 
     public var isEnabled: Bool { enabled ?? false }
     public var interval: Double { intervalSeconds ?? Self.defaultInterval }
-    public var hidesFromScreenCapture: Bool { hideFromScreenCapture ?? false }
 
     /// base.en, or tiny.en on a Mac with 8 GB or less (DESIGN.md Q3).
     public static func defaultModelID(physicalMemory: UInt64) -> String {

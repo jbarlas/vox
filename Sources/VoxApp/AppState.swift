@@ -66,7 +66,8 @@ final class AppState: ObservableObject {
     private let engine = WhisperEngine()
     /// The live preview's own engine (own whisper context and queue), so the
     /// preview model never evicts the main one or delays the final pass.
-    private let previewEngine = WhisperEngine()
+    /// No token timestamps: the preview only ever uses the text.
+    private let previewEngine = WhisperEngine(tokenTimestamps: false)
     private let feedback: FeedbackPlayer
     private let overlay = RecordingOverlayController()
     /// The persistent pill, when "Show the Vox pill" is on; while it is, it
@@ -134,7 +135,7 @@ final class AppState: ObservableObject {
         guard tracksApps else { return }
         pill = PillController(host: self)
         pill?.setEnabled(config.feedback.showsPill)
-        bubble.hidesFromCapture = config.livePreviewSettings.hidesFromScreenCapture
+        bubble.hidesFromCapture = !config.feedback.showsTextInScreenCapture
         lastExternalApp = NSWorkspace.shared.frontmostApplication.flatMap(Self.externalApp)
         activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
@@ -359,7 +360,7 @@ final class AppState: ObservableObject {
         onConfigChange?(newConfig)
         insights?.configDidChange(newConfig)
         pill?.setEnabled(newConfig.feedback.showsPill)
-        bubble.hidesFromCapture = newConfig.livePreviewSettings.hidesFromScreenCapture
+        bubble.hidesFromCapture = !newConfig.feedback.showsTextInScreenCapture
         if !newConfig.livePreviewSettings.isEnabled { previewEngine.unloadModelWhenIdle() }
     }
 
@@ -724,7 +725,7 @@ extension AppState: PillHost {
     /// Vox never activates for a pill click, so the app in front is the
     /// one the user was in: it is the target, as for the hotkey.
     func pillStartOrStop() {
-        toggleDictation(source: .popover, app: Self.frontmostApp())
+        toggleDictation(source: .pill, app: Self.frontmostApp())
     }
 
     /// The same setting as in Settings, so the menu bar can bring it back.

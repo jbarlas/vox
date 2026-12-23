@@ -190,7 +190,8 @@ overlay and each sound are configurable in General (Sounds, On screen), or under
 every Space and over full-screen apps. Hover it for Start and Hide ×; drag it
 anywhere (it snaps to an edge it's dropped near, and turns vertical on a side
 edge); right-click it for Hide, Open Vox and Settings. Its spot is remembered
-per display. While it's on, it is the HUD. Clicking it never takes focus from
+per display. While it's on, it is the HUD, and after each dictation a bubble
+by it shows what was pasted for 3 s (longer while hovered). Clicking it never takes focus from
 the app you're typing in.
 
 **Live preview** (off by default: General › Live preview, or
@@ -202,8 +203,9 @@ mode "Smoothing…" shows until the cleaned text arrives; the bubble then holds
 what was pasted for 3 s (longer while hovered). The draft is display only: it
 is never pasted, saved or sent anywhere, and the final pass never waits for it.
 English only for now; paused in Low Power Mode or when the Mac is hot.
-`live_preview.hide_from_screen_capture` keeps the text bubbles out of screen
-captures. `scripts/bench-live-preview.sh` measures its decode times.
+The text bubbles (the preview, and what was just pasted, which the pill also
+shows) are left out of screen shares, screenshots and recordings by default;
+`feedback.show_text_in_screen_capture on` (General › On screen) shows them. `scripts/bench-live-preview.sh` measures its decode times.
 
 **Insights.** Insights shows words dictated, speaking speed (WPM,
 compared with an average typing speed of 40 WPM, or your own: enter it or take

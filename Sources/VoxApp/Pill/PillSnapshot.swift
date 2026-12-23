@@ -397,8 +397,20 @@ enum PillSnapshot {
         expect(menu.items.filter { !$0.isSeparatorItem }.map(\.title) == ["Hide Vox pill", "Open Vox", "Settings…"], "right-click menu items")
         expectNoActivation("actions", [pill.panel, bubble.panel])
 
+        // Dictated text is out of screen captures by default; the opt-in
+        // puts it back like any window.
+        expect(bubble.panel?.sharingType == NSWindow.SharingType.none, "bubble excluded from screen capture by default")
+        bubble.send(.close)
+        bubble.hidesFromCapture = false
+        // AppKit can't take a panel back out of `.none`: the next bubble
+        // gets a new one.
+        bubble.send(.began(previewOn: false, showsDelivered: true))
+        bubble.send(.delivered(text: final))
+        expect(bubble.panel?.sharingType == .readOnly, "opt-in shows the next bubble in screen capture")
+        expectFlags(bubble.panel, "rebuilt bubble")
+        expectNoActivation("rebuilt bubble", [pill.panel, bubble.panel])
         bubble.hidesFromCapture = true
-        expect(bubble.panel?.sharingType == NSWindow.SharingType.none, "hide from screen capture")
+        expect(bubble.panel?.sharingType == NSWindow.SharingType.none, "opting out again excludes it")
         pill.setEnabled(false)
         expectNoActivation("pill hidden", [pill.panel, bubble.panel])
 
