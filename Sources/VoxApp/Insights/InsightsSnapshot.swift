@@ -297,6 +297,35 @@ enum InsightsSnapshot {
             render(popover, size: CGSize(width: 320, height: probe.fittingSize.height), appearance: appearance, to: url)
             print(url.path)
         }
+        renderMissingPermissions(paths: paths, to: output)
+    }
+
+    /// The Accessibility and Microphone warnings after Grant…, with their
+    /// "already listed" hints, on a separate state so the renders above keep
+    /// whatever this Mac really has granted.
+    private static func renderMissingPermissions(paths: VoxPaths, to output: URL) {
+        let state = AppState(paths: paths, tracksApps: false)
+        let destination = state.config.output.destination
+        _ = state.save { $0.output.destination = .autoPaste }
+        defer { _ = state.save { $0.output.destination = destination } }
+        state.pinMissingPermissionsForRender()
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            let scheme = appearance == .darkAqua ? "dark" : "light"
+            for section in [VoxSection.output, .general] {
+                let url = output.appendingPathComponent("window-\(section.rawValue)-permissions-\(scheme).png")
+                render(
+                    VoxWindowView(state: state, pinned: section), size: VoxWindow.defaultSize, appearance: appearance,
+                    to: url, hiddenTitleBar: true, desktop: true
+                )
+                print(url.path)
+            }
+            let popover = PopoverView(state: state)
+            let probe = NSHostingView(rootView: popover)
+            probe.frame = NSRect(x: 0, y: 0, width: 320, height: 10)
+            let url = output.appendingPathComponent("popover-permissions-\(scheme).png")
+            render(popover, size: CGSize(width: 320, height: probe.fittingSize.height), appearance: appearance, to: url)
+            print(url.path)
+        }
     }
 
     /// Drives the real `VoxWindowController` and its window — never ordered

@@ -14,7 +14,7 @@ struct Permissions: AsyncParsableCommand {
             """
     )
 
-    @Flag(help: "Trigger the system prompts for anything not yet granted.")
+    @Flag(help: "Trigger the system prompts, and open System Settings, for anything not yet granted.")
     var request = false
 
     func run() async throws {
@@ -24,13 +24,20 @@ struct Permissions: AsyncParsableCommand {
             ? await AudioCapture.requestPermission()
             : AudioCapture.hasPermission
         Stdout.write("microphone     \(microphone ? "granted" : "denied")")
+        if !microphone && request && AudioCapture.isDenied {
+            // macOS never prompts again once access was refused.
+            AudioCapture.openMicrophoneSettings()
+            Stderr.write("Opened Microphone settings; switch Vox on, then re-run.")
+        }
         allGranted = allGranted && microphone
 
         let accessibility = OutputRouter.hasAccessibilityPermission
         Stdout.write("accessibility  \(accessibility ? "granted" : "not granted (only needed for autoPaste)")")
         if !accessibility && request {
             OutputRouter.promptForAccessibilityPermission()
-            Stderr.write("Requested Accessibility access; approve it in System Settings, then re-run.")
+            Stderr.write(
+                "Opened Accessibility settings; switch Vox on, then re-run. "
+                    + PermissionSettingsPane.accessibility.alreadyListedHint)
         }
 
         guard allGranted else {

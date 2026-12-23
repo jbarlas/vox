@@ -34,7 +34,11 @@ moves a row's text, or if Copy isn't in the same slot hovered and expanded (the 
 Offscreen windows don't deliver clicks to SwiftUI gestures, so click routing
 in the expanded row isn't covered by it.
 It also renders every pane of the Vox window and the popover into `DIR/window`
-(`--window`). Real Liquid Glass (`glassEffect`, the system sidebar) never
+(`--window`), plus `*-permissions-*` renders with the Accessibility and
+Microphone warnings forced on (the render process inherits the terminal's
+Accessibility grant, so they'd never draw otherwise). Grant… prompts *and*
+opens System Settings: macOS shows the Accessibility prompt only while Vox
+has no entry in the list, and a stale entry makes the call a silent no-op. Real Liquid Glass (`glassEffect`, the system sidebar) never
 draws offscreen — not with `ImageRenderer`, an unshown window's
 `cacheDisplay`, or `CALayer.render`; a glass card renders as an empty rim) —
 so the script exports `VOX_NO_GLASS=1` for every render (the macOS 13–15

@@ -70,6 +70,15 @@ elif [[ -n "${CODE_SIGN_IDENTITY:-}" ]]; then
 else
   LOCAL_RESOLVED="$(resolve_local_identity)" || exit 1
   IDENTITY="${LOCAL_RESOLVED:--}"
+  if [[ "$IDENTITY" == "-" ]]; then
+    # An ad-hoc designated requirement is the build's cdhash, so it changes
+    # on every rebuild and macOS stops honouring Accessibility/Microphone
+    # grants made for an earlier build (the entry stays listed but no longer
+    # applies). Say so rather than falling back quietly.
+    echo "warning: no \"${LOCAL_IDENTITY:-Vox Local Signing}\" identity found; signing ad-hoc." >&2
+    echo "         Accessibility and Microphone grants won't carry over to this build." >&2
+    echo "         Run scripts/create-signing-cert.sh once for a stable identity." >&2
+  fi
 fi
 
 if [[ ! -d "$APP" ]]; then

@@ -38,14 +38,22 @@ struct PopoverView: View {
                 selection: outputBinding
             )
             .help("Paste into the frontmost app, or only copy to the clipboard")
-            if state.config.output.destination == .autoPaste, !OutputRouter.hasAccessibilityPermission {
-                HStack {
-                    Text("Pasting needs Accessibility access.")
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                    Button("Grant…") { OutputRouter.promptForAccessibilityPermission() }
-                        .voxLink()
-                        .font(.caption)
+            if state.config.output.destination == .autoPaste, !state.accessibilityGranted {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack {
+                        Text("Pasting needs Accessibility access.")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                        Button("Grant…") { state.requestAccessibility() }
+                            .voxLink()
+                            .font(.caption)
+                    }
+                    if state.grantRequested.contains(.accessibility) {
+                        Text(PermissionSettingsPane.accessibility.alreadyListedHint)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
 
@@ -104,6 +112,7 @@ struct PopoverView: View {
         .padding(16)
         .frame(width: 320)
         .tint(VoxTheme.accent)
+        .onAppear { state.refreshPermissions() }
     }
 
     /// The Mode menu's pick, for the app it shows; an expired pick or one

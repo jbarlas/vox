@@ -179,10 +179,17 @@ public struct OutputRouter {
         keyUp.post(tap: .cghidEventTap)
     }
 
-    /// Opens the Accessibility pane with the prompt macOS shows on first use.
+    /// Asks for Accessibility access and opens System Settings at the
+    /// Accessibility pane.
+    ///
+    /// The prompt alone isn't enough: macOS shows it only while Vox has no
+    /// entry in the list. With an entry that is switched off, or stale because
+    /// a rebuild's signature no longer matches what macOS stored, the call
+    /// returns silently and nothing appears — so the pane is opened too.
     public static func promptForAccessibilityPermission() {
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true]
-        _ = AXIsProcessTrustedWithOptions(options as CFDictionary)
+        guard !AXIsProcessTrustedWithOptions(options as CFDictionary) else { return }
+        NSWorkspace.shared.open(PermissionSettingsPane.accessibility.settingsURL)
     }
 }
 
