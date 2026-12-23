@@ -69,6 +69,40 @@ They are licensed under [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/
 The files Vox downloads are modified (Core ML) conversions, and their `LICENSE`
 and `NOTICE.md` are installed alongside them.
 
+## CLI
+
+```bash
+vox meeting transcribe call.m4a                      # labeled text on stdout
+vox meeting transcribe call.m4a --speakers 2 --format json --out call.json
+vox meeting transcribe call.m4a --label 'Speaker 1=Alex' --label '2=Sam'
+vox meeting relabel call.json --label 'Speaker 2=Sam' --out call.json   # rename later, no re-transcription
+vox meeting relabel call.json --format txt           # convert
+vox meeting models                                   # status: backend, revision, size, folder
+vox meeting models download                          # 21.6 MB, checksummed
+vox meeting models remove
+```
+
+- `transcribe` uses the configured whisper model, or `--model`. The model must
+  be installed; it is never downloaded here.
+- `--speakers N` tells the diarizer the count. `--speakers 1` skips speaker
+  detection.
+- Progress and warnings go to stderr. With `--quiet`, only errors do.
+  Libraries' own stderr output (whisper.cpp, FluidAudio's `[Profiling]`
+  lines) appears only with `-v`. Stdout carries only the transcript.
+- `--format` defaults to json when `--out` is a `.json` file, and to txt
+  otherwise. An in-place relabel (`--out` is the input) always writes JSON,
+  and `--format txt` onto the input is refused, so the only JSON copy can't
+  turn into text.
+- `transcribe` refuses an `--out` that is the recording itself, including
+  through a symlink or hard link (exit 2, before any work).
+- `--label` takes `Speaker 1=Alex`, `1=Alex` or `S1=Alex`. An empty name
+  (`1=`) clears it. Naming a speaker the transcript doesn't have is an error
+  (exit 2), not silently ignored.
+- Exit codes follow `vox record`: 2 config or arguments, 5 audio, 6 model,
+  7 transcription, 10 output. `--speakers 0` and a malformed `--label` exit
+  2 too; only a flag the parser itself rejects (an unknown option, a
+  non-number) exits 64, ArgumentParser's usage code.
+
 ## Speaker transcript format (version 1)
 
 ### `txt`: labeled text

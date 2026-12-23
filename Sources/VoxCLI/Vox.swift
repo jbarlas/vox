@@ -30,6 +30,7 @@ struct Vox: AsyncParsableCommand {
             Stats.self,
             Recordings.self,
             Issues.self,
+            Meeting.self,
             BenchWords.self,
             GoldCommand.self,
             EvalCommand.self,

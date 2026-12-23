@@ -1042,6 +1042,12 @@ Vox can transcribe a meeting recording with speakers, on this Mac. See
 [docs/meetings.md](docs/meetings.md) for the pipeline, the speaker transcript
 format and the speaker detection models.
 
+```bash
+vox meeting models download                        # once: speaker detection, 21.6 MB
+vox meeting transcribe call.m4a --label 'Speaker 1=Alex' > call.txt
+vox meeting transcribe call.m4a --format json --out call.json
+```
+
 **Credits:** speaker detection uses pyannote's speaker-diarization-community-1
 pipeline with WeSpeaker embeddings and BUT Speech@FIT PLDA parameters, converted
 to Core ML by Fluid Inference
