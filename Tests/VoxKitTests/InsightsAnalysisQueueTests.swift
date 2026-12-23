@@ -88,7 +88,32 @@ private final class FakeWork: InsightsAnalysisWork {
 
 private final class Clock: @unchecked Sendable {
     var now = Date(timeIntervalSince1970: 1_000_000)
-    var sleeps: [TimeInterval] = []
+}
+
+/// Records every wake-up the queue asks for, synchronously, and never fires
+/// one on its own: the only drains are the ones a test runs itself.
+@MainActor
+private final class FakeWakes: WakeScheduling {
+    final class Request: WakeHandle {
+        let seconds: TimeInterval
+        let fire: @MainActor () -> Void
+        private(set) var cancelled = false
+        init(seconds: TimeInterval, fire: @escaping @MainActor () -> Void) {
+            self.seconds = seconds
+            self.fire = fire
+        }
+        func cancel() { cancelled = true }
+    }
+
+    private(set) var requests: [Request] = []
+    /// The wake-up still armed (each new one cancels the last).
+    var armed: Request? { requests.last.flatMap { $0.cancelled ? nil : $0 } }
+
+    func schedule(after seconds: TimeInterval, _ fire: @escaping @MainActor () -> Void) -> WakeHandle {
+        let request = Request(seconds: seconds, fire: fire)
+        requests.append(request)
+        return request
+    }
 }
 
 @MainActor
@@ -98,6 +123,7 @@ final class InsightsAnalysisQueueTests: XCTestCase {
     private var conditions: FakeConditions!
     private var scheduler: FakeScheduler!
     private var clock: Clock!
+    private var wakes: FakeWakes!
     private var queue: InsightsAnalysisQueue!
 
     override func setUp() async throws {
@@ -106,16 +132,12 @@ final class InsightsAnalysisQueueTests: XCTestCase {
         conditions = FakeConditions()
         scheduler = FakeScheduler()
         clock = Clock()
+        wakes = FakeWakes()
         let clock = clock!
         queue = InsightsAnalysisQueue(
             work: work, conditions: conditions, probe: probe, scheduler: scheduler,
             now: { clock.now },
-            // Records the wake-up and parks until cancelled, so the only
-            // drains are the ones a test runs itself.
-            sleep: { seconds in
-                clock.sleeps.append(seconds)
-                try? await Task.sleep(nanoseconds: 3_600 * 1_000_000_000)
-            }
+            wakes: wakes
         )
     }
 
@@ -396,10 +418,8 @@ final class InsightsAnalysisQueueTests: XCTestCase {
         XCTAssertEqual(queue.state, .waiting([.dictating]))
         var result = await queue.drain()
         XCTAssertEqual(result, .deferred([.dictating]))
-        let before = clock.sleeps.count
         queue.dictationDidFinish()
-        for _ in 0..<1_000 where clock.sleeps.count == before { await Task.yield() }
-        XCTAssertEqual(clock.sleeps.last, 121, "wakes itself just after the quiet period")
+        XCTAssertEqual(wakes.armed?.seconds, 121, "wakes itself just after the quiet period")
         clock.now += 60
         result = await queue.drain()
         XCTAssertEqual(result, .deferred([.recentDictation(secondsLeft: 60)]))
@@ -485,11 +505,10 @@ final class InsightsAnalysisQueueTests: XCTestCase {
 
     func testStoppingAManualRunDoesNotWakeTheQueue() async {
         queue.start()
-        let before = clock.sleeps.count
+        let before = wakes.requests.count
         let result = await queue.runManual { _ in .cancelled }
         XCTAssertEqual(result, .cancelled)
-        for _ in 0..<200 { await Task.yield() }
-        XCTAssertEqual(clock.sleeps.count, before)
+        XCTAssertEqual(wakes.requests.count, before)
     }
 
     func testOllamaNotAnsweringDefers() async {
@@ -506,12 +525,12 @@ final class InsightsAnalysisQueueTests: XCTestCase {
         queue.dictationDidFinish()
         // Memory back to normal pokes the queue, replacing the quiet-period wake-up.
         queue.memoryPressureChanged(.normal)
+        XCTAssertEqual(wakes.armed?.seconds, 0)
         clock.now += 30
-        let before = clock.sleeps.count
         let result = await queue.drain()
         XCTAssertEqual(result, .deferred([.recentDictation(secondsLeft: 90)]))
-        for _ in 0..<1_000 where clock.sleeps.count == before { await Task.yield() }
-        XCTAssertEqual(clock.sleeps.last, 91)
+        XCTAssertEqual(wakes.armed?.seconds, 91)
+        XCTAssertEqual(wakes.requests.filter { !$0.cancelled }.count, 1, "the earlier wake-ups are cancelled")
     }
 
     func testSystemShouldDeferStopsBetweenBatches() async {
