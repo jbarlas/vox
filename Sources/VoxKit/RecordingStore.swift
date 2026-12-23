@@ -354,7 +354,12 @@ public final class RecordingStore: @unchecked Sendable {
         // Marked before anything is deleted: a crash before the eraser
         // finishes leaves the marker, and the next sweep finishes the erase.
         let eraser = PrivateDataEraser(paths: paths)
-        let marker = try? eraser.markPending(.recordingsDeleted)
+        var marker: PrivateDataEraser.Marker?
+        do {
+            marker = try eraser.markPending(.recordingsDeleted)
+        } catch {
+            FileHandle.standardError.write(Data("vox: couldn't record the pending erase (\(error)); if Vox quits before it finishes, issue audio may stay.\n".utf8))
+        }
         let count = deleteAllFiles()
         lastEraseError = PrivateDataEraser.reporting {
             try eraser.erase(.recordingsDeleted, markers: marker.map { [$0] } ?? [])
@@ -426,10 +431,11 @@ public final class RecordingStore: @unchecked Sendable {
     }
 
     private func sweep(retention: RecordingRetention?, now: Date, sessions: () -> [UUID: Date]?) -> SweepResult {
-        // Every launch and every `vox record` sweeps: finish any erase a
-        // crash interrupted (holding no lock yet).
+        // Every launch, every `vox record` and the app's daily timer sweep:
+        // retry any erase a crash interrupted or that failed, once its
+        // backoff has passed (holding no lock yet).
         if !PrivateDataEraser(paths: paths).pendingMarkers().isEmpty {
-            lastEraseError = PrivateDataEraser.reporting { try PrivateDataEraser(paths: paths).resumePending() }
+            lastEraseError = PrivateDataEraser.reporting { try PrivateDataEraser(paths: paths).resumePending(now: now) }
         }
         restrictExisting()
         var result = SweepResult()

@@ -5,7 +5,6 @@ import Foundation
 ///
 /// - One JSON object per line, appended under the log's own lock
 ///   (`StoreLock`), generation-checked against `EraseGeneration`, at 0600.
-///   An append first finishes any erase a crash interrupted.
 /// - A line that doesn't decode (a newer Vox's event, a hand edit, a line a
 ///   crash cut short) is kept byte for byte, through appends and rotations.
 /// - **Always bounded.** Every log has a cap (`maxLines`, default
@@ -84,8 +83,6 @@ public struct JSONLLog<Entry: Codable> {
     public func append(_ entry: Entry, begunAt: EraseStamp) throws -> StoreWriteOutcome<Void> {
         var line = try VoxJSON.encoder().encode(entry)
         line.append(0x0A)
-        // Holding no lock yet: finish an erase a crash interrupted.
-        _ = try? PrivateDataEraser(paths: paths).resumePending()
         let directory = file.deletingLastPathComponent()
         try SecureFile.requireNoSymlinks(below: paths.supportDirectory, to: directory)
         // Before the lock: `FileLock` would otherwise create the directory

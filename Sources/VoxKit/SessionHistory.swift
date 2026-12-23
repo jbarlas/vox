@@ -186,7 +186,9 @@ public final class SessionHistory {
     /// deleted, makes the erase crash-safe: if the process dies before the
     /// eraser finishes, the next store write or recordings sweep finishes it.
     /// Throws `EraseIncompleteError` (history already cleared) when the erase
-    /// couldn't finish; it is retried later.
+    /// couldn't finish; what's left is retried with backoff at recordings
+    /// sweeps, then shown in Privacy & data. If clearing the history itself
+    /// fails, the marker is discarded and nothing derived is erased.
     public func clear() throws {
         lock.lock()
         defer { lock.unlock() }
@@ -195,8 +197,18 @@ public final class SessionHistory {
         // Through `StoreLock`, so the no-nesting assertion would catch the
         // eraser (or anything else taking a store lock) moving inside.
         try StoreLock.withLock(at: paths.sessionsLockFile) {
-            marker = try? eraser.markPending(.historyCleared)
-            try writeLocked([])
+            do {
+                marker = try eraser.markPending(.historyCleared)
+            } catch {
+                FileHandle.standardError.write(Data("vox: couldn't record the pending erase (\(error)); if Vox quits before it finishes, derived data may stay.\n".utf8))
+            }
+            do {
+                try writeLocked([])
+            } catch {
+                // History is intact: its derived data must not be erased later.
+                if let marker { eraser.discard(marker) }
+                throw error
+            }
             for backup in corruptBackups() { try? FileManager.default.removeItem(at: backup) }
             // `.historyCleared` below covers issue audio as well.
             recordings.deleteAllFiles()

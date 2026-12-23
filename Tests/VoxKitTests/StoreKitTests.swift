@@ -636,26 +636,34 @@ final class StoreKitHardeningTests: StoreKitTestCase {
     // 1. Crash safety and surfaced failures
 
     /// A crash between `clear()` emptying history and the eraser finishing
-    /// leaves the marker; the next store write finishes the erase first.
-    func testAnInterruptedEraseIsFinishedByTheNextStoreWrite() throws {
+    /// leaves the marker. Store writes don't retry it (so they're never
+    /// dropped by a retry they triggered); the next sweep after the grace
+    /// period finishes it, with a full erase and a bump.
+    func testAnInterruptedEraseIsFinishedByASweepNotByAWrite() throws {
         try write("{\"version\":1,\"entries\":[]}", to: files.suggestionsFile)
         try write("synthetic\n", to: files.correctionsLog)
-        let begunAt = EraseGeneration(paths: paths).capture()
-        _ = try eraser.markPending(.historyCleared)  // ...and then the process dies.
+        let now = Date()
+        _ = try eraser.markPending(.historyCleared, now: now)  // ...and then the process dies.
         XCTAssertEqual(eraser.pendingMarkers().map(\.trigger), [.historyCleared])
 
-        let outcome = try suggestions.update(begunAt: begunAt) { $0.append(Candidate(heard: "a", meant: "b")) }
-        guard case .droppedAfterErase = outcome else { return XCTFail("expected droppedAfterErase, got \(outcome)") }
+        XCTAssertTrue(try suggestions.update(begunAt: EraseGeneration(paths: paths).capture()) { _ in }.didWrite)
+        XCTAssertEqual(eraser.pendingMarkers().count, 1)
+        // Within the grace period the erase may still be running in its own process.
+        RecordingStore(paths: paths).sweep(retention: .forever, sessions: [:], now: now.addingTimeInterval(10))
+        XCTAssertTrue(exists(files.correctionsLog))
+
+        RecordingStore(paths: paths).sweep(retention: .forever, sessions: [:], now: now.addingTimeInterval(PrivateDataEraser.freshGrace + 1))
         XCTAssertFalse(exists(files.suggestionsFile))
         XCTAssertFalse(exists(files.correctionsLog))
         XCTAssertTrue(eraser.pendingMarkers().isEmpty)
+        XCTAssertEqual(EraseGeneration(paths: paths).capture(), EraseStamp(history: 1, audio: 1))
         XCTAssertTrue(violations.isEmpty)
     }
 
     func testAnInterruptedEraseIsFinishedByTheNextRecordingsSweep() throws {
         try write("synthetic", to: files.issuesAudioDirectory.appendingPathComponent("\(UUID().uuidString).aac"))
         _ = try eraser.markPending(.recordingsDeleted)
-        RecordingStore(paths: paths).sweep(retention: .forever, sessions: [:])
+        RecordingStore(paths: paths).sweep(retention: .forever, sessions: [:], now: Date().addingTimeInterval(PrivateDataEraser.freshGrace + 1))
         XCTAssertFalse(eraser.hasData(for: .recordingsDeleted))
         XCTAssertTrue(eraser.pendingMarkers().isEmpty)
     }
@@ -677,9 +685,11 @@ final class StoreKitHardeningTests: StoreKitTestCase {
     }
 
     /// The counter can't be written: everything is still deleted, the
-    /// marker stays, the error surfaces, and writes fail closed.
-    func testAFailedBumpThrowsKeepsTheMarkerAndFailsClosed() throws {
+    /// marker stays, the error surfaces. A write stamped before the counter
+    /// broke is dropped; one stamped since goes through.
+    func testAFailedBumpThrowsKeepsTheMarkerAndDoesNotBlockLaterWrites() throws {
         try write("synthetic", to: files.suggestionsFile)
+        let before = EraseGeneration(paths: paths).capture()
         // A non-empty directory where the counter file goes: rename fails, and it reads as unreadable.
         try write("x", to: files.eraseGenerationFile(.history).appendingPathComponent("block"))
         let marker = try eraser.markPending(.historyCleared)
@@ -688,9 +698,14 @@ final class StoreKitHardeningTests: StoreKitTestCase {
         }
         XCTAssertFalse(exists(files.suggestionsFile))
         XCTAssertEqual(eraser.pendingMarkers(), [marker])
-        let stamp = EraseGeneration(paths: paths).capture()
-        XCTAssertEqual(stamp.history, EraseGeneration.unreadable)
-        XCTAssertFalse(try suggestions.update(begunAt: stamp) { $0.append(Candidate(heard: "a", meant: "b")) }.didWrite)
+        let state = eraser.state(of: marker)
+        XCTAssertFalse(state.bumped)
+        XCTAssertEqual(state.remaining, [])
+        XCTAssertEqual(state.attempts, 1)
+        XCTAssertFalse(try suggestions.update(begunAt: before) { $0.append(Candidate(heard: "a", meant: "b")) }.didWrite)
+        let since = EraseGeneration(paths: paths).capture()
+        XCTAssertEqual(since.history, EraseGeneration.unreadable)
+        XCTAssertTrue(try suggestions.update(begunAt: since) { $0.append(Candidate(heard: "a", meant: "b")) }.didWrite)
     }
 
     func testClearSurfacesAFailedEraseAfterClearingHistory() throws {
@@ -710,14 +725,135 @@ final class StoreKitHardeningTests: StoreKitTestCase {
         XCTAssertEqual(eraser.pendingMarkers().map(\.trigger), [.recordingsDeleted])
     }
 
-    func testAnUnreadableCounterFailsClosedUntilTheNextBump() throws {
-        try write("garbage", to: files.eraseGenerationFile(.history))
+    func testAnUnreadableCounterDropsOlderStampsButNotNewerOnes() throws {
         let generation = EraseGeneration(paths: paths)
+        let old = generation.capture()
+        try write("garbage", to: files.eraseGenerationFile(.history))
         let stamp = generation.capture()
         XCTAssertEqual(stamp.history, EraseGeneration.unreadable)
-        XCTAssertFalse(generation.permitsWrite(begunAt: stamp, scopes: [.history]))
+        XCTAssertFalse(generation.permitsWrite(begunAt: old, scopes: [.history]))
+        XCTAssertTrue(generation.permitsWrite(begunAt: stamp, scopes: [.history]))
         XCTAssertEqual(try generation.bump([.history]).history, 1)
-        XCTAssertTrue(generation.permitsWrite(begunAt: generation.capture(), scopes: [.history]))
+        XCTAssertFalse(generation.permitsWrite(begunAt: stamp, scopes: [.history]))
+    }
+
+    // 1b. Bounded retries (re-review of 6df1152)
+
+    /// An issue folder Vox can't empty (read-only, non-empty): a lasting failure.
+    private func makeStuckItem() throws -> URL {
+        let stuck = files.issuesDirectory.appendingPathComponent("stuck")
+        try write("synthetic", to: stuck.appendingPathComponent("a.json"))
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: stuck.path)
+        addTeardownBlock { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: stuck.path) }
+        return stuck
+    }
+
+    func testALastingFailureNeitherBlocksNorDropsStoreWrites() throws {
+        _ = try makeStuckItem()
+        let history = SessionHistory(paths: paths, limit: nil)
+        try history.append(SessionEntry(transcript: "synthetic", mode: "Raw", model: "base.en"))
+        XCTAssertThrowsError(try history.clear())
+        let generation = EraseGeneration(paths: paths).capture()
+        for index in 0..<3 {
+            let stamp = EraseGeneration(paths: paths).capture()
+            XCTAssertTrue(try suggestions.update(begunAt: stamp) { $0.append(Candidate(heard: "h\(index)", meant: "m\(index)")) }.didWrite)
+        }
+        XCTAssertEqual(suggestions.entries().count, 3)
+        XCTAssertEqual(EraseGeneration(paths: paths).capture(), generation)
+    }
+
+    func testRetriesBackOffRedoOnlyWhatFailedThenGiveUp() throws {
+        _ = try makeStuckItem()
+        let t0 = Date()
+        let marker = try eraser.markPending(.historyCleared, now: t0)
+        XCTAssertThrowsError(try eraser.erase(.historyCleared, markers: [marker], now: t0))
+        let afterFirst = EraseGeneration(paths: paths).capture()
+        XCTAssertEqual(eraser.state(of: marker).remaining, ["issues/stuck"])
+        XCTAssertTrue(eraser.state(of: marker).bumped)
+
+        // Data saved after the clear: a retry must not delete it.
+        try suggestions.update(begunAt: afterFirst) { $0.append(Candidate(heard: "new", meant: "data")) }
+        try write("synthetic", to: files.issuesFile)
+
+        // Not due yet.
+        XCTAssertEqual(try eraser.resumePending(now: t0.addingTimeInterval(30)), [])
+        XCTAssertEqual(eraser.state(of: marker).attempts, 1)
+
+        var now = t0
+        for (index, delay) in PrivateDataEraser.retryDelays.enumerated() {
+            now = now.addingTimeInterval(delay + 1)
+            XCTAssertThrowsError(try eraser.resumePending(now: now))
+            XCTAssertEqual(eraser.state(of: marker).attempts, index + 2)
+        }
+        let state = eraser.state(of: marker)
+        XCTAssertTrue(state.gaveUp)
+        XCTAssertEqual(state.attempts, PrivateDataEraser.maxAttempts)
+        // Retries never bumped again or touched data saved since.
+        XCTAssertEqual(EraseGeneration(paths: paths).capture(), afterFirst)
+        XCTAssertEqual(suggestions.entries().map(\.heard), ["new"])
+        XCTAssertTrue(exists(files.issuesFile))
+
+        // Given up: no more attempts, and it's reported.
+        XCTAssertEqual(try eraser.resumePending(now: now.addingTimeInterval(86_400)), [])
+        XCTAssertEqual(eraser.state(of: marker).attempts, PrivateDataEraser.maxAttempts)
+        XCTAssertEqual(eraser.persistentFailures().map(\.remaining), [["issues/stuck"]])
+        XCTAssertEqual(eraser.persistentFailures().first?.trigger, .historyCleared)
+    }
+
+    func testTryAgainAfterTheCauseIsFixedFinishesTheErase() throws {
+        let stuck = try makeStuckItem()
+        let marker = try eraser.markPending(.historyCleared)
+        XCTAssertThrowsError(try eraser.erase(.historyCleared, markers: [marker]))
+        eraser.updateState(of: marker) { $0.gaveUp = true; $0.attempts = PrivateDataEraser.maxAttempts }
+        XCTAssertEqual(eraser.persistentFailures().count, 1)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: stuck.path)
+        XCTAssertEqual(try eraser.retryAbandoned(), [.historyCleared])
+        XCTAssertFalse(exists(stuck))
+        XCTAssertTrue(eraser.pendingMarkers().isEmpty)
+        XCTAssertTrue(eraser.persistentFailures().isEmpty)
+    }
+
+    /// After a failed bump, a retry only bumps (nothing was left to delete).
+    func testARetryAfterAFailedBumpOnlyBumps() throws {
+        let counter = files.eraseGenerationFile(.history)
+        try write("x", to: counter.appendingPathComponent("block"))
+        let t0 = Date()
+        let marker = try eraser.markPending(.historyCleared, now: t0)
+        XCTAssertThrowsError(try eraser.erase(.historyCleared, markers: [marker], now: t0))
+        try FileManager.default.removeItem(at: counter)
+        try write("synthetic", to: files.suggestionsFile)  // saved since: must survive
+        XCTAssertEqual(try eraser.resumePending(now: t0.addingTimeInterval(PrivateDataEraser.retryDelays[0] + 1)), [.historyCleared])
+        XCTAssertEqual(EraseGeneration(paths: paths).current(.history), 1)
+        XCTAssertTrue(exists(files.suggestionsFile))
+        XCTAssertTrue(eraser.pendingMarkers().isEmpty)
+    }
+
+    /// A recordings-off sweep that fails has no marker of its own: it writes one.
+    func testAFailedSweepOffEraseIsRetriedLater() throws {
+        let audio = files.issuesAudioDirectory
+        try write("synthetic", to: audio.appendingPathComponent("stuck/a.aac"))
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: audio.appendingPathComponent("stuck").path)
+        addTeardownBlock { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: audio.appendingPathComponent("stuck").path) }
+        let store = RecordingStore(paths: paths)
+        store.sweep(retention: .off, sessions: [:])
+        XCTAssertNotNil(store.lastEraseError)
+        XCTAssertEqual(eraser.pendingMarkers().map(\.trigger), [.recordingsDeleted])
+        XCTAssertEqual(eraser.state(of: eraser.pendingMarkers()[0]).remaining, ["issues/audio/stuck"])
+    }
+
+    /// Re-review minor: a clear whose history write fails leaves no marker,
+    /// so nothing derived is erased later while history is intact.
+    func testAFailedClearLeavesNoMarker() throws {
+        let history = SessionHistory(paths: paths, limit: nil)
+        try history.append(SessionEntry(transcript: "synthetic", mode: "Raw", model: "base.en"))
+        try write("synthetic", to: files.suggestionsFile)
+        // Make sessions.json unreplaceable: a non-empty directory in its place.
+        try FileManager.default.removeItem(at: paths.sessionsFile)
+        try write("x", to: paths.sessionsFile.appendingPathComponent("block"))
+        XCTAssertThrowsError(try history.clear())
+        XCTAssertTrue(eraser.pendingMarkers().isEmpty)
+        RecordingStore(paths: paths).sweep(retention: .forever, sessions: [:], now: Date().addingTimeInterval(86_400))
+        XCTAssertTrue(exists(files.suggestionsFile))
     }
 
     // 2. Symbolic links

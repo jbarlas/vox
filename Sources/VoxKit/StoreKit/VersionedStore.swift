@@ -51,7 +51,8 @@ public struct UnreadableStoreError: Error, CustomStringConvertible, Equatable {
 /// - Every write is a read-modify-write under the store's own lock
 ///   (`StoreLock`, so it never nests), generation-checked against
 ///   `EraseGeneration`, and written with `SecureFile.writeAtomically` (0600).
-///   It first finishes any erase a crash interrupted (`PrivateDataEraser.resumePending()`).
+///   It never runs erase retries itself (`PrivateDataEraser.resumePending`
+///   runs at sweeps), so a lasting erase failure can't block or drop writes.
 /// - Reads take no lock: the file is only ever replaced by `rename`.
 /// - The file's directory is the store's own (`vocab/`, `issues/`): a write
 ///   creates it, or tightens it, to 0700, and refuses to write through a
@@ -127,8 +128,6 @@ public struct VersionedStore<Entry: Codable> {
     ///   that can't be parsed, and anything `body` throws (without writing).
     @discardableResult
     public func update<Value>(begunAt: EraseStamp, _ body: (inout [Entry]) throws -> Value) throws -> StoreWriteOutcome<Value> {
-        // Holding no lock yet: finish an erase a crash interrupted.
-        _ = try? PrivateDataEraser(paths: paths).resumePending()
         let directory = file.deletingLastPathComponent()
         try SecureFile.requireNoSymlinks(below: paths.supportDirectory, to: directory)
         // Before the lock: `FileLock` would otherwise create the directory

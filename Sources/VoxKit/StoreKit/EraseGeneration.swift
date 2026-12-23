@@ -52,9 +52,10 @@ public struct EraseGeneration: Sendable {
         self.files = PrivateDataFiles(paths: paths)
     }
 
-    /// Stands for a counter file that exists but can't be read. No write
-    /// stamped with it is ever permitted (fail closed); the next bump
-    /// replaces the file.
+    /// Stands for a counter file that exists but can't be read. A write
+    /// stamped with a real value before the file went bad is dropped (the
+    /// value changed); one stamped since is allowed, so a counter that stays
+    /// broken can't block every write. The next bump replaces the file.
     public static let unreadable = -1
 
     /// One scope's generation; 0 when no erase of it has run, `unreadable`
@@ -78,7 +79,7 @@ public struct EraseGeneration: Sendable {
     /// Whether a write that began at `stamp`, and depends on `scopes`, may
     /// still commit. Call it under the store's own lock.
     public func permitsWrite(begunAt stamp: EraseStamp, scopes: Set<EraseScope>) -> Bool {
-        scopes.allSatisfy { stamp[$0] != Self.unreadable && current($0) == stamp[$0] }
+        scopes.allSatisfy { current($0) == stamp[$0] }
     }
 
     /// Increments each of `scopes` under `erase.lock`; returns the new stamp.
