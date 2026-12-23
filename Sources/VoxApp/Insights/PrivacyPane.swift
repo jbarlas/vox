@@ -387,9 +387,9 @@ struct PrivacyPane: View {
     private var modelSourceDetail: String {
         switch settings.modelSource {
         case .dictation:
-            return "Uses \(model.analysisLLM.model), the model your default mode keeps loaded, so analysis never makes it unload."
+            return "Uses whichever of your modes' models Ollama already has loaded (\(model.analysisLLM.model) first), so analysis never makes Ollama unload one."
         case .custom:
-            return "Waits while loading this model could make Ollama unload the dictation model."
+            return "Runs only once Ollama has this model loaded, or nothing loaded, so it never unloads another."
         }
     }
 

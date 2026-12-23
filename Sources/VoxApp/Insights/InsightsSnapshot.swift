@@ -231,7 +231,7 @@ enum InsightsSnapshot {
         // analysis model (its endpoint fields showing).
         state.insights.previewQueueState(.waiting([
             .recentDictation(secondsLeft: 84),
-            .modelWouldEvict(analysisModel: "phi4-mini", dictationModel: "gemma4:26b"),
+            .modelWouldEvict(analysisModel: "phi4-mini", residentModels: ["gemma4:26b"]),
         ]))
         _ = state.insights.updateSettings { $0.llmAnalysis = true; $0.analysisModelSource = .custom }
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {

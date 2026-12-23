@@ -8,12 +8,20 @@ import XCTest
 private let unreachable = "http://127.0.0.1:9/v1"
 
 private final class FakeProbe: OllamaLoadedModelsProbe, @unchecked Sendable {
-    var loaded: [String]?
+    var answer: OllamaResidency
     private(set) var calls = 0
-    init(_ loaded: [String]?) { self.loaded = loaded }
-    func loadedModels(baseURL: String) async -> [String]? {
+    init(_ loaded: [String]) { answer = .loaded(loaded) }
+    init(answer: OllamaResidency) { self.answer = answer }
+    var loaded: [String] {
+        get { if case .loaded(let names) = answer { return names } else { return [] } }
+        set { answer = .loaded(newValue) }
+    }
+    /// Runs while the probe is "in flight".
+    var duringCall: (@Sendable () -> Void)?
+    func residency(baseURL: String) async -> OllamaResidency {
         calls += 1
-        return loaded
+        duringCall?()
+        return answer
     }
 }
 
@@ -45,8 +53,8 @@ private final class FakeScheduler: BackgroundActivityScheduling {
 @MainActor
 private final class FakeWork: InsightsAnalysisWork {
     var pending: Int
-    var analysis = LLMConfig(baseURL: unreachable, model: "gemma4:26b")
-    var dictation: LLMConfig? = LLMConfig(baseURL: unreachable, model: "gemma4:26b")
+    var candidates = [LLMConfig(baseURL: unreachable, model: "gemma4:26b")]
+    var usedModels: [String] = []
     var batches = 0
     var outcome: AnalysisBatchOutcome = .finished
     /// When set, a batch waits here until resumed or cancelled.
@@ -56,9 +64,10 @@ private final class FakeWork: InsightsAnalysisWork {
     init(pending: Int) { self.pending = pending }
 
     var hasPendingAnalysis: Bool { pending > 0 }
-    func analysisModels() -> (analysis: LLMConfig, dictation: LLMConfig?) { (analysis, dictation) }
-    func runAnalysisBatch() async -> AnalysisBatchOutcome {
+    func analysisCandidates() -> [LLMConfig] { candidates }
+    func runAnalysisBatch(using llm: LLMConfig) async -> AnalysisBatchOutcome {
         batches += 1
+        usedModels.append(llm.model)
         if holdBatches {
             await withTaskCancellationHandler {
                 await withCheckedContinuation { self.gate = $0 }
@@ -192,90 +201,168 @@ final class InsightsAnalysisQueueTests: XCTestCase {
         )
     }
 
-    // MARK: Model gate
+    // MARK: Model gate (what's resident, not what config says)
 
-    func testGateDefersASeparateModelThatWouldEvictTheLoadedDictationModel() async {
-        let analysis = LLMConfig(baseURL: unreachable, model: "phi4-mini")
-        let dictation = LLMConfig(baseURL: "http://localhost:9/v1", model: "gemma4:26b")
-        let decision = await InsightsAnalysisModelGate.decide(
-            analysis: analysis, dictation: dictation, probe: FakeProbe(["gemma4:26b"])
+    private func choose(_ models: [String], loaded: OllamaResidency) async -> (InsightsAnalysisModelGate.Decision, Int) {
+        let probe = FakeProbe(answer: loaded)
+        let decision = await InsightsAnalysisModelGate.choose(
+            candidates: models.map { LLMConfig(baseURL: unreachable, model: $0) }, probe: probe
         )
-        XCTAssertEqual(decision, .deferred(analysisModel: "phi4-mini", dictationModel: "gemma4:26b"))
+        return (decision, probe.calls)
     }
 
-    func testGateRunsWhenNothingWouldBeEvicted() async {
-        let analysis = LLMConfig(baseURL: unreachable, model: "phi4-mini")
-        let dictation = LLMConfig(baseURL: unreachable, model: "gemma4:26b")
-        // Dictation model not loaded: nothing to evict.
-        var decision = await InsightsAnalysisModelGate.decide(analysis: analysis, dictation: dictation, probe: FakeProbe([]))
-        XCTAssertEqual(decision, .run)
-        // Analysis model already resident (tag added by Ollama).
-        decision = await InsightsAnalysisModelGate.decide(
-            analysis: analysis, dictation: dictation, probe: FakeProbe(["gemma4:26b", "phi4-mini:latest"])
-        )
-        XCTAssertEqual(decision, .run)
-        // Not Ollama (or down): /api/ps unreadable.
-        decision = await InsightsAnalysisModelGate.decide(analysis: analysis, dictation: dictation, probe: FakeProbe(nil))
-        XCTAssertEqual(decision, .run)
+    private func model(_ decision: InsightsAnalysisModelGate.Decision) -> String? {
+        if case .run(let llm) = decision { return llm.model }
+        return nil
     }
 
-    func testGateNeverAsksOllamaForTheSameModelOrAnotherServer() async {
+    func testGateRunsOnAResidentModelAndAsksOnce() async {
+        let (decision, calls) = await choose(["phi4-mini", "gemma4:26b"], loaded: .loaded(["gemma4:26b"]))
+        XCTAssertEqual(model(decision), "gemma4:26b", "picks the resident candidate, not the first")
+        XCTAssertEqual(calls, 1)
+    }
+
+    func testGateDefersWhenAnotherModelIsResident() async {
+        let (decision, _) = await choose(["phi4-mini"], loaded: .loaded(["gemma4:26b"]))
+        XCTAssertEqual(decision, .deferred(.modelWouldEvict(analysisModel: "phi4-mini", residentModels: ["gemma4:26b"])))
+    }
+
+    func testGateRunsWhenNothingIsLoaded() async {
+        var (decision, _) = await choose(["phi4-mini"], loaded: .loaded([]))
+        XCTAssertEqual(model(decision), "phi4-mini")
+        (decision, _) = await choose(["phi4-mini"], loaded: .notRunning)
+        XCTAssertEqual(model(decision), "phi4-mini")
+        (decision, _) = await choose(["phi4-mini"], loaded: .notOllama)
+        XCTAssertEqual(model(decision), "phi4-mini")
+    }
+
+    func testGateFailsClosedWhenOllamaDoesNotAnswer() async {
+        let (decision, _) = await choose(["gemma4:26b"], loaded: .unknown)
+        XCTAssertEqual(decision, .deferred(.ollamaUnreadable))
+    }
+
+    func testGateNeverAsksAboutAHostedEndpoint() async {
         let probe = FakeProbe(["gemma4:26b"])
-        let dictation = LLMConfig(baseURL: unreachable, model: "gemma4:26b")
-        var decision = await InsightsAnalysisModelGate.decide(
-            analysis: LLMConfig(baseURL: unreachable, model: "gemma4:26b"), dictation: dictation, probe: probe
+        let decision = await InsightsAnalysisModelGate.choose(
+            candidates: [LLMConfig(baseURL: "https://api.example.com/v1", model: "big")], probe: probe
         )
-        XCTAssertEqual(decision, .run)
-        decision = await InsightsAnalysisModelGate.decide(
-            analysis: LLMConfig(baseURL: "http://127.0.0.1:8/v1", model: "phi4-mini"), dictation: dictation, probe: probe
-        )
-        XCTAssertEqual(decision, .run)
-        decision = await InsightsAnalysisModelGate.decide(
-            analysis: LLMConfig(baseURL: "https://api.example.com/v1", model: "phi4-mini"), dictation: dictation, probe: probe
-        )
-        XCTAssertEqual(decision, .run)
+        XCTAssertEqual(model(decision), "big")
         XCTAssertEqual(probe.calls, 0)
+    }
+
+    func testModelNamesMatchAcrossSpellingsButNotTags() async {
+        let gate = InsightsAnalysisModelGate.self
+        XCTAssertEqual(gate.normalizedModel("phi4-mini"), "phi4-mini:latest")
+        XCTAssertEqual(gate.normalizedModel("registry.ollama.ai/library/gemma4:26b"), "gemma4:26b")
+        XCTAssertEqual(gate.normalizedModel("library/Gemma4:26B"), "gemma4:26b")
+        XCTAssertEqual(gate.normalizedModel("hf.co/org/model"), "hf.co/org/model:latest")
+        XCTAssertNotEqual(gate.normalizedModel("gemma4:26b-mlx"), gate.normalizedModel("gemma4:26b"))
+        var (decision, _) = await choose(["phi4-mini"], loaded: .loaded(["registry.ollama.ai/library/phi4-mini:latest"]))
+        XCTAssertEqual(model(decision), "phi4-mini")
+        (decision, _) = await choose(["gemma4:26b"], loaded: .loaded(["gemma4:26b-mlx"]))
+        XCTAssertEqual(decision, .deferred(.modelWouldEvict(analysisModel: "gemma4:26b", residentModels: ["gemma4:26b-mlx"])))
+    }
+
+    func testPSInterpretation() {
+        let ok = Data(#"{"models":[{"name":"gemma4:26b","model":"gemma4:26b"}]}"#.utf8)
+        XCTAssertEqual(OllamaPSProbe.interpret(status: 200, data: ok), .loaded(["gemma4:26b", "gemma4:26b"]))
+        XCTAssertEqual(OllamaPSProbe.interpret(status: 200, data: Data("<html>".utf8)), .unknown)
+        XCTAssertEqual(OllamaPSProbe.interpret(status: 404, data: Data()), .notOllama)
+        XCTAssertEqual(OllamaPSProbe.interpret(status: 500, data: Data()), .unknown)
+        XCTAssertEqual(OllamaPSProbe.interpret(status: nil, data: Data()), .unknown)
+    }
+
+    func testPSProbeOnAClosedPortReportsNotRunning() async {
+        // Port 9 (discard) has no listener: connection refused, never Ollama.
+        let answer = await OllamaPSProbe(timeout: 2).residency(baseURL: unreachable)
+        XCTAssertEqual(answer, .notRunning)
     }
 
     func testPSParsing() {
         let body = #"{"models":[{"name":"gemma4:26b","model":"gemma4:26b","size":18300000000}]}"#
-        XCTAssertEqual(OllamaPSProbe.parse(Data(body.utf8)), ["gemma4:26b"])
+        XCTAssertEqual(OllamaPSProbe.parse(Data(body.utf8)), ["gemma4:26b", "gemma4:26b"])
         XCTAssertEqual(OllamaPSProbe.parse(Data(#"{"models":[]}"#.utf8)), [])
         XCTAssertNil(OllamaPSProbe.parse(Data("not json".utf8)))
     }
 
     func testPSProbeNeverCallsANonLoopbackHost() async {
-        let names = await OllamaPSProbe(timeout: 0.1).loadedModels(baseURL: "https://api.example.com/v1")
-        XCTAssertNil(names)
+        let answer = await OllamaPSProbe(timeout: 0.1).residency(baseURL: "https://api.example.com/v1")
+        XCTAssertEqual(answer, .unknown)
     }
 
     // MARK: Config resolution
 
-    func testDefaultSourceIsTheDictationModel() {
+    private func appModesConfig(defaultMode: String) -> VoxConfig {
         var config = VoxConfig()
         config.llm = LLMConfig(baseURL: unreachable, model: "phi4-mini")
+        config.modes.append(ModeDefinition(name: "Quick", kind: .llm, prompt: "Edit.", model: "phi4-mini"))
         config.modes.append(ModeDefinition(name: "Big", kind: .llm, prompt: "Edit.", model: "gemma4:26b"))
-        config.defaultMode = "Big"
+        config.defaultMode = defaultMode
         config.insights = InsightsConfig(llmAnalysis: true)
+        return config
+    }
+
+    func testDefaultSourceIsTheDictationModel() {
+        var config = appModesConfig(defaultMode: "Big")
         XCTAssertEqual(config.insightsSettings.modelSource, .dictation)
         XCTAssertEqual(config.insightsAnalysisLLM.model, "gemma4:26b")
         // An existing override keeps working: it reads as custom.
         config.insights?.analysisLLM = AnalysisLLMOverride(model: "qwen3:14b")
         XCTAssertEqual(config.insightsSettings.modelSource, .custom)
-        XCTAssertEqual(config.insightsAnalysisLLM.model, "qwen3:14b")
+        XCTAssertEqual(config.insightsAnalysisCandidates.map(\.model), ["qwen3:14b"])
         // Choosing "Same as dictation" wins over the stored override.
         config.insights?.analysisModelSource = .dictation
         XCTAssertEqual(config.insightsAnalysisLLM.model, "gemma4:26b")
     }
 
-    func testDictationSourceNeverFollowsADefaultModeToANewHost() {
+    /// Review blocker: a raw default with an LLM app mode (or a menu-bar
+    /// pick) on gemma. Ollama has gemma loaded; analysis must use it.
+    func testNonLLMDefaultWithAnAppModeUsesTheResidentModel() async {
+        let config = appModesConfig(defaultMode: "raw")
+        XCTAssertTrue(config.insightsAnalysisCandidates.map(\.model).contains("gemma4:26b"))
+        let decision = await InsightsAnalysisModelGate.choose(
+            candidates: config.insightsAnalysisCandidates, probe: FakeProbe(["gemma4:26b"])
+        )
+        XCTAssertEqual(model(decision), "gemma4:26b")
+    }
+
+    /// Review blocker: a phi4 default with gemma only through an app rule.
+    func testPhi4DefaultWithAGemmaAppModeNeverLoadsPhi4OverGemma() async {
+        let config = appModesConfig(defaultMode: "Quick")
+        XCTAssertEqual(config.insightsAnalysisLLM.model, "phi4-mini")
+        let decision = await InsightsAnalysisModelGate.choose(
+            candidates: config.insightsAnalysisCandidates, probe: FakeProbe(["gemma4:26b"])
+        )
+        XCTAssertEqual(model(decision), "gemma4:26b")
+    }
+
+    /// A menu-bar pick or another Ollama client loaded a model no mode
+    /// uses: nothing Vox would analyze with is resident, so it waits.
+    func testAForeignResidentModelDefers() async {
+        let config = appModesConfig(defaultMode: "Quick")
+        let decision = await InsightsAnalysisModelGate.choose(
+            candidates: config.insightsAnalysisCandidates, probe: FakeProbe(["llama3.3:70b"])
+        )
+        XCTAssertEqual(decision, .deferred(.modelWouldEvict(analysisModel: "phi4-mini", residentModels: ["llama3.3:70b"])))
+    }
+
+    func testCustomModelWaitsForItsOwnResidency() async {
+        var config = appModesConfig(defaultMode: "raw")
+        config.insights?.analysisLLM = AnalysisLLMOverride(model: "phi4-mini")
+        let decision = await InsightsAnalysisModelGate.choose(
+            candidates: config.insightsAnalysisCandidates, probe: FakeProbe(["gemma4:26b"])
+        )
+        XCTAssertEqual(decision, .deferred(.modelWouldEvict(analysisModel: "phi4-mini", residentModels: ["gemma4:26b"])))
+    }
+
+    func testDictationSourceNeverFollowsAModeToANewHost() {
         var config = VoxConfig()
         config.llm = LLMConfig(baseURL: unreachable, model: "phi4-mini")
         config.modes.append(
             ModeDefinition(name: "Hosted", kind: .llm, prompt: "Edit.", model: "big", baseURL: "https://api.example.com/v1")
         )
         config.defaultMode = "Hosted"
-        XCTAssertEqual(config.insightsAnalysisLLM.baseURL, unreachable)
+        XCTAssertEqual(config.insightsAnalysisCandidates.map(\.baseURL), [unreachable])
         XCTAssertEqual(config.insightsAnalysisLLM.model, "phi4-mini")
     }
 
@@ -366,17 +453,65 @@ final class InsightsAnalysisQueueTests: XCTestCase {
         XCTAssertEqual(probe.calls, 0, "Ollama isn't asked while something else is in the way")
     }
 
-    func testDefersAModelThatWouldEvictTheDictationModel() async {
-        work.analysis = LLMConfig(baseURL: unreachable, model: "phi4-mini")
+    func testDefersAModelThatWouldEvictAResidentOne() async {
+        work.candidates = [LLMConfig(baseURL: unreachable, model: "phi4-mini")]
         queue.start()
         let result = await queue.drain()
-        XCTAssertEqual(result, .deferred([.modelWouldEvict(analysisModel: "phi4-mini", dictationModel: "gemma4:26b")]))
+        XCTAssertEqual(result, .deferred([.modelWouldEvict(analysisModel: "phi4-mini", residentModels: ["gemma4:26b"])]))
         XCTAssertEqual(work.batches, 0)
         XCTAssertEqual(work.pending, 25)
-        // Once the dictation model is gone, nothing can be evicted.
+        // Once Ollama has nothing loaded, nothing can be evicted.
         probe.loaded = []
         let later = await queue.drain()
         XCTAssertEqual(later, .nothingToDo)
+        XCTAssertEqual(Set(work.usedModels), ["phi4-mini"])
+    }
+
+    func testBatchesRunOnTheModelTheGatePicked() async {
+        work.candidates = ["phi4-mini", "gemma4:26b"].map { LLMConfig(baseURL: unreachable, model: $0) }
+        queue.start()
+        _ = await queue.drain()
+        XCTAssertEqual(Set(work.usedModels), ["gemma4:26b"])
+    }
+
+    func testAMemoryWarningDuringTheProbeStillStopsTheBatch() async {
+        let conditions = conditions!
+        probe.duringCall = { conditions.value.memoryPressure = .warning }
+        queue.start()
+        let result = await queue.drain()
+        XCTAssertEqual(result, .deferred([.memoryPressure]))
+        XCTAssertEqual(work.batches, 0)
+    }
+
+    func testStoppingAManualRunDoesNotWakeTheQueue() async {
+        queue.start()
+        let before = clock.sleeps.count
+        let result = await queue.runManual { _ in .cancelled }
+        XCTAssertEqual(result, .cancelled)
+        for _ in 0..<200 { await Task.yield() }
+        XCTAssertEqual(clock.sleeps.count, before)
+    }
+
+    func testOllamaNotAnsweringDefers() async {
+        probe.answer = .unknown
+        queue.start()
+        let result = await queue.drain()
+        XCTAssertEqual(result, .deferred([.ollamaUnreadable]))
+        XCTAssertEqual(work.batches, 0)
+    }
+
+    func testADeferredQuietPeriodRearmsItsWakeUp() async {
+        queue.start()
+        queue.dictationWillStart()
+        queue.dictationDidFinish()
+        // Memory back to normal pokes the queue, replacing the quiet-period wake-up.
+        queue.memoryPressureChanged(.normal)
+        clock.now += 30
+        let before = clock.sleeps.count
+        let result = await queue.drain()
+        XCTAssertEqual(result, .deferred([.recentDictation(secondsLeft: 90)]))
+        for _ in 0..<1_000 where clock.sleeps.count == before { await Task.yield() }
+        XCTAssertEqual(clock.sleeps.last, 91)
     }
 
     func testSystemShouldDeferStopsBetweenBatches() async {
@@ -420,19 +555,19 @@ final class InsightsAnalysisQueueTests: XCTestCase {
     func testManualRunSkipsTheQuietPeriodButNotADictation() async {
         queue.dictationWillStart()
         var ran = false
-        var result = await queue.runManual { ran = true; return .finished }
+        var result = await queue.runManual { _ in ran = true; return .finished }
         XCTAssertEqual(result, .deferred([.dictating]))
         XCTAssertFalse(ran)
         queue.dictationDidFinish()
-        result = await queue.runManual { ran = true; return .finished }
+        result = await queue.runManual { _ in ran = true; return .finished }
         XCTAssertEqual(result, .drained)
         XCTAssertTrue(ran)
     }
 
     func testManualRunStillHonoursTheModelGate() async {
-        work.analysis = LLMConfig(baseURL: unreachable, model: "phi4-mini")
-        let result = await queue.runManual { XCTFail("must not run"); return .finished }
-        XCTAssertEqual(result, .deferred([.modelWouldEvict(analysisModel: "phi4-mini", dictationModel: "gemma4:26b")]))
+        work.candidates = [LLMConfig(baseURL: unreachable, model: "phi4-mini")]
+        let result = await queue.runManual { _ in XCTFail("must not run"); return .finished }
+        XCTAssertEqual(result, .deferred([.modelWouldEvict(analysisModel: "phi4-mini", residentModels: ["gemma4:26b"])]))
     }
 
     func testStateChangesAreReported() async {

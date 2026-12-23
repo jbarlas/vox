@@ -70,7 +70,11 @@ public enum AnalysisWaitReason: Equatable, Sendable {
     case thermal
     case lowPowerMode
     case userActive
-    case modelWouldEvict(analysisModel: String, dictationModel: String)
+    /// Ollama has other models loaded, and loading this one could push one
+    /// of them out (it doesn't say whether it would fit).
+    case modelWouldEvict(analysisModel: String, residentModels: [String])
+    /// Ollama didn't say which models are loaded, so Vox doesn't guess.
+    case ollamaUnreadable
     /// The system asked background work to wait (`shouldDefer`).
     case systemBusy
 
@@ -83,8 +87,9 @@ public enum AnalysisWaitReason: Equatable, Sendable {
         case .thermal: return "the Mac is running hot"
         case .lowPowerMode: return "Low Power Mode is on"
         case .userActive: return "you're using the Mac"
-        case .modelWouldEvict(let analysis, let dictation):
-            return "loading \(analysis) could unload \(dictation), which dictation uses"
+        case .modelWouldEvict(let analysis, let resident):
+            return "loading \(analysis) could unload \(resident.joined(separator: ", "))"
+        case .ollamaUnreadable: return "Ollama didn't say which models are loaded"
         case .systemBusy: return "macOS asked background work to wait"
         }
     }
@@ -165,11 +170,12 @@ public protocol BackgroundActivityScheduling: AnyObject {
 @MainActor
 public protocol InsightsAnalysisWork: AnyObject {
     var hasPendingAnalysis: Bool { get }
-    /// The analysis endpoint and the default dictation mode's (`nil` when it
-    /// isn't an LLM mode), read fresh for each drain.
-    func analysisModels() -> (analysis: LLMConfig, dictation: LLMConfig?)
-    /// Analyses one batch. Must stop promptly when its task is cancelled.
-    func runAnalysisBatch() async -> AnalysisBatchOutcome
+    /// The endpoints the pass may use, most preferred first
+    /// (`VoxConfig.insightsAnalysisCandidates`), read fresh for each drain.
+    func analysisCandidates() -> [LLMConfig]
+    /// Analyses one batch with `llm` (the gate's pick). Must stop promptly
+    /// when its task is cancelled.
+    func runAnalysisBatch(using llm: LLMConfig) async -> AnalysisBatchOutcome
 }
 
 public enum AnalysisBatchOutcome: Equatable, Sendable {
@@ -319,13 +325,16 @@ public final class InsightsAnalysisQueue {
                 state = .idle
                 return .nothingToDo
             }
-            let reasons = await waitReasons(manual: false)
-            if !reasons.isEmpty {
-                state = .waiting(reasons)
-                return .deferred(reasons)
+            let check = await evaluate(manual: false)
+            guard let llm = check.llm, check.reasons.isEmpty else {
+                state = .waiting(check.reasons)
+                // The quiet period ends on its own: come back then rather
+                // than at the next heartbeat.
+                for case .recentDictation(let seconds) in check.reasons { wake(after: TimeInterval(seconds) + 1) }
+                return .deferred(check.reasons)
             }
             state = .running
-            let outcome = await runBatch { await work.runAnalysisBatch() }
+            let outcome = await runBatch { await work.runAnalysisBatch(using: llm) }
             switch outcome {
             case .finished:
                 if scheduler.shouldDefer {
@@ -334,7 +343,7 @@ public final class InsightsAnalysisQueue {
                 }
                 continue
             case .cancelled:
-                let reasons = await waitReasons(manual: false)
+                let reasons = await evaluate(manual: false).reasons
                 state = work.hasPendingAnalysis && !reasons.isEmpty ? .waiting(reasons) : .idle
                 return .cancelled
             case .failed:
@@ -347,17 +356,18 @@ public final class InsightsAnalysisQueue {
     /// "Analyze now" and friends: one run of `body`, if the hard conditions
     /// allow it. Returns the reasons it didn't run.
     @discardableResult
-    public func runManual(_ body: @escaping @MainActor () async -> AnalysisBatchOutcome) async -> DrainResult {
+    public func runManual(_ body: @escaping @MainActor (LLMConfig) async -> AnalysisBatchOutcome) async -> DrainResult {
         guard !draining else { return .busy }
         draining = true
         defer { draining = false }
-        let reasons = await waitReasons(manual: true)
-        guard reasons.isEmpty else { return .deferred(reasons) }
+        let check = await evaluate(manual: true)
+        guard let llm = check.llm, check.reasons.isEmpty else { return .deferred(check.reasons) }
         let previous = state
         state = .running
-        let outcome = await runBatch(body)
+        let outcome = await runBatch { await body(llm) }
         state = previous == .running ? .idle : previous
-        if isScheduled { wake(after: 0) }
+        // Stop means stop: a cancelled run doesn't hand over to the queue.
+        if isScheduled, outcome == .finished { wake(after: 0) }
         switch outcome {
         case .finished: return .drained
         case .cancelled: return .cancelled
@@ -365,8 +375,9 @@ public final class InsightsAnalysisQueue {
         }
     }
 
-    /// Every reason to wait right now, including the Ollama check.
-    public func waitReasons(manual: Bool) async -> [AnalysisWaitReason] {
+    /// Every reason to wait right now, including the Ollama check, and the
+    /// endpoint to use when there is none.
+    public func evaluate(manual: Bool) async -> (reasons: [AnalysisWaitReason], llm: LLMConfig?) {
         var snapshot = conditions.current()
         snapshot.memoryPressure = max(snapshot.memoryPressure, memoryPressure)
         var reasons = policy.waitReasons(
@@ -374,18 +385,26 @@ public final class InsightsAnalysisQueue {
             conditions: snapshot, manual: manual
         )
         // Only ask Ollama when nothing else is in the way.
-        guard reasons.isEmpty, let work else { return reasons }
-        let models = work.analysisModels()
-        let decision = await InsightsAnalysisModelGate.decide(
-            analysis: models.analysis, dictation: models.dictation, probe: probe
-        )
-        if case .deferred(let analysis, let dictation) = decision {
-            reasons.append(.modelWouldEvict(analysisModel: analysis, dictationModel: dictation))
+        guard reasons.isEmpty, let work else { return (reasons, nil) }
+        var chosen: LLMConfig?
+        switch await InsightsAnalysisModelGate.choose(candidates: work.analysisCandidates(), probe: probe) {
+        case .run(let llm): chosen = llm
+        case .deferred(let reason): reasons.append(reason)
         }
-        // A dictation may have started while Ollama answered.
-        if dictating { reasons.insert(.dictating, at: 0) }
-        return reasons
+        // A dictation or a memory warning may have arrived while Ollama
+        // answered: check everything again before anything runs.
+        var after = conditions.current()
+        after.memoryPressure = max(after.memoryPressure, memoryPressure)
+        reasons += policy.waitReasons(
+            dictating: dictating, lastDictationEnded: lastDictationEnded, now: now(),
+            conditions: after, manual: manual
+        )
+        return (reasons, reasons.isEmpty ? chosen : nil)
     }
+
+    /// True while a drain is checking conditions or asking Ollama, before
+    /// any batch runs.
+    public var isChecking: Bool { draining && state != .running }
 
     private func runBatch(_ body: @escaping @MainActor () async -> AnalysisBatchOutcome) async -> AnalysisBatchOutcome {
         let task = Task { @MainActor in await body() }

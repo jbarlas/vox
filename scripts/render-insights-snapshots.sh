@@ -15,9 +15,18 @@ SCRATCH="$(mktemp -d)"
 trap 'rm -rf "$SCRATCH"' EXIT
 
 swift build --package-path "$ROOT" --product VoxApp >/dev/null
+swift build --package-path "$ROOT" --product vox >/dev/null
 BIN="$(swift build --package-path "$ROOT" --show-bin-path)/VoxApp"
+VOX="$(swift build --package-path "$ROOT" --show-bin-path)/vox"
 
 mkdir -p "$SCRATCH/demo" "$SCRATCH/upgrade" "$OUT"
+# Point every scratch home's LLM at a port nothing listens on, so no render
+# can reach a real endpoint (a local Ollama in particular: a request there
+# can evict the owner's loaded model). VoxApp also skips its model-list
+# probe in a render process.
+for home in demo upgrade; do
+  VOX_HOME="$SCRATCH/$home" "$VOX" config set llm.base_url http://127.0.0.1:9/v1 >/dev/null
+done
 
 # Real Liquid Glass never draws offscreen (a glass card renders as an empty
 # rim), so every render shows the macOS 13–15 fallback look. Check real

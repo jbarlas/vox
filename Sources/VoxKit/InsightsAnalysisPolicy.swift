@@ -16,24 +16,20 @@ import FoundationNetworking
 ///    (`InsightsAnalysisQueue`, which adds the memory, thermal and idle
 ///    conditions).
 ///
-/// 2. **Model** (`InsightsAnalysisModelGate`): by default the pass uses the
-///    same model as the default dictation mode (`AnalysisModelSource
-///    .dictation`), so it can only ever reuse a model that is already
-///    loaded and never makes Ollama evict the dictation model. With a
-///    custom analysis model on the same loopback Ollama as the dictation
-///    model, Vox asks Ollama what's loaded (`/api/ps`) first: if the
-///    dictation model is loaded and the analysis model isn't, loading it
-///    could evict the dictation model. Ollama doesn't report free memory,
-///    so Vox can't tell whether it would, and defers the pass (rows stay
-///    pending and are retried on the next idle pass). When `/api/ps` can't
-///    be read at all (not Ollama, e.g. LiteLLM, or Ollama is down) there's
-///    no Ollama eviction to avoid and the pass runs as before.
-public enum AnalysisModelSource: String, Codable, Sendable, CaseIterable {
-    /// The default dictation mode's model and endpoint (recommended).
-    case dictation
-    /// `insights.analysis_llm` (endpoint override fields).
-    case custom
-}
+/// 2. **Model** (`InsightsAnalysisModelGate`): based on what Ollama has
+///    resident (`/api/ps`), never on a guess from config. A loopback pass
+///    runs only on a model that is already loaded, or when nothing is
+///    loaded at all (so nothing can be evicted). Ollama doesn't report free
+///    memory, so "would it fit next to what's loaded" can't be answered and
+///    counts as no. This covers every mode, app mode, menu-bar pick and any
+///    other Ollama client. With "Same as dictation" (the default) the pass
+///    picks whichever of the modes' models is resident; with "Custom" it
+///    waits until its own model is resident or Ollama is empty. When
+///    `/api/ps` doesn't answer (timeout, error, malformed reply) the pass
+///    waits: it fails closed. Connection refused (Ollama not running) and a
+///    server without `/api/ps` (404: not Ollama, e.g. LM Studio) can't evict
+///    anything in Ollama and run. A local proxy in front of Ollama (LiteLLM)
+///    is not seen through.
 
 public enum InsightsAnalysisTiming {
     /// No background pass within this long after a dictation ends.
@@ -56,63 +52,91 @@ public enum InsightsAnalysisTiming {
     }
 }
 
-/// What Ollama has in memory, by model name. `nil` means it couldn't be
-/// read (not Ollama, unreachable, or a malformed reply).
+public enum AnalysisModelSource: String, Codable, Sendable, CaseIterable {
+    /// Whichever of the modes' models Ollama has loaded (recommended).
+    case dictation
+    /// `insights.analysis_llm` (endpoint override fields).
+    case custom
+}
+
+/// What `/api/ps` said about a server.
+public enum OllamaResidency: Equatable, Sendable {
+    /// These models are loaded (may be empty).
+    case loaded([String])
+    /// Connection refused: no server, so nothing is loaded.
+    case notRunning
+    /// It answered, but has no `/api/ps` (404/405): not Ollama.
+    case notOllama
+    /// Timeout, server error or a reply that isn't `/api/ps`'s: unknown.
+    case unknown
+}
+
 public protocol OllamaLoadedModelsProbe: Sendable {
-    func loadedModels(baseURL: String) async -> [String]?
+    func residency(baseURL: String) async -> OllamaResidency
 }
 
 /// `GET /api/ps` on the endpoint's native root. Only ever called for a
-/// loopback endpoint (`InsightsAnalysisModelGate` checks first).
+/// loopback endpoint; loads nothing.
 public struct OllamaPSProbe: OllamaLoadedModelsProbe {
     let session: URLSession
     let timeout: TimeInterval
 
-    public init(session: URLSession = .shared, timeout: TimeInterval = 3) {
+    public init(session: URLSession = .shared, timeout: TimeInterval = 5) {
         self.session = session
         self.timeout = timeout
     }
 
-    public func loadedModels(baseURL: String) async -> [String]? {
+    public func residency(baseURL: String) async -> OllamaResidency {
         guard let host = URL(string: baseURL)?.host, LLMConfig.isLoopback(host),
             let root = OllamaControl.nativeRoot(for: baseURL)
-        else { return nil }
+        else { return .unknown }
         var request = URLRequest(url: root.appendingPathComponent("api/ps"))
         request.timeoutInterval = timeout
-        guard let (data, response) = try? await session.data(for: request),
-            let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode)
-        else { return nil }
-        return Self.parse(data)
+        do {
+            let (data, response) = try await session.data(for: request)
+            return Self.interpret(status: (response as? HTTPURLResponse)?.statusCode, data: data)
+        } catch let error as URLError where error.code == .cannotConnectToHost {
+            return .notRunning
+        } catch {
+            return .unknown
+        }
     }
 
-    /// `{"models":[{"name":"gemma4:26b","model":"gemma4:26b",...}]}` → names.
+    public static func interpret(status: Int?, data: Data) -> OllamaResidency {
+        switch status {
+        case .some(200..<300): return parse(data).map(OllamaResidency.loaded) ?? .unknown
+        case .some(404), .some(405): return .notOllama
+        default: return .unknown
+        }
+    }
+
+    /// `{"models":[{"name":"gemma4:26b","model":"gemma4:26b",...}]}` →
+    /// every name and model id given.
     public static func parse(_ data: Data) -> [String]? {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
             let models = object["models"] as? [[String: Any]]
         else { return nil }
-        return models.compactMap { ($0["name"] as? String) ?? ($0["model"] as? String) }
+        return models.flatMap { entry in [entry["name"], entry["model"]].compactMap { $0 as? String } }
     }
 }
 
 public enum InsightsAnalysisModelGate {
     public enum Decision: Equatable, Sendable {
-        case run
-        /// Loading `analysisModel` could evict `dictationModel`.
-        case deferred(analysisModel: String, dictationModel: String)
-
-        public var message: String? {
-            guard case .deferred(let analysis, let dictation) = self else { return nil }
-            return "Waiting: loading \(analysis) could unload \(dictation), which dictation uses. "
-                + "Choose “Same as dictation” to analyze with the loaded model."
-        }
+        case run(LLMConfig)
+        case deferred(AnalysisWaitReason)
     }
 
-    /// Ollama's names carry a tag; a config's may not ("phi4-mini" is
-    /// "phi4-mini:latest").
+    /// One spelling per Ollama model: lowercased, without the default
+    /// registry and `library/` namespace, with the implicit `:latest` tag.
+    /// A different tag (`gemma4:26b` vs `gemma4:26b-mlx`) is a different
+    /// model and stays different: loading it would still evict.
     public static func normalizedModel(_ name: String) -> String {
-        let lower = name.trimmingCharacters(in: .whitespaces).lowercased()
-        let lastComponent = lower.split(separator: "/").last.map(String.init) ?? lower
-        return lastComponent.contains(":") ? lower : lower + ":latest"
+        var model = name.trimmingCharacters(in: .whitespaces).lowercased()
+        for prefix in ["registry.ollama.ai/", "library/"] where model.hasPrefix(prefix) {
+            model.removeFirst(prefix.count)
+        }
+        let last = model.split(separator: "/").last.map(String.init) ?? model
+        return last.contains(":") ? model : model + ":latest"
     }
 
     /// Same Ollama server: both loopback (any loopback spelling) on the
@@ -122,33 +146,50 @@ public enum InsightsAnalysisModelGate {
             let ha = ua.host, let hb = ub.host,
             LLMConfig.isLoopback(ha), LLMConfig.isLoopback(hb)
         else { return false }
-        func port(_ url: URL) -> Int { url.port ?? (url.scheme?.lowercased() == "https" ? 443 : 80) }
         return port(ua) == port(ub)
     }
 
-    /// Whether the pass may run now with `analysis`, given the model the
-    /// default dictation mode uses (`nil` if it isn't an LLM mode).
-    public static func decide(
-        analysis: LLMConfig,
-        dictation: LLMConfig?,
-        probe: OllamaLoadedModelsProbe
-    ) async -> Decision {
-        guard let dictation,
-            normalizedModel(analysis.model) != normalizedModel(dictation.model),
-            sameLoopbackServer(analysis.baseURL, dictation.baseURL)
-        else { return .run }
-        guard let loaded = await probe.loadedModels(baseURL: dictation.baseURL) else { return .run }
-        return decide(analysisModel: analysis.model, dictationModel: dictation.model, loaded: loaded)
-    }
+    private static func port(_ url: URL) -> Int { url.port ?? (url.scheme?.lowercased() == "https" ? 443 : 80) }
 
-    /// The pure core: given what's loaded, run or defer.
-    public static func decide(analysisModel: String, dictationModel: String, loaded: [String]) -> Decision {
-        let names = Set(loaded.map(normalizedModel))
-        // Nothing to evict, or the analysis model is already resident.
-        if !names.contains(normalizedModel(dictationModel)) || names.contains(normalizedModel(analysisModel)) {
-            return .run
+    /// Picks the model to analyze with from `candidates` (in preference
+    /// order), or defers. Asks each loopback server once.
+    public static func choose(candidates: [LLMConfig], probe: OllamaLoadedModelsProbe) async -> Decision {
+        guard let first = candidates.first else { return .deferred(.ollamaUnreadable) }
+        // A hosted endpoint can't evict anything on this Mac.
+        if !first.isLoopbackEndpoint { return .run(first) }
+        var answers: [(server: String, residency: OllamaResidency)] = []
+        func residency(of config: LLMConfig) async -> OllamaResidency {
+            if let known = answers.first(where: { sameLoopbackServer($0.server, config.baseURL) }) { return known.residency }
+            let answer = await probe.residency(baseURL: config.baseURL)
+            answers.append((config.baseURL, answer))
+            return answer
         }
-        return .deferred(analysisModel: analysisModel, dictationModel: dictationModel)
+        let local = candidates.filter(\.isLoopbackEndpoint)
+        // 1. Already resident: costs no memory at all.
+        for candidate in local {
+            if case .loaded(let names) = await residency(of: candidate),
+                Set(names.map(normalizedModel)).contains(normalizedModel(candidate.model))
+            {
+                return .run(candidate)
+            }
+        }
+        // 2. Nothing there to evict.
+        for candidate in local {
+            switch await residency(of: candidate) {
+            case .loaded(let names) where names.isEmpty: return .run(candidate)
+            case .notRunning, .notOllama: return .run(candidate)
+            default: continue
+            }
+        }
+        // 3. Wait. Say what's loaded, or that Ollama didn't answer.
+        switch await residency(of: first) {
+        case .loaded(let names):
+            var seen = Set<String>()
+            let resident = names.filter { seen.insert(normalizedModel($0)).inserted }
+            return .deferred(.modelWouldEvict(analysisModel: first.model, residentModels: resident))
+        default:
+            return .deferred(.ollamaUnreadable)
+        }
     }
 }
 
@@ -160,23 +201,36 @@ extension VoxConfig {
         return llm.effective(for: mode)
     }
 
-    /// The endpoint the Insights analysis pass talks to.
+    /// Every endpoint the pass may use, most preferred first; the gate runs
+    /// the first one that is resident (or can't evict anything).
     ///
-    /// `.dictation` uses the default dictation mode's model when that mode
-    /// runs on this Mac or on the modes' own endpoint. A default mode
-    /// pointed at some other hosted provider is not followed: that would
-    /// start sending transcripts somewhere new without being asked. Then,
-    /// or when the default mode isn't an LLM mode, it's `llm` as is.
-    public var insightsAnalysisLLM: LLMConfig {
+    /// `.custom` is just the override. `.dictation` is the default mode's
+    /// model, then every other LLM mode's (app modes and menu-bar picks use
+    /// these), then `llm` itself. A mode on a hosted host other than the
+    /// modes' own endpoint is left out: following it would start sending
+    /// transcripts somewhere new without being asked.
+    public var insightsAnalysisCandidates: [LLMConfig] {
         let settings = insightsSettings
-        switch settings.modelSource {
-        case .custom:
-            return settings.effectiveLLM(base: llm)
-        case .dictation:
-            guard let dictation = defaultDictationLLM,
-                dictation.isLoopbackEndpoint || dictation.baseURL == llm.baseURL
-            else { return llm }
-            return dictation
+        guard settings.modelSource == .dictation else { return [settings.effectiveLLM(base: llm)] }
+        var ordered: [LLMConfig] = []
+        if let main = defaultDictationLLM { ordered.append(main) }
+        ordered += modes.filter { $0.kind == .llm }.map { llm.effective(for: $0) }
+        ordered.append(llm)
+        var seen = Set<String>()
+        return ordered.filter { candidate in
+            guard candidate.isLoopbackEndpoint || candidate.baseURL == llm.baseURL else { return false }
+            return seen.insert(candidate.baseURL + "|" + InsightsAnalysisModelGate.normalizedModel(candidate.model)).inserted
         }
+    }
+
+    /// Every LLM mode's endpoint and model.
+    public var llmModeEndpoints: [LLMConfig] {
+        modes.filter { $0.kind == .llm }.map { llm.effective(for: $0) }
+    }
+
+    /// The preferred analysis endpoint, for display (the gate may pick
+    /// another resident candidate at run time).
+    public var insightsAnalysisLLM: LLMConfig {
+        insightsAnalysisCandidates.first ?? llm
     }
 }

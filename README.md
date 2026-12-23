@@ -197,20 +197,20 @@ list (Coding & tools, Email & messages, Planning & tasks, Docs & writing,
 Meetings & notes, Research, Property & business, Personal, Other) and keeps a
 specific free-form **topic** under it, plus a one-line summary (shown in Recent
 sessions and searchable). By default (**Insights analysis model: Same as
-dictation**, `insights.analysis_model_source dictation`) it uses your default
-mode's model, which Ollama already has loaded, so analysis never makes Ollama
-unload the model your dictations need (a default mode on a hosted provider is
-not followed: then it uses the modes' endpoint). **Custom** uses the endpoint
-override instead. Analysis waits in a queue (the stats rows not yet analysed,
-so it survives a restart) and runs only at a quiet moment: not during a
-dictation or for 2 minutes after one, not under memory pressure or with less
-than 2 GB free, not when the Mac is hot or in Low Power Mode, with "When idle"
-only after a minute without input, and, for a custom model on the same Ollama,
-only if Ollama (`/api/ps`) shows that loading it can't push out the loaded
-dictation model. macOS can delay it further (Vox schedules it with
-`NSBackgroundActivityScheduler`). Insights and Privacy & data show "Waiting for
-a quiet moment" and why. A dictation stops a batch at once; it resumes later.
-When the analysis endpoint is not on this Mac, Privacy & data says so. Top categories expands each category into its topics,
+dictation**, `insights.analysis_model_source dictation`) it uses whichever of
+your modes' models Ollama already has loaded, so analysis never makes Ollama
+unload a model your dictations need (modes on a hosted provider other than the
+modes' endpoint are not followed). **Custom** uses the endpoint override, and
+on a local Ollama runs only once that model is loaded or nothing is. Analysis
+waits in a queue (the stats rows not yet analysed, so it survives a restart)
+and runs only at a quiet moment: not during a dictation or for 2 minutes after
+one, not under memory pressure or with less than 2 GB free, not when the Mac
+is hot or in Low Power Mode, with "When idle" only after a minute without
+input, and on a local Ollama only on a model it already has loaded (`/api/ps`)
+or when it has none loaded; if Ollama doesn't answer, it waits. macOS can
+delay it further (Vox schedules it with `NSBackgroundActivityScheduler`).
+Insights and Privacy & data show "Waiting for a quiet moment" and why. A
+dictation stops a batch at once; it resumes later. When the analysis endpoint is not on this Mac, Privacy & data says so. Top categories expands each category into its topics,
 and "Show these sessions" opens History filtered to it. Edit the list with
 "Edit…" in Privacy & data, or with `vox config set insights.categories "A, B, C"`
 (`default` restores it). "Other" is always kept, and a model's answer outside

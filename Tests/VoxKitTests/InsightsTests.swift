@@ -525,6 +525,27 @@ final class InsightsAnalyzerTests: XCTestCase {
         XCTAssertEqual(again, InsightsAnalyzer.Outcome())
     }
 
+    func testAResultThatCannotBeSavedStopsThePass() async throws {
+        let first = InsightsRow(startedAt: Date(), words: 5)
+        let second = InsightsRow(startedAt: Date().addingTimeInterval(1), words: 5)
+        try store.append(first)
+        try store.append(second)
+        // A read-only analysis log: every append fails.
+        let log = VoxPaths(supportDirectory: directory).insightsAnalysisFile
+        try Data().write(to: log)
+        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: log.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: log.path) }
+        let requests = Box(0)
+        do {
+            _ = try await analyzer(texts: [first.id: "one", second.id: "two"]) { _ in
+                requests.value += 1
+                return #"{"topic":"t","summary":"s"}"#
+            }.run()
+            XCTFail("a failed save must not count as analyzed")
+        } catch {}
+        XCTAssertEqual(requests.value, 1, "stops at the first unsaved result instead of paying for more")
+    }
+
     func testNonJSONIsRetriedThenMarkedFailedAfterThreeTries() async throws {
         let row = InsightsRow(startedAt: Date(), words: 5)
         try store.append(row)

@@ -282,12 +282,15 @@ public struct InsightsAnalyzer: Sendable {
                         record.categoryVerdict = priorGood.categoryVerdict
                         record.categoryJudged = priorGood.categoryJudged
                     }
-                    try? store.appendAnalysis(record)
+                    // A result that can't be saved stops the pass.
+                    do { try store.appendAnalysis(record) } catch { throw AnalysisSaveError(underlying: error) }
                     outcome.analyzed += 1
                     onProgress?(outcome)
                     continue
                 }
                 failure = "The reply was not the expected JSON"
+            } catch let error as AnalysisSaveError {
+                throw error
             } catch {
                 if Task.isCancelled || error is CancellationError {
                     outcome.cancelled = true
@@ -372,8 +375,10 @@ public struct InsightsAnalyzer: Sendable {
                 var updated = record
                 updated.category = category
                 updated.categorySource = .llmFromSummary
-                try? store.appendAnalysis(updated)
+                do { try store.appendAnalysis(updated) } catch { throw AnalysisSaveError(underlying: error) }
                 outcome.analyzed += 1
+            } catch let error as AnalysisSaveError {
+                throw error
             } catch {
                 if Task.isCancelled || error is CancellationError {
                     outcome.cancelled = true
@@ -387,16 +392,25 @@ public struct InsightsAnalyzer: Sendable {
     }
 }
 
+/// A result came back but couldn't be written. Ends the pass: the row stays
+/// pending, and asking again at once would only pay for the same answer.
+public struct AnalysisSaveError: LocalizedError {
+    public let underlying: Error
+    public var errorDescription: String? { "Couldn't save the analysis: \(underlying.localizedDescription)" }
+}
+
 extension InsightsAnalyzer {
     /// Ollama's /v1 endpoint resets a model's expiry to the server default
     /// on every request (see `ModeRunner`). The pass usually runs on the
     /// dictation model, so put the user's `keep_alive` back afterwards or it
-    /// would unload sooner than they asked. Only for the dictation model: a
-    /// separate analysis model should be free to expire.
-    public static func reassertKeepAlive(_ llm: LLMConfig, dictation: LLMConfig?) async {
-        guard llm.keepAlive != nil, llm.isLoopbackEndpoint, let dictation,
-            InsightsAnalysisModelGate.normalizedModel(llm.model) == InsightsAnalysisModelGate.normalizedModel(dictation.model),
-            InsightsAnalysisModelGate.sameLoopbackServer(llm.baseURL, dictation.baseURL)
+    /// would unload sooner than they asked. Only for one of the modes' own
+    /// models: a separate analysis model should be free to expire.
+    public static func reassertKeepAlive(_ llm: LLMConfig, modeModels: [LLMConfig]) async {
+        guard llm.keepAlive != nil, llm.isLoopbackEndpoint,
+            modeModels.contains(where: {
+                InsightsAnalysisModelGate.normalizedModel($0.model) == InsightsAnalysisModelGate.normalizedModel(llm.model)
+                    && InsightsAnalysisModelGate.sameLoopbackServer($0.baseURL, llm.baseURL)
+            })
         else { return }
         await OllamaControl.preload(config: llm)
     }

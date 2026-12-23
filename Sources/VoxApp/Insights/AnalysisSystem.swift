@@ -32,8 +32,8 @@ struct MacSystemConditions: SystemConditionsSource {
         }
     }
 
-    /// Free, inactive, purgeable and speculative pages: what macOS can hand
-    /// out without swapping.
+    /// Free, inactive and purgeable pages: what macOS can hand out without
+    /// swapping. Speculative pages are already counted in `free_count`.
     static func availableMemory() -> UInt64? {
         var stats = vm_statistics64()
         var count = mach_msg_type_number_t(MemoryLayout<vm_statistics64_data_t>.size / MemoryLayout<integer_t>.size)
@@ -45,8 +45,7 @@ struct MacSystemConditions: SystemConditionsSource {
         guard result == KERN_SUCCESS else { return nil }
         var pageSize: vm_size_t = 0
         host_page_size(mach_host_self(), &pageSize)
-        let pages = UInt64(stats.free_count) + UInt64(stats.inactive_count)
-            + UInt64(stats.purgeable_count) + UInt64(stats.speculative_count)
+        let pages = UInt64(stats.free_count) + UInt64(stats.inactive_count) + UInt64(stats.purgeable_count)
         return pages * UInt64(pageSize)
     }
 

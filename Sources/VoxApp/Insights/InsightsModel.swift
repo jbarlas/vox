@@ -291,6 +291,7 @@ final class InsightsModel: ObservableObject {
 
     func configDidChange(_ config: VoxConfig) {
         let retentionChanged = settings.retentionDays != config.insightsSettings.retentionDays
+        let analysisWasOn = settings.analysisEnabled
         settings = config.insightsSettings
         if retentionChanged, let days = settings.retentionDays {
             let store = store
@@ -306,6 +307,8 @@ final class InsightsModel: ObservableObject {
         keepRecordingsSetting = config.output.keepRecordings
         // A shorter period (or off) applies at once.
         if keepRecordingsSetting != retentionWas { Task { await sweepRecordings() } }
+        // Switched off: a manual pass in flight stops too.
+        if analysisWasOn, !settings.analysisEnabled { analysisTask?.cancel() }
         updateQueueSchedule()
         recompute()
     }
@@ -519,7 +522,7 @@ final class InsightsModel: ObservableObject {
 
     /// Runs the pass now over pending rows (the "Analyze now" button).
     func analyzeNow() {
-        runManual { await self.performAnalysis(ids: nil, limit: nil, manual: true) }
+        runManual { llm in await self.performAnalysis(ids: nil, limit: nil, manual: true, llm: llm) }
     }
 
     /// Re-runs the pass over the sessions History lists (its range, search
@@ -527,7 +530,7 @@ final class InsightsModel: ObservableObject {
     /// Privacy & data shows that scope next to the button (`historyScope`).
     func reanalyzeListed(limit: Int = 25) {
         let ids = Array(recent.prefix(limit).map(\.id))
-        runManual { await self.performAnalysis(ids: ids, limit: nil, manual: true) }
+        runManual { llm in await self.performAnalysis(ids: ids, limit: nil, manual: true, llm: llm) }
     }
 
     /// What History lists now, in words ("Month · Mail · search “boiler”"),
@@ -575,13 +578,15 @@ final class InsightsModel: ObservableObject {
 
     /// A button press: runs unless a dictation, memory pressure or the
     /// model check is in the way, and says which.
-    private func runManual(_ body: @escaping @MainActor () async -> AnalysisBatchOutcome) {
+    private func runManual(_ body: @escaping @MainActor (LLMConfig) async -> AnalysisBatchOutcome) {
         Task {
             switch await queue.runManual(body) {
             case .deferred(let reasons):
                 statusMessage = "Not now: " + reasons.map(\.summary).joined(separator: " · ")
             case .busy:
-                statusMessage = "Analysis is already running."
+                statusMessage = queue.isChecking
+                    ? "Checking whether now is a good time to analyze. Try again in a moment."
+                    : "Analysis is already running."
             default:
                 break
             }
@@ -599,18 +604,20 @@ final class InsightsModel: ObservableObject {
     /// summary (no transcript is read), for sessions analysed before
     /// categories existed or whose category was removed from the list.
     func recategorize() {
-        runManual { await self.performAnalysis(ids: nil, limit: nil, manual: true, categoriesOnly: true) }
+        runManual { llm in await self.performAnalysis(ids: nil, limit: nil, manual: true, categoriesOnly: true, llm: llm) }
     }
 
     /// One pass. The queue decides when (`InsightsAnalysisQueue`); this only
     /// runs it and reports progress. `.failed` means no progress was made
     /// (endpoint down, every request failed), so the queue stops draining.
-    private func performAnalysis(ids: [UUID]?, limit: Int?, manual: Bool, categoriesOnly: Bool = false) async -> AnalysisBatchOutcome {
+    private func performAnalysis(
+        ids: [UUID]?, limit: Int?, manual: Bool, categoriesOnly: Bool = false, llm: LLMConfig
+    ) async -> AnalysisBatchOutcome {
         guard analysisTask == nil, !isDictating() else { return .cancelled }
         guard manual || settings.analysisEnabled else { return .finished }
         let config = loadConfig()
-        let dictationLLM = config.defaultDictationLLM
-        let llm = config.insightsAnalysisLLM
+        // Only the modes' own models get the user's keep_alive back.
+        let modeModels = config.llmModeEndpoints
         let store = store
         let paths = paths
         let insightsConfig = config.insightsSettings
@@ -650,11 +657,11 @@ final class InsightsModel: ObservableObject {
                     var parts = ["\(outcome.analyzed) re-categorised from stored topics and summaries"]
                     if outcome.failed > 0 { parts.append("\(outcome.failed) left on keyword rules") }
                     if outcome.cancelled { parts.append("paused for dictation") }
-                    if !outcome.cancelled { await InsightsAnalyzer.reassertKeepAlive(llm, dictation: dictationLLM) }
+                    if !outcome.cancelled { await InsightsAnalyzer.reassertKeepAlive(llm, modeModels: modeModels) }
                     return (parts.joined(separator: " · "), outcome.cancelled ? .cancelled : .finished)
                 }
                 let outcome = try await analyzer.run(ids: ids, limit: limit, onProgress: onProgress)
-                if !outcome.cancelled { await InsightsAnalyzer.reassertKeepAlive(llm, dictation: dictationLLM) }
+                if !outcome.cancelled { await InsightsAnalyzer.reassertKeepAlive(llm, modeModels: modeModels) }
                 let result: AnalysisBatchOutcome = outcome.cancelled ? .cancelled : outcome.analyzed > 0 ? .finished : .failed
                 return (Self.describe(outcome), result)
             } catch {
@@ -979,12 +986,9 @@ extension InsightsModel: InsightsAnalysisWork {
             && !InsightsAggregator.pendingIDs(rows, analyses: analyses, config: settings, limit: 1).isEmpty
     }
 
-    func analysisModels() -> (analysis: LLMConfig, dictation: LLMConfig?) {
-        let config = loadConfig()
-        return (config.insightsAnalysisLLM, config.defaultDictationLLM)
-    }
+    func analysisCandidates() -> [LLMConfig] { loadConfig().insightsAnalysisCandidates }
 
-    func runAnalysisBatch() async -> AnalysisBatchOutcome {
-        await performAnalysis(ids: nil, limit: Self.batchSize, manual: false)
+    func runAnalysisBatch(using llm: LLMConfig) async -> AnalysisBatchOutcome {
+        await performAnalysis(ids: nil, limit: Self.batchSize, manual: false, llm: llm)
     }
 }
