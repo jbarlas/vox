@@ -381,7 +381,10 @@ struct PrivacyPane: View {
             .foregroundStyle(VoxTheme.warningText)
             .font(.callout)
         } else {
-            Label("Runs on this Mac: \(llm.baseURL) · \(llm.model)", systemImage: "lock.fill")
+            Label(
+                "Runs on this Mac: \(llm.baseURL) · \(llm.model). Vox can't see a tunnel or forwarder on that port (such as ssh -L).",
+                systemImage: "lock.fill"
+            )
                 .font(.callout)
                 .foregroundStyle(VoxTheme.secondaryText)
         }

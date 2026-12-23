@@ -605,6 +605,40 @@ public struct LLMConfig: Codable, Sendable, Equatable {
         return Int((Double(inputWords) * 1.4 * outputTokenFactor).rounded(.up)) + 48
     }
 
+    /// Synthesized, except `on_device_endpoints`: a hand-edited list with a
+    /// non-string entry keeps its string entries instead of failing the whole
+    /// file (`ConfigStore.save` writes the skipped entries back).
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        baseURL = try c.decode(String.self, forKey: .baseURL)
+        model = try c.decode(String.self, forKey: .model)
+        apiKeyEnvVar = try c.decodeIfPresent(String.self, forKey: .apiKeyEnvVar)
+        temperature = try c.decode(Double.self, forKey: .temperature)
+        timeoutSeconds = try c.decode(Double.self, forKey: .timeoutSeconds)
+        maxOutputTokens = try c.decodeIfPresent(Int.self, forKey: .maxOutputTokens)
+        allowInsecureHTTP = try c.decodeIfPresent(Bool.self, forKey: .allowInsecureHTTP)
+        keepAlive = try c.decodeIfPresent(String.self, forKey: .keepAlive)
+        warmOnHotkey = try c.decodeIfPresent(Bool.self, forKey: .warmOnHotkey)
+        outputTokenFactor = try c.decodeIfPresent(Double.self, forKey: .outputTokenFactor)
+        disableThinking = try c.decodeIfPresent(Bool.self, forKey: .disableThinking)
+        minTranscriptWords = try c.decodeIfPresent(Int.self, forKey: .minTranscriptWords)
+        onDeviceEndpoints = Self.decodeEndpointsLeniently(from: c)
+    }
+
+    private struct LenientString: Decodable {
+        let value: String?
+        init(from decoder: Decoder) throws { value = try? decoder.singleValueContainer().decode(String.self) }
+    }
+
+    private static func decodeEndpointsLeniently(from c: KeyedDecodingContainer<CodingKeys>) -> [String]? {
+        guard c.contains(.onDeviceEndpoints), (try? c.decodeNil(forKey: .onDeviceEndpoints)) == false else { return nil }
+        if let list = try? c.decode([LenientString].self, forKey: .onDeviceEndpoints) {
+            return list.compactMap(\.value)
+        }
+        // One string instead of a list: still the user's meaning.
+        return (try? c.decode(String.self, forKey: .onDeviceEndpoints)).map { [$0] }
+    }
+
     /// See `RecordingConfig.CodingKeys` for why the acronym is spelled out.
     enum CodingKeys: String, CodingKey {
         case baseURL = "baseUrl"

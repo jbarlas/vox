@@ -99,21 +99,26 @@ extension Modes {
             if let maxTokensFactor { llm.outputTokenFactor = maxTokensFactor }
             if noThink { llm.disableThinking = true }
             let effective = llm.effective(for: definition)
-            // History runs send real transcripts, so only to a model on this
-            // Mac: a loopback proxy (LiteLLM on :4000) can forward them to a
-            // cloud provider. The suite is invented text and may go anywhere
-            // the mode already does.
-            if suite == nil, !effective.keepsDataOnDevice {
-                throw VoxError.config(
-                    "vox modes eval only runs your dictations against a model on this Mac",
-                    detail: "\(effective.baseURL) is \(effective.destinationDescription), and the eval sends real transcripts. "
-                        + "Point the mode at Ollama (http://127.0.0.1:11434/v1), or run `vox config set llm.on_device_endpoints <url>` "
-                        + "if this endpoint never forwards. --suite runs on invented text and is allowed."
-                )
-            }
             let modelNames = (models ?? effective.model)
                 .split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-
+            // History runs send real transcripts, so only to a model on this
+            // Mac: a loopback proxy (LiteLLM on :4000) can forward them to a
+            // cloud provider, and an Ollama cloud model runs on ollama.com.
+            // Every model is checked, not just the mode's. The suite is
+            // invented text and may go anywhere the mode already does.
+            if suite == nil {
+                for name in modelNames {
+                    var checked = effective
+                    checked.model = name
+                    guard !checked.keepsDataOnDevice else { continue }
+                    throw VoxError.config(
+                        "vox modes eval only runs your dictations against a model on this Mac",
+                        detail: "\(name) via \(effective.baseURL) goes to \(checked.destinationDescription), and the eval sends real transcripts. "
+                            + "Point the mode at Ollama (http://127.0.0.1:11434/v1) with a local model, or run `vox config set llm.on_device_endpoints <url>` "
+                            + "if this endpoint never forwards. --suite runs on invented text and is allowed."
+                    )
+                }
+            }
             let items = try selectItems(paths: configOptions.paths)
             Stderr.write("Evaluating '\(definition.name)' on \(items.count) \(suite == nil ? "dictations" : "suite cases") × \(modelNames.count) models via \(effective.baseURL)")
 
@@ -149,8 +154,11 @@ extension Modes {
                     let entry = item.entry
                     let clock = Date()
                     do {
+                        // The same seeded-term opt-in a dictation gets, so
+                        // --vocab tests the glossary the mode really sees.
                         let result = try await runner.run(
-                            transcript: raw, mode: candidate, vocabulary: vocabulary, applyOutputGuard: false
+                            transcript: raw, mode: candidate, vocabulary: vocabulary,
+                            seededToRemote: config.sendsSeededVocabToRemoteLLM, applyOutputGuard: false
                         )
                         let latency = Int(Date().timeIntervalSince(clock) * 1000)
                         let check = ModeOutputCheck.evaluate(raw: raw, output: result.text, guard: outputGuard)

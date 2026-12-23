@@ -76,6 +76,8 @@ public final class ConfigStore {
     /// A key this build knows is otherwise written as this build has it,
     /// including leaving it out. With nothing to carry over the encoded bytes
     /// are returned unchanged.
+    static let onDeviceEndpointsKey = "on_device_endpoints"
+
     private func carryingOverUnreadable(into encoded: Data) throws -> Data {
         guard let existing = try? Data(contentsOf: paths.configFile),
             let old = try? JSONSerialization.jsonObject(with: existing) as? [String: Any],
@@ -116,6 +118,19 @@ public final class ConfigStore {
                     merged[Self.appModesKey] = rules
                     changed = true
                 }
+            }
+        }
+        // `llm.on_device_endpoints` entries that aren't strings (decoded
+        // leniently, so skipped) go back after the ones this build writes,
+        // while the list is still there: clearing it clears them too.
+        if let oldLLM = old["llm"] as? [String: Any], let oldList = oldLLM[Self.onDeviceEndpointsKey] as? [Any],
+            var llm = merged["llm"] as? [String: Any], let list = llm[Self.onDeviceEndpointsKey] as? [Any]
+        {
+            let skipped = oldList.filter { !($0 is String) }
+            if !skipped.isEmpty {
+                llm[Self.onDeviceEndpointsKey] = list + skipped
+                merged["llm"] = llm
+                changed = true
             }
         }
         guard changed else { return encoded }

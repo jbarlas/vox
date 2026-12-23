@@ -220,8 +220,12 @@ struct LLMPane: View {
     }
 
     private func apply() {
-        let updated = edited()
+        let edits = edited()
         error = state.save { config in
+            // Only the three fields this pane edits go onto the freshly read
+            // config: copying the cached `llm` whole would undo a CLI edit
+            // made since, such as removing an `on_device_endpoints` entry.
+            let updated = config.llm.withEndpointFields(of: edits)
             // Rejects a cleartext remote endpoint here, where it can be
             // corrected, rather than at the first dictation that uses it.
             try updated.validateEndpointSecurity()

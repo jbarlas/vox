@@ -898,6 +898,15 @@ entry already removed from history is skipped. Settings live under
   remote host: seeded vocabulary isn't sent to it, Privacy & data and
   `vox stats` say where Insights text goes, Insights won't follow a mode to
   it, and `vox modes eval` refuses to run your dictations against it.
+  An Ollama cloud model (`gpt-oss:120b-cloud`, any `:cloud` or `-cloud` tag)
+  runs on ollama.com even though Ollama serves it on 11434, so it counts as
+  off this Mac too. So does a host that is only a name for loopback
+  (`something.localhost`): only `localhost` and literal loopback addresses
+  are trusted. Requests to an LLM never follow a redirect and never go
+  through a system proxy when the endpoint is loopback. What Vox can't see
+  is a tunnel or forwarder listening on a trusted port (`ssh -L
+  11434:gpu-box:11434`, a reverse proxy on 1234): if you run one, your text
+  goes wherever it does.
 - **`config.json` is trusted.** Anything that can write it can point
   `llm.base_url` (or a mode's endpoint) somewhere else and receive your
   transcripts. Vox rejects cleartext `http://` to non-loopback hosts unless
