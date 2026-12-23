@@ -62,6 +62,7 @@ public struct ModelListClient: Sendable {
     /// non-2xx status (e.g. a server without `/models`), or returns something
     /// other than a `{"data":[{"id":…}]}` list.
     public func listModels() async throws -> [String] {
+        try OffscreenRender.guardNetwork()
         var request = URLRequest(url: endpoint)
         request.httpMethod = "GET"
         request.timeoutInterval = timeout

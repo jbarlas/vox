@@ -26,8 +26,14 @@ enum InsightsSnapshot {
     static func runIfRequested() -> Bool {
         let arguments = CommandLine.arguments
         guard let index = arguments.firstIndex(of: flag) else { return false }
+        // No render or check may reach a real LLM (see `OffscreenRender`).
+        OffscreenRender.isActive = true
         guard let home = ProcessInfo.processInfo.environment["VOX_HOME"], !home.isEmpty else {
             FileHandle.standardError.write(Data("error: set VOX_HOME to a scratch directory\n".utf8))
+            exit(2)
+        }
+        guard !OffscreenRender.isRealSupportDirectory(home) else {
+            FileHandle.standardError.write(Data("error: VOX_HOME is your real Vox folder; renders need a scratch directory\n".utf8))
             exit(2)
         }
         let output = URL(fileURLWithPath: arguments.count > index + 1 ? arguments[index + 1] : ".")
@@ -47,6 +53,15 @@ enum InsightsSnapshot {
         }
         if arguments.contains("--expand") { suffix += "-expanded" }
 
+        // The script's last step, before this run saves anything: the
+        // scratch config, as every earlier render left it, points nowhere.
+        if arguments.contains("--check-no-llm") {
+            let saved = try? ConfigStore(paths: paths).load()
+            let ok = saved.map(OffscreenRender.isSandboxed) ?? false
+            print(ok ? "no LLM: every endpoint is \(OffscreenRender.unreachableBaseURL), warming off"
+                : "no LLM: FAILED, scratch config reaches \(saved?.llm.baseURL ?? "unreadable")")
+            exit(ok ? 0 : 1)
+        }
         _ = NSApplication.shared
         var config = (try? ConfigStore(paths: paths).load()) ?? VoxConfig()
         // With analysed demo sessions, show the pane as it looks with the
@@ -60,6 +75,14 @@ enum InsightsSnapshot {
                 )]
             }
         }
+        // Every endpoint unreachable and warming off, in memory and in the
+        // scratch file before anything reads it (AppState does). The file
+        // gets only that: the in-memory flags (analysis on for --analysis
+        // and --recent) stay out of it, so the window's panes render the
+        // file's state as before.
+        config = OffscreenRender.sandbox(config)
+        let store = ConfigStore(paths: paths)
+        try? store.save(OffscreenRender.sandbox((try? store.load()) ?? VoxConfig()))
         if arguments.contains("--privacy") {
             config.output.keepRecordings = .thirtyDays
             renderPrivacy(paths: paths, config: config, to: output)

@@ -41,6 +41,7 @@ public enum OllamaControl {
     }
 
     private static func send(config: LLMConfig, model: String, keepAlive: String?, timeout: TimeInterval) async -> TimeInterval? {
+        guard !OffscreenRender.isActive else { return nil }
         guard config.isLoopbackEndpoint, let root = nativeRoot(for: config.baseURL) else { return nil }
         var request = URLRequest(url: root.appendingPathComponent("api/generate"))
         request.httpMethod = "POST"

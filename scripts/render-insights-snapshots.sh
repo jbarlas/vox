@@ -52,3 +52,8 @@ VOX_HOME="$SCRATCH/demo" "$BIN" --render-insights-snapshots "$OUT" --check-windo
 VOX_HOME="$SCRATCH/demo" VOX_NO_GLASS=1 "$BIN" --render-app-modes "$OUT/app-modes"
 # Just upgraded: every session backfilled from history, none with an app.
 VOX_HOME="$SCRATCH/upgrade" "$BIN" --render-insights-snapshots "$OUT/upgrade" --seed-legacy
+# Every render above ran with LLM calls refused and the scratch config's
+# endpoints pointed at an unreachable port: check both homes still are.
+for home in demo upgrade; do
+  VOX_HOME="$SCRATCH/$home" "$BIN" --render-insights-snapshots "$OUT" --check-no-llm
+done
