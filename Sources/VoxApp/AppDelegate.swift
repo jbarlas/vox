@@ -48,8 +48,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The app menu's "About Vox". The panel is remembered so closing the
     /// Vox window closes it too, rather than leaving it up with no Dock icon.
     @objc func showAbout(_ sender: Any?) {
-        NSApp.orderFrontStandardAboutPanel(sender)
+        NSApp.orderFrontStandardAboutPanel(options: [.credits: Self.credits])
         statusItemController?.activationHost.aboutPanel = NSApp.keyWindow
+    }
+
+    /// Third-party credits under the version in About Vox.
+    static var credits: NSAttributedString {
+        let text = "Transcription: whisper.cpp (MIT).\nSpeaker detection: FluidAudio (Apache-2.0). " + DiarizationModels.attribution
+        let style = NSMutableParagraphStyle()
+        style.alignment = .center
+        return NSAttributedString(string: text, attributes: [
+            .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
+            .paragraphStyle: style,
+        ])
     }
 
     /// The app menu's "Settings…" (⌘,), reached through the responder chain.

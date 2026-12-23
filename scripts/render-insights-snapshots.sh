@@ -19,12 +19,12 @@ swift build --package-path "$ROOT" --product vox >/dev/null
 BIN="$(swift build --package-path "$ROOT" --show-bin-path)/VoxApp"
 VOX="$(swift build --package-path "$ROOT" --show-bin-path)/vox"
 
-mkdir -p "$SCRATCH/demo" "$SCRATCH/upgrade" "$OUT"
+mkdir -p "$SCRATCH/demo" "$SCRATCH/upgrade" "$SCRATCH/meetings" "$OUT"
 # Point every scratch home's LLM at a port nothing listens on, so no render
 # can reach a real endpoint (a local Ollama in particular: a request there
 # can evict the owner's loaded model). VoxApp also skips its model-list
 # probe in a render process.
-for home in demo upgrade; do
+for home in demo upgrade meetings; do
   VOX_HOME="$SCRATCH/$home" "$VOX" config set llm.base_url http://127.0.0.1:9/v1 >/dev/null
 done
 
@@ -51,6 +51,8 @@ VOX_HOME="$SCRATCH/demo" "$BIN" --render-insights-snapshots "$OUT" --check-hover
 # The whole Vox window on each section, and the menu bar popover. Real
 # Liquid Glass only draws on screen, so these show the macOS 13–15 fallback
 # look (VOX_NO_GLASS=1), over a synthetic wallpaper; plus Increase Contrast.
+# Meetings: synthetic meetings (a sine tone as the recording), light and dark.
+VOX_HOME="$SCRATCH/meetings" "$BIN" --render-insights-snapshots "$OUT/meetings" --meetings
 VOX_HOME="$SCRATCH/demo" "$BIN" --render-insights-snapshots "$OUT/window" --window
 # The confirmations before a permanent delete (Clear history, Delete all
 # recordings): Cancel is the default button.

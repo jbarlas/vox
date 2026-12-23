@@ -780,6 +780,6 @@ final class InsightsConfigTests: XCTestCase {
 
     func testInsightsSectionIsInActivityGroup() {
         XCTAssertEqual(VoxSection.insights.group, .activity)
-        XCTAssertEqual(VoxSection.Group.activity.sections, [.history, .insights])
+        XCTAssertEqual(VoxSection.Group.activity.sections, [.history, .meetings, .insights])
     }
 }

@@ -1031,3 +1031,13 @@ enum InsightsCategoryColor {
         }
     }
 }
+
+/// Meetings: one dot colour per speaker, in order of first speech. Dots
+/// only, never text.
+enum MeetingSpeakerColor {
+    static let palette: [Color] = [VoxTheme.accent, .orange, .teal, .pink, .green, .purple, .brown, .cyan]
+
+    static func color(_ index: Int) -> Color {
+        palette[index % palette.count]
+    }
+}

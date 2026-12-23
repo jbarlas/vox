@@ -131,8 +131,11 @@ public struct MeetingFileTranscriber: Sendable {
 
     /// - Parameters:
     ///   - model: an installed whisper model id; never downloaded here.
+    ///   - original: the file the user picked, when `url` is Vox's own copy
+    ///     of it: its name, title and date describe the meeting.
     public func transcribe(
         fileAt url: URL,
+        describing original: URL? = nil,
         config: VoxConfig,
         model: String? = nil,
         speakerCount: Int? = nil,
@@ -146,16 +149,17 @@ public struct MeetingFileTranscriber: Sendable {
             engine: engine, modelPath: modelPath, language: config.language,
             initialPrompt: PromptBuilder.dictationPrompt(config: config, paths: paths).text, cancel: cancel
         )
-        let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
+        let named = original ?? url
+        let attributes = try? FileManager.default.attributesOfItem(atPath: named.path)
         let startedAt = (attributes?[.creationDate] as? Date) ?? (attributes?[.modificationDate] as? Date)
         return try await MeetingTranscriber(recognizer: recognizer, diarizer: diarizer).transcribe(
             samples: audio.samples,
             sampleRate: PCMAudio.sampleRate,
             options: .init(
                 speakerCount: speakerCount,
-                title: url.deletingPathExtension().lastPathComponent,
+                title: named.deletingPathExtension().lastPathComponent,
                 startedAt: startedAt,
-                sourceFile: url.lastPathComponent,
+                sourceFile: named.lastPathComponent,
                 model: modelID
             ),
             progress: progress

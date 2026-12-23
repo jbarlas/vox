@@ -153,7 +153,7 @@ public enum AudioNormalizer {
         init(_ value: Value) { self.value = value }
     }
 
-    static func locateFFmpeg() -> URL? {
+    public static func locateFFmpeg() -> URL? {
         let candidates = [
             "/opt/homebrew/bin/ffmpeg",
             "/usr/local/bin/ffmpeg",
