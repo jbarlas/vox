@@ -29,6 +29,10 @@ final class LiveTextBubbleController {
     private let ordersFront: Bool
     private(set) var panel: PillPanel?
     private var hosting: PillHostingView<LiveBubbleRoot>?
+    private var probe: NSHostingController<LiveBubbleRoot>?
+    /// The pointer is over the card (not its shadow margin): a scrolling
+    /// live bubble then takes the mouse (`BubbleMouse`).
+    private var pointerOverCard = false
     /// Taken once when the bubble appears (DESIGN.md §7b): the bubble then
     /// grows away from the pill, and the text next to it never jumps.
     private var anchor: Anchor?
@@ -55,6 +59,7 @@ final class LiveTextBubbleController {
         panel?.orderOut(nil)
         panel = nil
         hosting = nil
+        probe = nil
         rebuildPanel = false
     }
 
@@ -104,11 +109,12 @@ final class LiveTextBubbleController {
             for: content, width: model.width, hovered: model.hovered, pill: anchor.pill, edge: anchor.edge, in: anchor.visible
         )
         if viewport != model.viewport { model.viewport = viewport }
-        // Click-through while live, unless the text scrolls: then it takes
-        // the scroll wheel (never focus; the panel can't become key).
-        panel.ignoresMouseEvents = !(content.acceptsMouse || viewport.scrolls)
         withAnimation(.easeInOut(duration: 0.25)) { model.content = content }
         layout(panel, anchor: anchor)
+        // Click-through while live, so a click reaches the app beneath;
+        // scrolling text takes the mouse only with the pointer over the
+        // card (never focus; the panel can't become key).
+        updateMouse()
         if !wasVisible {
             panel.alphaValue = 0
             if ordersFront { panel.orderFrontRegardless() }
@@ -116,12 +122,43 @@ final class LiveTextBubbleController {
         }
     }
 
+    private func updateMouse() {
+        guard let panel else { return }
+        let content = machine.content
+        let scrolls = model.viewport.scrolls
+        if ordersFront, BubbleMouse.watchesPointer(content: content, scrolls: scrolls) {
+            PointerWatcher.shared.watch(self) { [weak self] point in self?.pointerMoved(to: point) }
+        } else {
+            PointerWatcher.shared.stop(self)
+            if !BubbleMouse.watchesPointer(content: content, scrolls: scrolls) { pointerOverCard = false }
+        }
+        let takes = BubbleMouse.takesMouse(content: content, scrolls: scrolls, pointerOverCard: pointerOverCard)
+        if panel.ignoresMouseEvents == takes { panel.ignoresMouseEvents = !takes }
+    }
+
+    /// From the watcher (pointer over other apps, or over the click-through
+    /// bubble) and from the panel's own tracking area (pointer over it).
+    private func pointerMoved(to point: NSPoint) {
+        guard let panel, machine.content.isVisible else { return }
+        let card = panel.frame.insetBy(dx: LiveBubbleCard.shadowRoom, dy: LiveBubbleCard.shadowRoom)
+        let over = card.contains(point)
+        guard over != pointerOverCard else { return }
+        pointerOverCard = over
+        updateMouse()
+    }
+
+    /// Whether a scrolling live bubble takes the mouse now (for checks).
+    var takesMouse: Bool { panel.map { !$0.ignoresMouseEvents } ?? false }
+
+    /// Offscreen checks: where the pointer is.
+    func simulatePointer(at point: NSPoint) { pointerMoved(to: point) }
+
     private func layout(_ panel: PillPanel, anchor: Anchor) {
         guard let hosting else { return }
         hosting.layoutSubtreeIfNeeded()
         // The card sits inside `shadowRoom` of transparent margin.
         let room = LiveBubbleCard.shadowRoom
-        let outer = PillController.contentSize(of: hosting)
+        let outer = PillController.contentSize(of: hosting, probe: &probe)
         let card = CGSize(width: outer.width - 2 * room, height: outer.height - 2 * room)
         // `anchor.visible` is the pill's display's usable area
         // (`PillController.usableArea`), so the bubble stays on that screen.
@@ -137,9 +174,15 @@ final class LiveTextBubbleController {
         // Vox places the bubble; AppKit must not grow it off the screen.
         PillController.disableAutomaticResizing(hosting)
         hosting.onHover = { [weak self] hovered in
-            guard let self, self.machine.content.acceptsMouse else { return }
+            guard let self else { return }
+            if !hovered { self.pointerMoved(to: NSEvent.mouseLocation) }
+            guard self.machine.content.acceptsMouse else { return }
             self.send(.hoverChanged(hovered))
         }
+        // While it takes the mouse, the panel sees the pointer itself (the
+        // global monitor doesn't), down to leaving the card for its margin.
+        hosting.tracksMoves = true
+        hosting.onMove = { [weak self] point in self?.pointerMoved(to: point) }
         panel.contentView = hosting
         self.hosting = hosting
         return panel
@@ -147,6 +190,8 @@ final class LiveTextBubbleController {
 
     private func fadeOut() {
         guard let panel else { return }
+        PointerWatcher.shared.stop(self)
+        pointerOverCard = false
         panel.ignoresMouseEvents = true
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.25

@@ -389,8 +389,22 @@ enum PillSnapshot {
             if name == "long live text" {
                 expect(bubble.model.viewport.scrolls, "long live text: capped, and scrolls")
                 expect(bubble.model.viewport.height <= LiveBubbleLayout.lineHeight * CGFloat(BubblePlacement.maxLines(for: .bottom)), "long live text: height capped")
-                expect(bubble.panel?.ignoresMouseEvents == false, "long live text: takes the scroll wheel")
-                expectFlags(bubble.panel, "scrolling bubble")
+                // Click-through, so a click meant for the app beneath gets
+                // there; it takes the mouse (to scroll) only with the
+                // pointer over the card, not over its shadow margin.
+                expect(bubble.panel?.ignoresMouseEvents == true, "long live text: click-through with the pointer away")
+                if let frame = bubble.panel?.frame {
+                    let room = LiveBubbleCard.shadowRoom
+                    bubble.simulatePointer(at: NSPoint(x: frame.midX, y: frame.midY))
+                    expect(bubble.panel?.ignoresMouseEvents == false, "long live text: pointer over the card, takes the scroll wheel")
+                    expectFlags(bubble.panel, "scrolling bubble")
+                    bubble.simulatePointer(at: NSPoint(x: frame.minX + room / 2, y: frame.midY))
+                    expect(bubble.panel?.ignoresMouseEvents == true, "long live text: pointer on the shadow margin, click-through")
+                    bubble.simulatePointer(at: NSPoint(x: frame.midX, y: frame.midY))
+                    bubble.simulatePointer(at: NSPoint(x: frame.maxX + 40, y: frame.midY))
+                    expect(bubble.panel?.ignoresMouseEvents == true, "long live text: pointer gone, click-through again")
+                    bubble.simulatePointer(at: NSPoint(x: frame.midX, y: frame.midY))
+                }
             }
             if name == "live text again" {
                 expect(!bubble.model.viewport.scrolls && bubble.panel?.ignoresMouseEvents == true, "short live text: click-through again")

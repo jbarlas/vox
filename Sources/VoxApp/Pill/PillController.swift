@@ -50,6 +50,9 @@ final class PillPanel: NSPanel {
 /// right-click shows the pill's menu.
 final class PillHostingView<Content: View>: NSHostingView<Content> {
     var onHover: ((Bool) -> Void)?
+    /// Pointer moves inside the view (with `tracksMoves`).
+    var onMove: ((NSPoint) -> Void)?
+    var tracksMoves = false
     var contextMenu: (() -> NSMenu?)?
     private var tracking: NSTrackingArea?
 
@@ -59,7 +62,8 @@ final class PillHostingView<Content: View>: NSHostingView<Content> {
         super.updateTrackingAreas()
         if let tracking { removeTrackingArea(tracking) }
         let area = NSTrackingArea(
-            rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil
+            rect: .zero, options: NSTrackingArea.Options([.mouseEnteredAndExited, .activeAlways, .inVisibleRect]).union(tracksMoves ? .mouseMoved : []),
+            owner: self, userInfo: nil
         )
         addTrackingArea(area)
         tracking = area
@@ -73,6 +77,11 @@ final class PillHostingView<Content: View>: NSHostingView<Content> {
     override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
         onHover?(false)
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        onMove?(NSEvent.mouseLocation)
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
@@ -133,9 +142,11 @@ final class PillController {
     /// Style A's hover timing: the 60 ms intent and the 400 ms leave grace.
     private var hover = PillHoverMachine()
     private var hoverTimer: Task<Void, Never>?
-    /// Mouse-moved monitors for the "pointer is near" brightening; only
-    /// while the pill is on. They watch the pointer's position only.
-    private var pointerMonitors: [Any] = []
+    /// Measures the content (`contentSize`), made once.
+    private var probe: NSHostingController<PillRootView>?
+    /// The pointer is watched (`PointerWatcher`) only while the hairline
+    /// is collapsed, for the 80 pt brightening.
+    private var watchesPointer: Bool { isEnabled && ordersFront }
 
     init(host: PillHost, defaults: UserDefaults = .standard, ordersFront: Bool = true) {
         self.host = host
@@ -175,15 +186,13 @@ final class PillController {
             let panel = self.panel ?? makePanel()
             self.panel = panel
             place(panel)
-            if ordersFront {
-                panel.orderFrontRegardless()
-                startWatchingPointer()
-            }
+            if ordersFront { panel.orderFrontRegardless() }
+            updatePointerWatch()
         } else {
             dismissTask?.cancel()
             machine.send(.cancelled)
             model.phase = .hidden
-            stopWatchingPointer()
+            PointerWatcher.shared.stop(self)
             hoverTimer?.cancel()
             hover = PillHoverMachine()
             model.hovered = false
@@ -263,31 +272,24 @@ final class PillController {
         }
         let expanded = hover.state.isExpanded
         if model.hovered != expanded { model.hovered = expanded }
+        // Inside the pill is near it, whatever the watcher last saw.
+        if hover.pointerInside, !model.near { model.near = true }
+        updatePointerWatch()
+    }
+
+    private func updatePointerWatch() {
+        if watchesPointer, PillProximity.watchesPointer(hover.state) {
+            PointerWatcher.shared.watch(self) { [weak self] point in self?.pointerMoved(to: point) }
+        } else {
+            PointerWatcher.shared.stop(self)
+        }
     }
 
     var hoverState: PillHoverState { hover.state }
 
-    private func startWatchingPointer() {
-        guard pointerMonitors.isEmpty else { return }
-        // Mouse-moved events only, for their position: no keys, no clicks.
-        if let global = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved, handler: { [weak self] _ in
-            MainActor.assumeIsolated { self?.pointerMoved() }
-        }) { pointerMonitors.append(global) }
-        if let local = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved, handler: { [weak self] event in
-            MainActor.assumeIsolated { self?.pointerMoved() }
-            return event
-        }) { pointerMonitors.append(local) }
-        pointerMoved()
-    }
-
-    private func stopWatchingPointer() {
-        pointerMonitors.forEach(NSEvent.removeMonitor)
-        pointerMonitors.removeAll()
-    }
-
-    private func pointerMoved() {
+    private func pointerMoved(to point: NSPoint = NSEvent.mouseLocation) {
         guard let panel else { return }
-        let near = PillProximity.isNear(NSEvent.mouseLocation, to: resting ?? body(of: panel))
+        let near = hover.pointerInside || PillProximity.isNear(point, to: resting ?? body(of: panel))
         if model.near != near { model.near = near }
     }
 
@@ -320,7 +322,7 @@ final class PillController {
     private func fitToContent() {
         guard let panel, let hosting else { return }
         hosting.layoutSubtreeIfNeeded()
-        let outer = Self.contentSize(of: hosting)
+        let outer = contentSize()
         guard outer.width > 0, outer.height > 0 else { return }
         let size = CGSize(width: outer.width - 2 * Self.shadowPadding, height: outer.height - 2 * Self.shadowPadding)
         let from = resting ?? body(of: panel)
@@ -354,13 +356,30 @@ final class PillController {
         if #available(macOS 13.3, *) { hosting.sizingOptions = [] }
     }
 
+    private func contentSize() -> CGSize {
+        guard let hosting else { return .zero }
+        return Self.contentSize(of: hosting, probe: &probe)
+    }
+
     /// The SwiftUI content's own size. With automatic resizing off, the
-    /// hosting view's `fittingSize` is zero, so measure the same root view
-    /// (it shares the model) in a scratch controller instead.
-    static func contentSize<Content: View>(of hosting: NSHostingView<Content>) -> CGSize {
+    /// hosting view's `fittingSize` is zero, so the same root view (it
+    /// shares the model) is measured in a probe controller, made once per
+    /// panel and kept in `probe`.
+    static func contentSize<Content: View>(of hosting: NSHostingView<Content>, probe: inout NSHostingController<Content>?) -> CGSize {
         if #available(macOS 13.3, *) {
-            let probe = NSHostingController(rootView: hosting.rootView)
-            return probe.sizeThatFits(in: CGSize(width: 100_000, height: 100_000))
+            let controller: NSHostingController<Content>
+            if let probe {
+                controller = probe
+                controller.rootView = hosting.rootView
+            } else {
+                controller = NSHostingController(rootView: hosting.rootView)
+                probe = controller
+            }
+            // A kept probe gets the model's changes on its own update pass;
+            // flush it so the size is for the current state, not the last.
+            controller.view.needsLayout = true
+            controller.view.layoutSubtreeIfNeeded()
+            return controller.sizeThatFits(in: CGSize(width: 100_000, height: 100_000))
         }
         return hosting.fittingSize
     }
@@ -396,10 +415,10 @@ final class PillController {
         let visible = Self.usableArea(of: screen)
         let position = savedPosition(for: screen) ?? .bottomCenter
         // Orientation first: it decides the size the spot is laid out for.
-        let probe = position.frame(size: CGSize(width: 68, height: 14), in: visible)
-        model.vertical = PillPlacement.isVertical(probe, in: visible)
+        let spot = position.frame(size: CGSize(width: 68, height: 14), in: visible)
+        model.vertical = PillPlacement.isVertical(spot, in: visible)
         hosting?.layoutSubtreeIfNeeded()
-        let size = hosting.map(Self.contentSize) ?? panel.frame.size
+        let size = hosting == nil ? panel.frame.size : contentSize()
         let pill = position.frame(size: CGSize(width: size.width - 2 * Self.shadowPadding, height: size.height - 2 * Self.shadowPadding), in: visible)
         setBody(pill, of: panel, display: false)
     }
@@ -451,7 +470,7 @@ final class PillController {
         if vertical != model.vertical {
             model.vertical = vertical
             hosting?.layoutSubtreeIfNeeded()
-            let size = hosting.map(Self.contentSize) ?? panel.frame.size
+            let size = hosting == nil ? panel.frame.size : contentSize()
             let inner = CGSize(width: size.width - 2 * Self.shadowPadding, height: size.height - 2 * Self.shadowPadding)
             pill = PillPlacement.settle(
                 CGRect(x: pill.midX - inner.width / 2, y: pill.midY - inner.height / 2, width: inner.width, height: inner.height), in: visible

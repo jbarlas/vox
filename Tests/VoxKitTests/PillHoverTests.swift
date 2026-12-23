@@ -169,3 +169,33 @@ private func XCTAssertEqual(_ a: [Double], _ b: [Double], accuracy: Double, file
     XCTAssertEqual(a.count, b.count, file: file, line: line)
     for (x, y) in zip(a, b) { XCTAssertEqual(x, y, accuracy: accuracy, file: file, line: line) }
 }
+
+final class PointerWatchTests: XCTestCase {
+    func testThePillWatchesThePointerOnlyAsTheHairline() {
+        XCTAssertTrue(PillProximity.watchesPointer(.collapsed))
+        XCTAssertTrue(PillProximity.watchesPointer(.pending))
+        XCTAssertFalse(PillProximity.watchesPointer(.expanded))
+        XCTAssertFalse(PillProximity.watchesPointer(.leaving))
+        XCTAssertFalse(PillProximity.watchesPointer(.busy))
+    }
+
+    func testLiveTextIsClickThroughUnlessThePointerIsOverAScrollingCard() {
+        let live = LiveBubbleContent.live(LivePreviewSnapshot(stable: "hello there"))
+        let frozen = LiveBubbleContent.frozen(LivePreviewSnapshot(stable: "hello there"))
+        for content in [live, frozen, .transcribed(text: "hello", smoothing: true)] {
+            XCTAssertFalse(BubbleMouse.takesMouse(content: content, scrolls: false, pointerOverCard: true), "short text: always click-through")
+            XCTAssertFalse(BubbleMouse.takesMouse(content: content, scrolls: true, pointerOverCard: false), "a click beside or off the card reaches the app")
+            XCTAssertTrue(BubbleMouse.takesMouse(content: content, scrolls: true, pointerOverCard: true), "over a scrolling card: it scrolls")
+            XCTAssertTrue(BubbleMouse.watchesPointer(content: content, scrolls: true))
+            XCTAssertFalse(BubbleMouse.watchesPointer(content: content, scrolls: false))
+        }
+    }
+
+    func testTheDeliveredBubbleAlwaysTakesTheMouseAndNeedsNoWatching() {
+        let delivered = LiveBubbleContent.delivered(text: "done")
+        XCTAssertTrue(BubbleMouse.takesMouse(content: delivered, scrolls: false, pointerOverCard: false))
+        XCTAssertFalse(BubbleMouse.watchesPointer(content: delivered, scrolls: true))
+        XCTAssertFalse(BubbleMouse.takesMouse(content: .hidden, scrolls: true, pointerOverCard: true))
+        XCTAssertFalse(BubbleMouse.watchesPointer(content: .hidden, scrolls: true))
+    }
+}
