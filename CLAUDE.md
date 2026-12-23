@@ -75,14 +75,21 @@ and icons; only links use indigo text (`accentText`). Captions use
 `destructiveText`. `TextColorLintTests` is an allowlist over `Sources/VoxApp`
 (all but `VoxTheme.swift`, the palette, and the render harness): any
 colour reference fails unless it is a `VoxTheme` colour, `Color.primary`/
-`.white`/`.black`/`.clear`, or `palette.…`. In a `foregroundStyle`/
-`tint`/`accentColor` argument only the text colours, primary (opacity ≥
-70% or a palette alpha) and white pass. It also fails on system
+`.white`/`.black`/`.clear`, or `palette.…`. Roles are separate: a TEXT argument
+(`foregroundStyle`/`foregroundColor`) takes only the tested text colours
+and primary (≥ 70% or the quiet alpha), and white only as a ternary branch
+opposite a text colour (text on the indigo selection); fill and tint
+tokens (`VoxTheme.accent`, `warningTint`, `highlightFill`, `palette.…`) are
+rejected there. A `tint`/`accentColor` takes only `VoxTheme.accent`,
+primary or nil. It also fails on system
 ShapeStyle names, `Color(`/`NSColor`, `foregroundColor`, opacity on a view,
 `.buttonStyle(.link/.borderless)`, `Link(`, markdown links, a raw
 `.menuStyle` (use `voxMenuText()` / `voxMenuCapsule()`) and a raw
 `TextField` (use `VoxTextField`). Fills and glyph tints come from
-`VoxTheme` too (`warningTint`, `successTint`, `textWell`…). A deliberate
+`VoxTheme` too (`warningTint`, `successTint`, `textWell`…); fills behind
+text (`highlightFill`, `addedFill`) are in `VoxColorSpec` and tested with
+primary and secondary text on them. Indirection through a variable isn't
+caught by the scan (see the follow-up issue). A deliberate
 exception needs `// contrast-ok: <reason>` and an entry in the test's
 `waivers` list. `VoxWindowController.applyChrome` adds an
 empty unified toolbar so macOS lays the traffic lights out on the

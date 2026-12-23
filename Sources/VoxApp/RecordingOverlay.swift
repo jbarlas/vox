@@ -308,7 +308,7 @@ struct HUDCapsule: View {
                     // carries on until the next press.
                     Image(systemName: "lock.fill")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(.white) // contrast-ok: glyph on the indigo fill
                         .frame(width: 22, height: 22)
                         .background(Circle().fill(VoxTheme.accent))
                         .help("Hands-free — press the hotkey to stop")
@@ -401,7 +401,7 @@ private struct PhaseIcon: View {
             if palette {
                 Image(systemName: symbol)
                     .symbolRenderingMode(.palette)
-                    .foregroundStyle(.white, tint)
+                    .foregroundStyle(.white, tint) // contrast-ok: HUD phase glyph, white on its tint
             } else {
                 Image(systemName: symbol).foregroundStyle(tint)
             }

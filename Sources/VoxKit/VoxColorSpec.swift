@@ -122,6 +122,13 @@ public enum VoxColorSpec {
     public static let warningTextDark = RGB(1.0, 0.72, 0.40)
     public static let warningTextLight = RGB(0.54, 0.24, 0.0)
 
+    /// Backgrounds behind text: search matches and words a re-transcription
+    /// added. Primary text on surface + fill is tested at 4.5:1.
+    public static let highlightFillDark = (color: RGB(0.50, 0.36, 0.0), alpha: 0.50)
+    public static let highlightFillLight = (color: RGB(1.0, 0.85, 0.2), alpha: 0.45)
+    public static let addedFillDark = (color: RGB(0.10, 0.45, 0.18), alpha: 0.35)
+    public static let addedFillLight = (color: RGB(0.2, 0.7, 0.3), alpha: 0.25)
+
     /// The lightest a dark-mode glass surface is taken to get behind text
     /// (a bright wallpaper through dark glass), and the darkest a light-mode
     /// one gets.

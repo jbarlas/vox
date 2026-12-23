@@ -47,9 +47,18 @@ enum VoxTheme {
     static let warningTint = Color.orange
     static let successTint = Color.green
     static let errorTint = Color.red
-    static let highlightTint = Color.yellow
+    /// Behind text (tested with primary text on them): search matches, and
+    /// words a re-transcription added.
+    static let highlightFill = dynamicFill("VoxHighlightFill", dark: VoxColorSpec.highlightFillDark, light: VoxColorSpec.highlightFillLight)
+    static let addedFill = dynamicFill("VoxAddedFill", dark: VoxColorSpec.addedFillDark, light: VoxColorSpec.addedFillLight)
     /// A text well's background (the system text background).
     static let textWell = Color(nsColor: .textBackgroundColor)
+
+    private static func dynamicFill(
+        _ name: String, dark: (color: VoxColorSpec.RGB, alpha: Double), light: (color: VoxColorSpec.RGB, alpha: Double)
+    ) -> Color {
+        dynamic(name, dark: dark.color, darkAlpha: dark.alpha, light: light.color, lightAlpha: light.alpha)
+    }
 
     private static func color(_ rgb: VoxColorSpec.RGB) -> Color {
         Color(.sRGB, red: rgb.red, green: rgb.green, blue: rgb.blue)

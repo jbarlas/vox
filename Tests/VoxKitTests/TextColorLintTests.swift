@@ -40,9 +40,12 @@ final class TextColorLintTests: XCTestCase {
         "InsightsPane.swift: chart area fill",
         "InsightsPane.swift: chart rule line",
         "MainMenu.swift: a menu item kind, not a colour",
+        "PopoverView.swift: glyph on the indigo fill",
         "RecentSessionsCard.swift: AttributedString's attribute, set to the tested colour",
         "RecentSessionsCard.swift: dashed border, not text",
         "RecentSessionsCard.swift: focus ring shown or hidden, not text",
+        "RecordingOverlay.swift: HUD phase glyph, white on its tint",
+        "RecordingOverlay.swift: glyph on the indigo fill",
         "RecordingOverlay.swift: pulsing recording dot, not text",
         "VoxWindowView.swift: glass tint, not text",
     ]
@@ -56,12 +59,23 @@ final class TextColorLintTests: XCTestCase {
     /// also Vox's button kind and a button style (caught on its own).
     static let styleNames = "tertiary|quaternary|quinary|placeholder|selection|separator|accentColor|red|orange|yellow|green|blue|indigo|purple|pink|mint|teal|cyan|gray|grey|brown"
 
-    /// What a colour argument may contain, removed before the residue check.
-    private static let allowedInArgument = regex(
-        #"VoxTheme\.(secondaryText|headerText|accentText|warningText|destructiveText|accent)\b"#
-            + #"|(?:Color)?\.primary\.opacity\(\s*(?:0?\.[7-9]\d*|1(?:\.0*)?|palette\.\w+|VoxColorSpec\.\w+|selected \? 1 : palette\.\w+)\s*\)"#
-            + #"|\bpalette\.\w+(\([^()]*\))?|(?:Color)?\.(primary|white)\b|\bnil\b"#
-    )
+    /// TEXT role (`foregroundStyle`, `foregroundColor`): only the tested
+    /// text colours and primary (≥ 70%, or the tested quiet alpha). Fill and
+    /// tint tokens (`VoxTheme.accent`, `warningTint`, `palette.fieldEdge`…)
+    /// are rejected here. White passes only as one branch of a ternary whose
+    /// other branch is a text colour (`selected ? Color.white : …`, text on
+    /// the indigo selection).
+    static let textToken = #"VoxTheme\.(?:secondaryText|headerText|accentText|warningText|destructiveText)\b"#
+        + #"|(?:Color)?\.primary\.opacity\(\s*(?:0?\.[7-9]\d*|1(?:\.0*)?|palette\.quietTextAlpha|VoxColorSpec\.quietTextAlpha(?:Dark|Light)|selected \? 1 : palette\.quietTextAlpha)\s*\)"#
+        + #"|(?:Color)?\.primary\b"#
+    private static let allowedText = regex(textToken)
+    private static let whiteBranch = [
+        regex(#"\?\s*(?:Color)?\.white(?=\s*:\s*(?:\#(textToken)))"#),
+        regex(#"(?<=\?)(\s*(?:\#(textToken))\s*:\s*)(?:Color)?\.white\b"#),
+    ]
+
+    /// TINT role (`tint`, `accentColor`): the indigo, primary, or cleared.
+    private static let allowedTint = regex(#"VoxTheme\.accent\b|(?:Color)?\.primary\b|\bnil\b"#)
 
     private static let anywhere: [(String, NSRegularExpression)] = [
         ("colour outside the palette", regex(#"\bColor\.(?!primary\b|white\b|black\b|clear\b)\w+"#)),
@@ -72,7 +86,9 @@ final class TextColorLintTests: XCTestCase {
         ("tint-drawn button or link", regex(#"\.buttonStyle\(\s*\.(link|borderless|borderlessButton)\s*\)|\bLink\s*\("#)),
         ("raw menu style (use voxMenuCapsule() or voxMenuText())", regex(#"\.menuStyle\("#)),
         ("raw TextField (use VoxTextField)", regex(#"(?<![A-Za-z])TextField\("#)),
-        ("opacity on a view", regex(#"\)\s*\.opacity\(|^\s*\.opacity\("#, .anchorsMatchLines)),
+        ("opacity on a view", regex(#"[)}]\s*\.opacity\(|^\s*\.opacity\("#, .anchorsMatchLines)),
+        ("brightness, blend or colour multiply on a view", regex(#"\.(brightness|blendMode|colorMultiply|saturation|contrast)\s*\("#)),
+        ("control style that can draw its label in the tint", regex(#"\.buttonStyle\(\s*\.(bordered|borderedProminent|accessoryBar\w*)\s*\)|\.toggleStyle\(\s*\.button\s*\)"#)),
     ]
 
     struct Finding: CustomStringConvertible {
@@ -154,18 +170,26 @@ final class TextColorLintTests: XCTestCase {
             return nil
         }
         let full = NSRange(location: 0, length: ns.length)
-        for match in regex(#"\b(foregroundStyle|foregroundColor|tint|accentColor)\s*\("#).matches(in: code, range: full) {
-            guard let arg = argument(from: match.range.location + match.range.length - 1) else { continue }
-            let text = ns.substring(with: arg)
-            // Comparisons in a condition (`kind == .original`) aren't colours.
-            let conditions = text.replacingOccurrences(of: #"[=!]=\s*\.\w+"#, with: "", options: .regularExpression)
-            let residue = allowedInArgument.stringByReplacingMatches(in: conditions, range: NSRange(location: 0, length: (conditions as NSString).length), withTemplate: "")
-            // Left over: conditions and operators are fine; any colour,
-            // style member, constructor or opacity is not.
-            if residue.range(of: #"(?<![\w)\]])\.\w|\bColor\b|\(|opacity"#, options: .regularExpression) != nil {
-                report(NSRange(location: match.range.location, length: arg.location + arg.length - match.range.location), "colour argument outside the palette")
+        func check(_ call: String, allowed: NSRegularExpression, white: Bool, rule: String) {
+            for match in regex(#"\b(?:\#(call))\s*\("#).matches(in: code, range: full) {
+                guard let arg = argument(from: match.range.location + match.range.length - 1) else { continue }
+                var text = ns.substring(with: arg)
+                // Comparisons in a condition (`kind == .original`) aren't colours.
+                text = text.replacingOccurrences(of: #"[=!]=\s*\.\w+"#, with: "", options: .regularExpression)
+                if white {
+                    text = whiteBranch[0].stringByReplacingMatches(in: text, range: NSRange(location: 0, length: (text as NSString).length), withTemplate: "?")
+                    text = whiteBranch[1].stringByReplacingMatches(in: text, range: NSRange(location: 0, length: (text as NSString).length), withTemplate: "$1")
+                }
+                let residue = allowed.stringByReplacingMatches(in: text, range: NSRange(location: 0, length: (text as NSString).length), withTemplate: "")
+                // Left over: conditions and operators are fine; any colour,
+                // style member, constructor, palette member or opacity is not.
+                if residue.range(of: #"(?<![\w)\]])\.\w|\bColor\b|\bVoxTheme\b|\bpalette\b|\bVoxColorSpec\b|\(|opacity"#, options: .regularExpression) != nil {
+                    report(NSRange(location: match.range.location, length: arg.location + arg.length - match.range.location), rule)
+                }
             }
         }
+        check("foregroundStyle|foregroundColor", allowed: allowedText, white: true, rule: "text colour outside the tested text palette")
+        check("tint|accentColor", allowed: allowedTint, white: false, rule: "tint other than VoxTheme.accent / primary / nil")
         for (rule, pattern) in anywhere {
             for match in pattern.matches(in: code, range: full) { report(match.range, rule) }
         }
@@ -235,6 +259,23 @@ final class TextColorLintTests: XCTestCase {
             "Text(\"See [the docs](https://example.com)\")",
             "Text(x).accentColor(.red)",
             ".foregroundStyle(\"(\" == s ? .secondary : .primary)",
+            // Round 4
+            "Text(x).foregroundStyle(VoxTheme.accent)",
+            "Text(x).foregroundStyle(VoxTheme.secondaryText, VoxTheme.accent)",
+            "Text(x).foregroundStyle(.white)",
+            "Text(x).foregroundStyle(Color.white)",
+            "Text(x).foregroundStyle(palette.fieldEdge)",
+            "Text(x).foregroundStyle(palette.controlEdge ?? .primary)",
+            "Text(x).foregroundStyle(Color.primary.opacity(VoxColorSpec.controlFillDark))",
+            "Text(x).foregroundStyle(VoxTheme.warningTint)",
+            "Text(x).foregroundStyle(VoxTheme.highlightFill)",
+            "HStack { Text(x) }.opacity(0.3)",
+            "Text(x).brightness(-0.4)",
+            "Text(x).blendMode(.multiply)",
+            "Text(x).colorMultiply(Color.black)",
+            "Button(\"x\") {}.buttonStyle(.bordered)",
+            "Toggle(\"x\", isOn: $on).toggleStyle(.button)",
+            "Link(\"x\", destination: u).tint(VoxTheme.warningTint)",
         ]
         for source in bad {
             XCTAssertFalse(Self.lint(source).findings.isEmpty, "not caught: \(source)")
@@ -254,6 +295,11 @@ final class TextColorLintTests: XCTestCase {
             "voxButton(.secondary)",
             ".foregroundStyle(shown == .original ? VoxTheme.secondaryText : Color.primary)",
             "Button(\"x\") {}.buttonStyle(.plain)",
+            ".foregroundStyle(selected ? Color.white : VoxTheme.secondaryText)",
+            ".foregroundStyle(hovering ? Color.white : VoxTheme.accentText)",
+            ".foregroundStyle(selected ? VoxTheme.accentText : .white)",
+            ".tint(Color.primary)",
+            ".tint(nil)",
         ]
         for source in good {
             XCTAssertTrue(Self.lint(source).findings.isEmpty, "false positive: \(source) → \(Self.lint(source).findings)")

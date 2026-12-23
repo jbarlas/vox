@@ -525,7 +525,7 @@ private struct RetranscriptionBox: View {
 
     private static func added(_ word: String) -> AttributedString {
         var text = AttributedString(word)
-        text.backgroundColor = VoxTheme.successTint.opacity(0.25)
+        text.backgroundColor = VoxTheme.addedFill
         return text
     }
 
@@ -728,7 +728,7 @@ enum InsightsHighlight {
         guard !needle.isEmpty else { return result }
         var start = result.startIndex
         while start < result.endIndex, let range = result[start...].range(of: needle, options: [.caseInsensitive, .diacriticInsensitive]) {
-            result[range].backgroundColor = VoxTheme.highlightTint.opacity(0.4)
+            result[range].backgroundColor = VoxTheme.highlightFill
             start = range.upperBound
         }
         return result

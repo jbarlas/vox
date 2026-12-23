@@ -153,7 +153,7 @@ struct PopoverView: View {
         HStack(spacing: 10) {
             Image(systemName: "waveform")
                 .font(.system(size: 14, weight: .bold))
-                .foregroundStyle(.white)
+                .foregroundStyle(.white) // contrast-ok: glyph on the indigo fill
                 .frame(width: 30, height: 30)
                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(VoxTheme.accent))
             VStack(alignment: .leading, spacing: 1) {

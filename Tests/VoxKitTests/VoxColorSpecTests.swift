@@ -60,6 +60,21 @@ final class VoxColorSpecTests: XCTestCase {
         assertText(.black, on: layered(Spec.lightSurfaces, [(.black, Spec.controlFillLightIncreased + top)]), "light capsule, Increase Contrast")
     }
 
+    /// Search matches and re-transcription additions: primary text on the
+    /// tint over every surface, the text well included.
+    func testTextOnHighlightFills() {
+        let darkWells = Spec.darkSurfaces + [.grey(0.12)]
+        let lightWells = Spec.lightSurfaces + [.white]
+        for (name, dark, light) in [("highlight", Spec.highlightFillDark, Spec.highlightFillLight), ("added", Spec.addedFillDark, Spec.addedFillLight)] {
+            assertText(.white, on: layered(darkWells, [dark]), "dark \(name)")
+            assertText(.black, on: layered(lightWells, [light]), "light \(name)")
+            assertText(Spec.secondaryTextDark.color, alpha: Spec.secondaryTextDark.alpha, on: layered(darkWells, [dark]), "dark \(name), secondary")
+            assertText(Spec.secondaryTextLight.color, alpha: Spec.secondaryTextLight.alpha, on: layered(lightWells, [light]), "light \(name), secondary")
+        }
+        // The old search highlight, yellow at 40%, fails in dark mode.
+        XCTAssertLessThan(Spec.contrast(.white, RGB(1, 0.8, 0).over(Spec.darkSurfaceLimit, alpha: 0.4)), Spec.minimumTextContrast)
+    }
+
     func testPressedCapsules() {
         let top = Spec.controlFillTopStep
         assertText(.white, on: layered(Spec.darkSurfaces, [(.white, Spec.controlFillDark + Spec.controlPressedStepDark + top)]), "dark pressed capsule")
