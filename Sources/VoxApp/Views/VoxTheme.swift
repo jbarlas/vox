@@ -136,9 +136,10 @@ struct VoxPalette {
     }
 
     /// A destructive capsule's fill.
-    var destructiveFill: Color {
+    func destructiveFill(pressed: Bool) -> Color {
         let fill = scheme == .dark ? VoxColorSpec.destructiveFillDark : VoxColorSpec.destructiveFillLight
-        return Color(.sRGB, red: fill.color.red, green: fill.color.green, blue: fill.color.blue, opacity: fill.alpha)
+        let alpha = fill.alpha * (pressed ? VoxColorSpec.destructivePressedScale : 1)
+        return Color(.sRGB, red: fill.color.red, green: fill.color.green, blue: fill.color.blue, opacity: alpha)
     }
 
     /// The edge drawn around a drawn control under Increase Contrast (none
@@ -258,9 +259,9 @@ struct VoxCardBackground: ViewModifier {
 
     private var fill: LinearGradient {
         let increased = contrast.voxIncreased
-        let colors: [Color] = scheme == .dark
-            ? [Color.white.opacity(increased ? 0.18 : 0.13), Color.white.opacity(increased ? 0.14 : 0.07)]
-            : [Color.white.opacity(increased ? 0.96 : 0.82), Color.white.opacity(increased ? 0.92 : 0.62)]
+        let fill = scheme == .dark ? VoxColorSpec.cardFillDark
+            : increased ? VoxColorSpec.cardFillLightIncreased : VoxColorSpec.cardFillLight
+        let colors: [Color] = [Color.white.opacity(fill.top), Color.white.opacity(fill.bottom)]
         return LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom)
     }
 }
@@ -448,10 +449,11 @@ struct VoxCapsuleButtonStyle: ButtonStyle {
                 ? [VoxTheme.accent.opacity(pressed ? 0.85 : 1), VoxTheme.accent.opacity(pressed ? 0.85 : 1)]
                 : [Color(red: 0.40, green: 0.39, blue: 0.95), VoxTheme.accent]
         case .secondary:
-            let base = palette.controlFill + (pressed ? 0.08 : 0)
+            let step = scheme == .dark ? VoxColorSpec.controlPressedStepDark : VoxColorSpec.controlPressedStepLight
+            let base = palette.controlFill + (pressed ? step : 0)
             colors = [Color.primary.opacity(base + VoxColorSpec.controlFillTopStep), Color.primary.opacity(base)]
         case .destructive:
-            let fill = palette.destructiveFill.opacity(pressed ? 1.4 : 1)
+            let fill = palette.destructiveFill(pressed: pressed)
             colors = [fill, fill]
         }
         return LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom)

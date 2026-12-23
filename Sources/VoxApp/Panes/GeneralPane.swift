@@ -23,7 +23,7 @@ struct GeneralPane: View {
                 }
                 if let downloadingModel {
                     Text("Downloading \(downloadingModel)…").font(.caption).foregroundStyle(
-                        .secondary)
+                        VoxTheme.secondaryText)
                 } else if !modelInstalled {
                     HStack {
                         Text("Not downloaded yet.").font(.caption).foregroundStyle(VoxTheme.secondaryText)

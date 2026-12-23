@@ -469,8 +469,10 @@ enum InsightsSnapshot {
             }
         let lights = buttons.reduce(CGRect.null) { $0.union($1) }
         let panel = VoxSidebar.measuredFrame
-        print("traffic lights \(lights), sidebar panel \(panel) at \(Int(size.width))×\(Int(size.height))")
-        expect(buttons.count == 3 && !panel.isEmpty && abs(panel.maxY + 8 - content.bounds.height) < 1, "traffic lights and sidebar measured at \(size)")
+        let actual = content.bounds.size
+        print("traffic lights \(lights), sidebar panel \(panel) in a \(Int(actual.width))×\(Int(actual.height)) window (asked \(Int(size.width))×\(Int(size.height)))")
+        expect(actual == size, "window content is \(actual), asked for \(size)")
+        expect(buttons.count == 3 && !panel.isEmpty && abs(panel.maxY + 8 - actual.height) < 1, "traffic lights and sidebar measured at \(size)")
         expect(
             SidebarChrome.contains(panel: panel, radius: VoxSidebar.radius, lights, margin: 4),
             "traffic lights \(lights) on the sidebar panel \(panel) at \(size)"

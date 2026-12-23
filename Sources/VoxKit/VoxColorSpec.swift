@@ -87,6 +87,23 @@ public enum VoxColorSpec {
     public static let controlFillLight = 0.075
     public static let controlFillLightIncreased = 0.14
     public static let controlFillTopStep = 0.03
+    /// While pressed: darker in dark mode (a lighter fill would cut white
+    /// text's contrast), darker in light mode too.
+    public static let controlPressedStepDark = -0.06
+    public static let controlPressedStepLight = 0.08
+    /// A pressed destructive capsule's fill alpha is scaled by this.
+    public static let destructivePressedScale = 1.4
+
+    /// Drawn cards (macOS 13–15 and offscreen): white at these opacities,
+    /// top and bottom of the gradient, over the window's backdrop. In dark
+    /// mode Increase Contrast keeps the fill and the rim carries it.
+    public static let cardFillDark = (top: 0.13, bottom: 0.07)
+    public static let cardFillLight = (top: 0.82, bottom: 0.62)
+    public static let cardFillLightIncreased = (top: 0.96, bottom: 0.92)
+    /// The lightest the dark-mode behind-window backdrop gets under a drawn
+    /// card, and the darkest the light-mode one gets.
+    public static let darkBackdropLimit = RGB.grey(0.20)
+    public static let lightBackdropLimit = RGB.grey(0.80)
 
     /// The pill picker's track, and its selected pill (dark mode: white at
     /// this opacity over the track; light mode: white).
@@ -113,16 +130,17 @@ public enum VoxColorSpec {
 
     /// Surfaces text sits on, per scheme: the glass bounds, the drawn card
     /// over the offscreen renders' wallpaper, a tinted bright wallpaper.
+    /// Every surface also appears as a drawn card (top of its gradient,
+    /// the lighter stop in dark mode; bottom, the darker one, in light) over
+    /// the backdrop bounds and the offscreen renders' wallpaper.
     public static let darkSurfaces: [RGB] = [
         darkSurfaceLimit,
-        RGB.white.over(RGB(0.16, 0.10, 0.22), alpha: 0.09),
         RGB(0.30, 0.22, 0.38),
         RGB.grey(0.12),
-    ]
+    ] + [darkBackdropLimit, RGB(0.16, 0.10, 0.22), RGB.grey(0.08)].map { RGB.white.over($0, alpha: cardFillDark.top) }
     public static let lightSurfaces: [RGB] = [
         lightSurfaceLimit,
-        RGB.white.over(RGB(0.78, 0.74, 0.86), alpha: 0.55),
         RGB(0.84, 0.80, 0.92),
         RGB.grey(0.97),
-    ]
+    ] + [lightBackdropLimit, RGB(0.78, 0.74, 0.86)].map { RGB.white.over($0, alpha: cardFillLight.bottom) }
 }

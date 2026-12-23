@@ -60,6 +60,24 @@ final class VoxColorSpecTests: XCTestCase {
         assertText(.black, on: layered(Spec.lightSurfaces, [(.black, Spec.controlFillLightIncreased + top)]), "light capsule, Increase Contrast")
     }
 
+    func testPressedCapsules() {
+        let top = Spec.controlFillTopStep
+        assertText(.white, on: layered(Spec.darkSurfaces, [(.white, Spec.controlFillDark + Spec.controlPressedStepDark + top)]), "dark pressed capsule")
+        assertText(.black, on: layered(Spec.lightSurfaces, [(.black, Spec.controlFillLightIncreased + Spec.controlPressedStepLight + top)]), "light pressed capsule, Increase Contrast")
+        let dark = Spec.destructiveFillDark, light = Spec.destructiveFillLight
+        assertText(Spec.destructiveTextDark, on: layered(Spec.darkSurfaces, [(dark.color, dark.alpha * Spec.destructivePressedScale)]), "dark pressed destructive")
+        assertText(Spec.destructiveTextLight, on: layered(Spec.lightSurfaces, [(light.color, light.alpha * Spec.destructivePressedScale)]), "light pressed destructive")
+    }
+
+    /// Light-mode Increase Contrast cards are whiter, so primary-on-white
+    /// rules apply; dark-mode ones keep the normal fill (in `darkSurfaces`).
+    func testIncreasedContrastCards() {
+        let cards = [Spec.lightBackdropLimit, .grey(0.9)].map { RGB.white.over($0, alpha: Spec.cardFillLightIncreased.bottom) }
+        assertText(Spec.secondaryTextLight.color, alpha: Spec.secondaryTextLight.alpha, on: cards, "light IC card secondary")
+        assertText(Spec.accentTextLight, on: cards, "light IC card link")
+        assertText(Spec.warningTextLight, on: cards, "light IC card warning")
+    }
+
     func testPillLabels() {
         let darkTrack = layered(Spec.darkSurfaces, [(.white, Spec.pillTrackDark)])
         let lightTrack = layered(Spec.lightSurfaces, [(.black, Spec.pillTrackLight)])

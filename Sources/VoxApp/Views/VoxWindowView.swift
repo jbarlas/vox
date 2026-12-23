@@ -37,7 +37,9 @@ struct VoxWindowView: View {
         }
         .background { backdrop }
         .tint(VoxTheme.accent)
-        .frame(minWidth: VoxWindow.minimumSize.width, minHeight: VoxWindow.minimumSize.height)
+        // No SwiftUI minimum here: it would apply below the toolbar band
+        // and grow the window's real minimum by its height. The window's
+        // `contentMinSize` (the whole content, band included) is the one.
     }
 
     /// The desktop behind the window, blurred (a light, see-through
@@ -199,7 +201,7 @@ private struct SidebarPanel: ViewModifier {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         if #available(macOS 26, *), VoxTheme.usesGlass {
             content
-                .glassEffect(.regular.tint(VoxTheme.glassLift(scheme)), in: shape)
+                .glassEffect(.regular.tint(VoxTheme.glassLift(scheme)), in: shape) // contrast-ok: glass tint, not text
                 .overlay(VoxRim(radius: radius))
         } else {
             content

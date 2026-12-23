@@ -347,7 +347,7 @@ private struct RecentSessionRow: View {
         .background(
             RoundedRectangle(cornerRadius: 6)
                 .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                .foregroundStyle(VoxTheme.secondaryText.opacity(0.5))
+                .foregroundStyle(VoxTheme.secondaryText.opacity(0.5)) // contrast-ok: dashed border, not text
         )
     }
 
@@ -532,7 +532,7 @@ private struct RetranscriptionBox: View {
     private static func removed(_ word: String) -> AttributedString {
         var text = AttributedString(word)
         text.strikethroughStyle = .single
-        text.foregroundColor = .secondary
+        text.foregroundColor = VoxTheme.secondaryText // contrast-ok: AttributedString's attribute, set to the tested colour
         return text
     }
 }
