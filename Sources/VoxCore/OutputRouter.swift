@@ -176,7 +176,7 @@ public struct OutputRouter {
             throw VoxError(
                 code: .permission,
                 message: "Auto-paste needs Accessibility permission",
-                detail: "Grant it in System Settings → Privacy & Security → Accessibility, then try again."
+                detail: "Grant it in System Settings › Privacy & Security › Accessibility, then try again."
             )
         }
         guard let source = CGEventSource(stateID: .combinedSessionState) else {

@@ -108,7 +108,7 @@ popover, and the CLI's deletes need `--yes` or a typed yes at a terminal.
 real `VoxWindowController` (window never ordered in) through open/close
 cycles with a recording `ActivationHost` and fails on a wrong
 activation-policy call or a lost window frame; the rules themselves are
-`WindowPresence` in VoxKit, unit-tested. On the last close it never
+`WindowPresence` in VoxKit, unit-tested. The traffic lights are placed by Vox, not AppKit: `TrafficLightPlacer` (`VoxWindowController.swift`) moves them to `SidebarChrome.lightOrigins`, 12 pt inside the floating sidebar's corner, and re-places them whenever AppKit moves a button back; `--check-window-presence` checks the real buttons sit there and inside their title bar (clickable). Icons are SF Symbols only: `SymbolIconLintTests` fails on an emoji or Unicode pictograph in the UI text of VoxApp, VoxKit and VoxCore (settings paths use `›`). On the last close it never
 activates a remembered app (it may be stale or quit); it yields activation
 and lets macOS pick. Each window pane lives in `Sources/VoxApp/Panes/` (or
 `Insights/` for History, Insights and Privacy & data); `VoxWindowView` is

@@ -648,6 +648,10 @@ enum InsightsSnapshot {
                 return CGRect(x: r.minX, y: content.bounds.height - r.maxY, width: r.width, height: r.height)
             }
         let lights = buttons.reduce(CGRect.null) { $0.union($1) }
+        let clickable = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton]
+            .compactMap { window.standardWindowButton($0) }
+            .allSatisfy { button in button.superview.map { $0.bounds.contains(button.frame) } ?? false }
+        expect(clickable, "every traffic light lies inside its title bar, so it draws whole and takes clicks")
         let panel = VoxSidebar.measuredFrame
         let actual = content.bounds.size
         print("traffic lights \(lights), sidebar panel \(panel) in a \(Int(actual.width))×\(Int(actual.height)) window (asked \(Int(size.width))×\(Int(size.height)))")
@@ -657,6 +661,23 @@ enum InsightsSnapshot {
             SidebarChrome.contains(panel: panel, radius: VoxSidebar.radius, lights, margin: 4),
             "traffic lights \(lights) on the sidebar panel \(panel) at \(size)"
         )
+        // Placed by TrafficLightPlacer, not left at AppKit's spot: the row
+        // starts SidebarChrome.lightsInset inside the panel's corner.
+        // Right to left, from the panel's top-right corner, close nearest it.
+        let inset = SidebarChrome.lightsInset
+        let rightToLeft = window.windowTitlebarLayoutDirection == .rightToLeft
+        let fromCorner = rightToLeft ? abs(lights.maxX - (panel.maxX - inset)) : abs(lights.minX - (panel.minX + inset))
+        expect(
+            fromCorner < 1 && abs(lights.minY - (panel.minY + inset)) < 1.5,
+            "traffic lights \(lights) start \(inset) pt inside the panel's \(rightToLeft ? "right" : "left") corner (panel \(panel)) at \(size)"
+        )
+        if buttons.count == 3 {
+            let inOrder = rightToLeft
+                ? buttons[0].minX > buttons[1].minX && buttons[1].minX > buttons[2].minX
+                : buttons[0].minX < buttons[1].minX && buttons[1].minX < buttons[2].minX
+            let apart = zip(buttons, buttons.dropFirst()).allSatisfy { SidebarChrome.spacing(between: $0, and: $1) >= 2 }
+            expect(inOrder && apart, "traffic lights in \(rightToLeft ? "right-to-left" : "left-to-right") order, not touching: \(buttons)")
+        }
     }
 
     /// Offscreen layout checks for Recent sessions rows, at the default,

@@ -108,7 +108,12 @@ struct InsightsDashboard: View {
     private var wordsCard: some View {
         StatCard(title: "Words dictated", value: InsightsFormat.number(report.totals.words), unit: nil) {
             Text(InsightsFormat.count(report.totals.sessions, "session"))
-            if let change = changeLine { Text(change) }
+            // An SF Symbol arrow, not a ▲/▼ glyph.
+            if let change = changeLine {
+                // Read as "up 173% vs previous …", not "Up Arrow".
+                Text(Image(systemName: change.up ? "arrow.up" : "arrow.down")).accessibilityLabel(change.up ? "up" : "down")
+                    + Text(" " + change.text)
+            }
         }
     }
 
@@ -142,10 +147,10 @@ struct InsightsDashboard: View {
         }
     }
 
-    private var changeLine: String? {
+    private var changeLine: (up: Bool, text: String)? {
         guard report.totals.sessions > 0, let previous = report.previousTotals, previous.words > 0 else { return nil }
         let change = Double(report.totals.words - previous.words) / Double(previous.words) * 100
-        return String(format: "%@%.0f%% vs previous %@", change >= 0 ? "▲ " : "▼ ", abs(change), previousLabel)
+        return (change >= 0, String(format: "%.0f%% vs previous %@", abs(change), previousLabel))
     }
 
     private var previousLabel: String {
