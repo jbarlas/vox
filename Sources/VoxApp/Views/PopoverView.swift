@@ -66,6 +66,8 @@ struct PopoverView: View {
                 openAppModes: { openWindow(.appModes) }
             )
 
+            SendToSection(state: state)
+
             if state.config.insightsSettings.isEnabled {
                 InsightsTodayCard(model: state.insights)
             }

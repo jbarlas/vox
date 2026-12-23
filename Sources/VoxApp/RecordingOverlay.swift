@@ -14,6 +14,8 @@ final class HUDModel: ObservableObject {
     @Published fileprivate(set) var edge: HUDPlacement.Edge = .top
     /// Recording is hands-free (double-tapped or toggle activation).
     @Published fileprivate(set) var locked = false
+    /// The pinned terminal's title while dictations are sent there.
+    @Published fileprivate(set) var sendTo: String?
     let meter = MeterBox()
 }
 
@@ -39,6 +41,11 @@ final class RecordingOverlayController {
     /// the fade; see `PanelVisibility`.
     private var visibility = PanelVisibility()
     private var observers: [NSObjectProtocol] = []
+    /// Shown in the recording capsule ("→ vox · claude") while a terminal is
+    /// pinned, so it's clear before you speak where the text will go.
+    var sendTargetTitle: String? {
+        didSet { model.sendTo = sendTargetTitle }
+    }
 
     /// Panel size: the widest capsule plus room for its shadow. The panel
     /// stays this size; the capsule inside sizes and animates itself.
@@ -244,7 +251,7 @@ struct HUDView: View {
     var body: some View {
         VStack {
             if model.edge == .bottom { Spacer(minLength: 0) }
-            HUDCapsule(phase: model.phase, meter: model.meter, locked: model.locked)
+            HUDCapsule(phase: model.phase, meter: model.meter, locked: model.locked, sendTo: model.sendTo)
                 .padding(.vertical, 18)
             if model.edge == .top { Spacer(minLength: 0) }
         }
@@ -275,6 +282,7 @@ struct HUDCapsule: View {
     let phase: HUDPhase
     let meter: MeterBox
     var locked = false
+    var sendTo: String? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
 
@@ -313,9 +321,18 @@ struct HUDCapsule: View {
             HStack(spacing: 10) {
                 RecordingDot()
                 Waveform(meter: meter)
-                    .frame(width: locked ? 130 : 170, height: 24)
+                    .frame(width: (locked ? 130 : 170) - (sendTo == nil ? 0 : 40), height: 24)
                 ElapsedText(since: since, style: .clock)
                     .foregroundStyle(VoxTheme.secondaryText)
+                if let sendTo {
+                    HStack(spacing: 3) {
+                        Image(systemName: "arrow.right").font(.system(size: 9, weight: .bold))
+                        Text(sendTo).font(.system(size: 11.5, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                    }
+                    .foregroundStyle(VoxTheme.secondaryText)
+                    .frame(maxWidth: 120, alignment: .leading)
+                    .help("Sending to \(sendTo)")
+                }
                 if locked {
                     // Hands-free: the user let go of the hotkey and recording
                     // carries on until the next press.
@@ -327,7 +344,7 @@ struct HUDCapsule: View {
                         .help("Hands-free — press the hotkey to stop")
                 }
             }
-            .accessibilityLabel(locked ? "Recording hands-free" : "Recording")
+            .accessibilityLabel((locked ? "Recording hands-free" : "Recording") + (sendTo.map { ", sending to \($0)" } ?? ""))
         case .transcribing:
             HStack(spacing: 10) {
                 Spinner()
