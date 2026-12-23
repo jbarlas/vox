@@ -65,16 +65,24 @@ Increase Contrast); offscreen, a high-contrast `NSAppearance` doesn't set
 it, so the `*-contrast` window renders force it with
 `VoxTheme.forceIncreasedContrast`. Use `Capsule(style: .circular)` for a
 stroked capsule: the default style leaves a short straight segment at each
-end that a stroke draws as a tick. Text colours on glass live in `VoxColorSpec` (VoxKit), and
-`VoxColorSpecTests` checks each one against the surfaces it can sit on,
-including bounds for real glass, at 4.5:1. Indigo is for fills and icons;
-only links use indigo text (`accentText`). Headers use `headerText`,
-warnings use `warningText`. `VoxWindowController.applyChrome` adds an
+end that a stroke draws as a tick. Text colours and control fills on glass live in `VoxColorSpec` (VoxKit).
+`VoxColorSpecTests` checks each text colour at 4.5:1 against every surface
+it can sit on, including bounds for real glass and the control's own fill
+(capsule, pill track, selected pill, destructive tint). Indigo is for fills
+and icons; only links use indigo text (`accentText`). Captions use
+`secondaryText`, not the vibrant `.secondary`/`.tertiary`; headers use
+`headerText`, warnings `warningText`, errors and destructive buttons
+`destructiveText`. `TextColorLintTests` scans `Sources/VoxApp` and fails
+on a raw text colour (`.secondary`, `.red`, `.tint`, `VoxTheme.accent`…),
+`foregroundColor`, a raw `.menuStyle` (use `voxMenuText()` /
+`voxMenuCapsule()`: a borderless menu draws its label in the indigo tint),
+or a raw `TextField` (use `VoxTextField`, which draws a readable
+placeholder). Mark a deliberate exception `// contrast-ok: <reason>`. `VoxWindowController.applyChrome` adds an
 empty unified toolbar so macOS lays the traffic lights out on the
-sidebar's glass. The renders share that chrome and draw stand-in lights
+sidebar's glass (hidden in full screen, where the lights hide). The renders share that chrome and draw stand-in lights
 where the window puts the real ones; `--check-window-presence` fails if
 the lights aren't inside the sidebar panel's rounded rect
-(`SidebarChrome`). `--check-window-presence` drives the
+(`SidebarChrome`) at the default or the minimum size. `--check-window-presence` drives the
 real `VoxWindowController` (window never ordered in) through open/close
 cycles with a recording `ActivationHost` and fails on a wrong
 activation-policy call or a lost window frame; the rules themselves are

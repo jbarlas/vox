@@ -110,6 +110,19 @@ final class VoxWindowController: NSObject, NSWindowDelegate {
         toolbar.displayMode = .iconOnly
         window.toolbar = toolbar
         window.toolbarStyle = .unified
+        // No line or band under the (empty) toolbar on macOS 13–15, where
+        // a unified toolbar can draw one over content scrolled beneath it.
+        window.titlebarSeparatorStyle = .none
+    }
+
+    // Full screen hides the traffic lights, so the toolbar band would only
+    // push the panes down: hide it there and bring it back on exit.
+    func windowWillEnterFullScreen(_ notification: Notification) {
+        (notification.object as? NSWindow)?.toolbar?.isVisible = false
+    }
+
+    func windowDidExitFullScreen(_ notification: Notification) {
+        (notification.object as? NSWindow)?.toolbar?.isVisible = true
     }
 
     func windowWillClose(_ notification: Notification) {

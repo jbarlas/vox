@@ -27,7 +27,7 @@ struct ModeMenuSection: View {
                 }
             }
             HStack(spacing: 6) {
-                Text(caption(resolution)).font(.caption).foregroundStyle(.secondary)
+                Text(caption(resolution)).font(.caption).foregroundStyle(VoxTheme.secondaryText)
                 if resolution.reason == .picked {
                     Button("Reset") { pickedMode = nil }
                         .voxLink().font(.caption)

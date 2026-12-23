@@ -75,7 +75,7 @@ struct PopoverView: View {
                     Text("LAST DICTATION")
                         .font(.system(size: 9.5, weight: .semibold))
                         .tracking(0.6)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(VoxTheme.secondaryText)
                     Text(transcript)
                         .lineLimit(4)
                         .textSelection(.enabled)
@@ -132,7 +132,7 @@ struct PopoverView: View {
                 .font(.callout.weight(.semibold))
             Text("Keep holding it for push-to-talk as now; tap it twice to lock recording on until the next press.")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(VoxTheme.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
                 Button("Turn it on") {
@@ -161,7 +161,7 @@ struct PopoverView: View {
                     .layoutPriority(1)
                 Text("\(state.config.model) · \(HotkeyManager.displayString(state.config.hotkey))")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(VoxTheme.secondaryText)
             }
             Spacer(minLength: 0)
         }
@@ -206,7 +206,7 @@ private struct PopoverRow: View {
         Button(action: action) {
             HStack(spacing: 8) {
                 Image(systemName: systemImage).frame(width: 18)
-                    .foregroundStyle(hovering ? Color.white : VoxTheme.accent)
+                    .foregroundStyle(hovering ? Color.white : VoxTheme.accentText)
                 Text(title)
                 Spacer()
             }

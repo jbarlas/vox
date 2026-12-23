@@ -140,7 +140,7 @@ struct PrivacyPane: View {
                 .help("Delete all Insights data")
             }
             .voxButton(size: .small)
-            Text(dataLine).font(.caption).foregroundStyle(.secondary)
+            Text(dataLine).font(.caption).foregroundStyle(VoxTheme.secondaryText)
             if settings.analysisEnabled {
                 HStack(spacing: 4) {
                     Text("Re-analyze runs on up to 25 sessions History lists: \(model.historyScope).")
@@ -148,10 +148,10 @@ struct PrivacyPane: View {
                         .voxLink()
                 }
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(VoxTheme.secondaryText)
             }
             if let message = model.statusMessage {
-                Text(message).font(.caption).foregroundStyle(.secondary)
+                Text(message).font(.caption).foregroundStyle(VoxTheme.secondaryText)
             }
         }
     }
@@ -170,7 +170,7 @@ struct PrivacyPane: View {
         SettingsCard("Categories") {
             HStack(alignment: .top) {
                 Text(settings.categoryList.joined(separator: " · "))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(VoxTheme.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 12)
                 Button("Edit…") { showingCategories = true }
@@ -274,15 +274,15 @@ struct PrivacyPane: View {
             destinationNote
             LabeledContent {
                 VStack(alignment: .trailing, spacing: 4) {
-                    TextField("Base URL (default: the modes' endpoint)", text: $overrideBaseURL)
+                    VoxTextField("Base URL (default: the modes' endpoint)", text: $overrideBaseURL)
                         .voxField()
-                    TextField("Model (default: \(model.analysisLLM.model))", text: $overrideModel)
+                    VoxTextField("Model (default: \(model.analysisLLM.model))", text: $overrideModel)
                         .voxField()
-                    TextField("API key env var (default: none for a new URL)", text: $overrideKeyVar)
+                    VoxTextField("API key env var (default: none for a new URL)", text: $overrideKeyVar)
                         .voxField()
                     HStack {
                         if let overrideError {
-                            Text(overrideError).font(.caption).foregroundStyle(.red)
+                            Text(overrideError).font(.caption).foregroundStyle(VoxTheme.destructiveText)
                         }
                         Button("Reset") {
                             overrideBaseURL = ""
@@ -307,7 +307,7 @@ struct PrivacyPane: View {
             }
             LabeledContent("Status") {
                 HStack {
-                    Text(statusLine).foregroundStyle(.secondary)
+                    Text(statusLine).foregroundStyle(VoxTheme.secondaryText)
                     if model.isAnalyzing {
                         Button("Stop") { model.cancelAnalysis() }
                     } else {
@@ -336,7 +336,7 @@ struct PrivacyPane: View {
         } else {
             Label("Runs on this Mac: \(llm.baseURL) · \(llm.model)", systemImage: "lock.fill")
                 .font(.callout)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(VoxTheme.secondaryText)
         }
     }
 
@@ -377,7 +377,7 @@ struct PrivacyPane: View {
     private var exclusions: some View {
         SettingsCard("Per-app rules") {
             if settings.exclusions.isEmpty {
-                Text("No app rules.").foregroundStyle(.secondary)
+                Text("No app rules.").foregroundStyle(VoxTheme.secondaryText)
             }
             ForEach(settings.exclusions) { exclusion in
                 ExclusionRow(exclusion: exclusion, model: model, onExcluded: { forgetCandidate = $0 })
@@ -445,7 +445,7 @@ struct PrivacyPane: View {
             } else if !model.keepRecordings.isKnown {
                 Label("Set by a newer version of Vox. This version doesn't record and deletes nothing until you pick a period.", systemImage: "info.circle")
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(VoxTheme.secondaryText)
             }
             if model.keepRecordings.isOn, !model.keepsHistory {
                 Label("Session history is off, so no audio is kept: each recording is filed under its history entry.", systemImage: "exclamationmark.triangle")
@@ -454,7 +454,7 @@ struct PrivacyPane: View {
             }
             LabeledContent {
                 HStack {
-                    Text(usageLine).foregroundStyle(.secondary).monospacedDigit()
+                    Text(usageLine).foregroundStyle(VoxTheme.secondaryText).monospacedDigit()
                     Button("Delete all recordings…", role: .destructive) { confirmingDeleteRecordings = true }
                         .voxButton(.destructive, size: .small)
                         .fixedSize()
@@ -590,7 +590,7 @@ private struct ExclusionRow: View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(exclusion.name ?? exclusion.bundleID)
-                Text(exclusion.bundleID).font(.caption).foregroundStyle(.secondary)
+                Text(exclusion.bundleID).font(.caption).foregroundStyle(VoxTheme.secondaryText)
             }
             Spacer()
             Toggle("Exclude from Insights", isOn: Binding(
@@ -641,11 +641,11 @@ struct TypingSpeedSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Typing speed").font(.title3.bold())
             Text("Your speaking WPM is compared with \(model.settings.usesOwnTypingWPM ? "your typing speed" : "an average typing speed of \(InsightsConfig.averageTypingWPM) WPM"). Enter your own, or take a quick test.")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(VoxTheme.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
 
             HStack {
-                TextField("Your typing WPM", text: $manualWPM)
+                VoxTextField("Your typing WPM", text: $manualWPM)
                     .voxField()
                     .frame(width: 140)
                 Button("Save") {
@@ -665,7 +665,7 @@ struct TypingSpeedSheet: View {
             Text(Self.sample)
                 .font(.system(.body, design: .monospaced))
                 .textSelection(.disabled)
-            TextField("Start typing…", text: $typed)
+            VoxTextField("Start typing…", text: $typed)
                 .voxField(font: .system(.body, design: .monospaced))
                 .disabled(result != nil)
                 .onChange(of: typed) { value in

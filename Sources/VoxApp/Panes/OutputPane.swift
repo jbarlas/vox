@@ -19,7 +19,7 @@ struct OutputPane: View {
                 }
                 Text(destinationHelp)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(VoxTheme.secondaryText)
                 if state.config.output.destination == .autoPaste {
                     Toggle("Restore my previous clipboard after pasting", isOn: restoreClipboardBinding)
                 }
@@ -42,7 +42,7 @@ struct OutputPane: View {
             SettingsCard("History") {
                 Text("Transcript history and how much of it Vox keeps are in Privacy & data.")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(VoxTheme.secondaryText)
             }
         }
         .onAppear { state.refreshPermissions() }

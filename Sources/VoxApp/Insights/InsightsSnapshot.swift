@@ -393,30 +393,20 @@ enum InsightsSnapshot {
             expect(window.contentMinSize == VoxWindow.minimumSize, "minimum size")
             expect(window.delegate === controller, "window delegate")
             // The traffic lights sit on the sidebar's glass, clear of its
-            // rounded corner.
-            if let content = window.contentView {
-                // An unshown window's SwiftUI content only updates when drawn.
-                content.layoutSubtreeIfNeeded()
-                if let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds) {
-                    content.cacheDisplay(in: content.bounds, to: bitmap)
-                }
-                RunLoop.main.run(until: Date().addingTimeInterval(0.3))
-                let buttons = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton]
-                    .compactMap { window.standardWindowButton($0) }
-                    .map { button -> CGRect in
-                        // Window coordinates, flipped to top-left like SwiftUI's.
-                        let r = button.convert(button.bounds, to: nil)
-                        return CGRect(x: r.minX, y: content.bounds.height - r.maxY, width: r.width, height: r.height)
-                    }
-                let lights = buttons.reduce(CGRect.null) { $0.union($1) }
-                let panel = VoxSidebar.measuredFrame
-                print("traffic lights \(lights), sidebar panel \(panel)")
-                expect(buttons.count == 3 && !panel.isEmpty, "traffic lights and sidebar measured")
-                expect(
-                    SidebarChrome.contains(panel: panel, radius: VoxSidebar.radius, lights, margin: 4),
-                    "traffic lights \(lights) on the sidebar panel \(panel)"
-                )
+            // rounded corner, at the default and the minimum size.
+            for size in [VoxWindow.defaultSize, VoxWindow.minimumSize] {
+                window.setContentSize(size)
+                checkTrafficLights(window, size: size, expect: expect)
             }
+            window.setContentSize(VoxWindow.defaultSize)
+            expect(window.titlebarSeparatorStyle == .none, "no titlebar separator")
+            // Full screen hides the toolbar band (the lights hide too) and
+            // exit brings it back. Offscreen windows can't go full screen,
+            // so this drives the delegate calls AppKit makes.
+            controller?.windowWillEnterFullScreen(Notification(name: NSWindow.willEnterFullScreenNotification, object: window))
+            expect(window.toolbar?.isVisible == false, "toolbar hidden in full screen")
+            controller?.windowDidExitFullScreen(Notification(name: NSWindow.didExitFullScreenNotification, object: window))
+            expect(window.toolbar?.isVisible == true, "toolbar back after full screen")
         } else {
             expect(false, "window created")
         }
@@ -458,6 +448,33 @@ enum InsightsSnapshot {
 
         print(ok ? "window presence: open/reopen/close cycles, chrome and frame restore OK" : "window presence: FAILED")
         return ok
+    }
+
+    /// Measures the real window's traffic lights and the laid-out sidebar
+    /// panel, and expects the lights inside the panel's rounded rect.
+    private static func checkTrafficLights(_ window: NSWindow, size: CGSize, expect: (Bool, String) -> Void) {
+        guard let content = window.contentView else { return expect(false, "window content") }
+        // An unshown window's SwiftUI content only updates when drawn.
+        content.layoutSubtreeIfNeeded()
+        if let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds) {
+            content.cacheDisplay(in: content.bounds, to: bitmap)
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        let buttons = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton]
+            .compactMap { window.standardWindowButton($0) }
+            .map { button -> CGRect in
+                // Window coordinates, flipped to top-left like SwiftUI's.
+                let r = button.convert(button.bounds, to: nil)
+                return CGRect(x: r.minX, y: content.bounds.height - r.maxY, width: r.width, height: r.height)
+            }
+        let lights = buttons.reduce(CGRect.null) { $0.union($1) }
+        let panel = VoxSidebar.measuredFrame
+        print("traffic lights \(lights), sidebar panel \(panel) at \(Int(size.width))×\(Int(size.height))")
+        expect(buttons.count == 3 && !panel.isEmpty && abs(panel.maxY + 8 - content.bounds.height) < 1, "traffic lights and sidebar measured at \(size)")
+        expect(
+            SidebarChrome.contains(panel: panel, radius: VoxSidebar.radius, lights, margin: 4),
+            "traffic lights \(lights) on the sidebar panel \(panel) at \(size)"
+        )
     }
 
     /// Offscreen layout checks for Recent sessions rows, at the default,

@@ -36,13 +36,39 @@ final class VoxColorSpecTests: XCTestCase {
     func testHeadersAndQuietLabels() {
         assertText(Spec.headerTextDark.color, alpha: Spec.headerTextDark.alpha, on: Spec.darkSurfaces, "dark header")
         assertText(Spec.headerTextLight.color, alpha: Spec.headerTextLight.alpha, on: Spec.lightSurfaces, "light header")
-        assertText(.white, alpha: Spec.quietTextAlpha, on: Spec.darkSurfaces, "dark pill label")
-        assertText(.black, alpha: Spec.quietTextAlpha, on: Spec.lightSurfaces, "light pill label")
+        assertText(Spec.secondaryTextDark.color, alpha: Spec.secondaryTextDark.alpha, on: Spec.darkSurfaces, "dark secondary")
+        assertText(Spec.secondaryTextLight.color, alpha: Spec.secondaryTextLight.alpha, on: Spec.lightSurfaces, "light secondary")
     }
 
-    func testDestructiveText() {
-        assertText(Spec.destructiveTextDark, on: Spec.darkSurfaces, "dark destructive")
-        assertText(Spec.destructiveTextLight, on: Spec.lightSurfaces, "light destructive")
+    // Text on a control sits on the control's fill over the surface.
+
+    private func layered(_ surfaces: [RGB], _ layers: [(RGB, Double)]) -> [RGB] {
+        surfaces.map { surface in layers.reduce(surface) { $1.0.over($0, alpha: $1.1) } }
+    }
+
+    func testDestructiveTextOnItsCapsule() {
+        let dark = layered(Spec.darkSurfaces, [Spec.destructiveFillDark])
+        let light = layered(Spec.lightSurfaces, [Spec.destructiveFillLight])
+        assertText(Spec.destructiveTextDark, on: dark, "dark destructive capsule")
+        assertText(Spec.destructiveTextLight, on: light, "light destructive capsule")
+    }
+
+    func testSecondaryCapsuleText() {
+        let top = Spec.controlFillTopStep
+        assertText(.white, on: layered(Spec.darkSurfaces, [(.white, Spec.controlFillDark + top)]), "dark secondary capsule")
+        assertText(.black, on: layered(Spec.lightSurfaces, [(.black, Spec.controlFillLight + top)]), "light secondary capsule")
+        assertText(.black, on: layered(Spec.lightSurfaces, [(.black, Spec.controlFillLightIncreased + top)]), "light capsule, Increase Contrast")
+    }
+
+    func testPillLabels() {
+        let darkTrack = layered(Spec.darkSurfaces, [(.white, Spec.pillTrackDark)])
+        let lightTrack = layered(Spec.lightSurfaces, [(.black, Spec.pillTrackLight)])
+        assertText(.white, alpha: Spec.quietTextAlphaDark, on: darkTrack, "dark pill label")
+        assertText(.black, alpha: Spec.quietTextAlphaLight, on: lightTrack, "light pill label")
+        assertText(.black, on: layered(Spec.lightSurfaces, [(.black, Spec.pillTrackLightIncreased)]), "light pill, Increase Contrast")
+        // Selected: primary text on the raised pill.
+        assertText(.white, on: layered(Spec.darkSurfaces, [(.white, Spec.pillTrackDark), (.white, Spec.pillSelectedDark)]), "dark selected pill")
+        assertText(.black, on: layered(Spec.lightSurfaces, [(.black, Spec.pillTrackLight), (.white, 1)]), "light selected pill")
     }
 
     func testWarningText() {

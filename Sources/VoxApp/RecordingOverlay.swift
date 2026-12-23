@@ -292,7 +292,7 @@ struct HUDCapsule: View {
         case .hidden, .starting:
             HStack(spacing: 10) {
                 PhaseIcon(symbol: "mic.fill", tint: .secondary, palette: false)
-                Text("Starting…").hudTitle().foregroundStyle(.secondary)
+                Text("Starting…").hudTitle().foregroundStyle(VoxTheme.secondaryText)
                 Spacer(minLength: 0)
             }
             .frame(width: 236)
@@ -302,7 +302,7 @@ struct HUDCapsule: View {
                 Waveform(meter: meter)
                     .frame(width: locked ? 130 : 170, height: 24)
                 ElapsedText(since: since, style: .clock)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(VoxTheme.secondaryText)
                 if locked {
                     // Hands-free: the user let go of the hotkey and recording
                     // carries on until the next press.
@@ -332,7 +332,7 @@ struct HUDCapsule: View {
                 .frame(maxWidth: 260, alignment: .leading)
                 Spacer(minLength: 12)
                 ElapsedText(since: since, style: .seconds)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(VoxTheme.secondaryText)
             }
             .frame(minWidth: 236)
         case .succeeded(let outcome):
@@ -384,7 +384,7 @@ private extension Text {
     }
 
     func hudDetail() -> some View {
-        font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+        font(.system(size: 11)).foregroundStyle(VoxTheme.secondaryText).lineLimit(1).truncationMode(.tail)
     }
 }
 

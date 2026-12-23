@@ -61,12 +61,44 @@ public enum VoxColorSpec {
     public static let headerTextDark = (color: RGB.white, alpha: 0.78)
     public static let headerTextLight = (color: RGB.black, alpha: 0.68)
 
-    /// Unselected pill labels: primary at this opacity.
-    public static let quietTextAlpha = 0.7
+    /// Secondary text (captions, details, placeholders) in place of
+    /// SwiftUI's vibrant `.secondary` / `.tertiary`, which take on the
+    /// wallpaper's colour through glass and fall below 4.5:1 there.
+    public static let secondaryTextDark = (color: RGB.white, alpha: 0.70)
+    public static let secondaryTextLight = (color: RGB.black, alpha: 0.62)
 
-    /// Destructive button text.
-    public static let destructiveTextDark = RGB(1.0, 0.66, 0.64)
-    public static let destructiveTextLight = RGB(0.65, 0.05, 0.05)
+    /// Unselected pill labels: primary at this opacity (1 under Increase
+    /// Contrast).
+    public static let quietTextAlphaDark = 0.8
+    public static let quietTextAlphaLight = 0.7
+
+    /// Destructive button text, on `destructiveFill`.
+    public static let destructiveTextDark = RGB(1.0, 0.76, 0.74)
+    public static let destructiveTextLight = RGB(0.55, 0.03, 0.03)
+
+    // Control fills, drawn over the surface. Text is tested on surface +
+    // fill (`VoxColorSpecTests`), not just on the surface.
+
+    /// Secondary capsules and menu capsules: primary colour at this opacity
+    /// (the gradient's top stop adds `controlFillTopStep`). In dark mode
+    /// Increase Contrast keeps the fill (a lighter one would lower white
+    /// text's contrast) and adds an edge; in light mode it darkens it.
+    public static let controlFillDark = 0.13
+    public static let controlFillLight = 0.075
+    public static let controlFillLightIncreased = 0.14
+    public static let controlFillTopStep = 0.03
+
+    /// The pill picker's track, and its selected pill (dark mode: white at
+    /// this opacity over the track; light mode: white).
+    public static let pillTrackDark = 0.08
+    public static let pillTrackLight = 0.05
+    public static let pillTrackLightIncreased = 0.14
+    public static let pillSelectedDark = 0.16
+
+    /// A destructive capsule's own fill: a red tint, so its red text doesn't
+    /// sit on a grey that lightens (dark) or darkens (light) the surface.
+    public static let destructiveFillDark = (color: RGB(0.55, 0.10, 0.10), alpha: 0.35)
+    public static let destructiveFillLight = (color: RGB(0.85, 0.20, 0.20), alpha: 0.12)
 
     /// Warning text and glyphs (in place of system orange, ~2.5:1 on a
     /// light card).

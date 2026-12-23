@@ -28,7 +28,7 @@ struct HistoryPane: View {
                     Spacer(minLength: 8)
                     Text(InsightsFormat.count(model.listedCount, "dictation"))
                         .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(VoxTheme.secondaryText)
                         .monospacedDigit()
                 }
                 if model.showsHistoryBackupNotice {
@@ -80,8 +80,7 @@ struct HistoryPane: View {
         } label: {
             Text(model.categoryFilter ?? "All categories")
         }
-        .menuStyle(.borderlessButton)
-        .fixedSize()
+        .voxMenuText()
         .font(.system(size: 12))
         .accessibilityLabel("Category filter")
         .accessibilityValue(model.categoryFilter ?? "All categories")
@@ -106,8 +105,7 @@ struct HistoryPane: View {
         } label: {
             Text(selectedAppName ?? "All apps")
         }
-        .menuStyle(.borderlessButton)
-        .fixedSize()
+        .voxMenuText()
         .font(.system(size: 12))
         .accessibilityLabel("App filter")
         .accessibilityValue(selectedAppName ?? "All apps")
