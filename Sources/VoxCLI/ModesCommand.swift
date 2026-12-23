@@ -182,7 +182,7 @@ struct Modes: AsyncParsableCommand {
         }
     }
 
-    /// Per-app modes, as the app's App modes pane edits them.
+    /// Per-app profiles (mode and output), as the Vox window's Apps pane edits them.
     struct App: ParsableCommand {
         static let configuration = CommandConfiguration(
             abstract: "List, set or remove per-app modes and outputs.",
@@ -201,7 +201,7 @@ struct Modes: AsyncParsableCommand {
     }
 
     struct AppList: ParsableCommand {
-        static let configuration = CommandConfiguration(commandName: "list", abstract: "List per-app modes.")
+        static let configuration = CommandConfiguration(commandName: "list", abstract: "List per-app profiles: mode, output and privacy.")
         @OptionGroup var configOptions: ConfigOptions
 
         func run() throws {

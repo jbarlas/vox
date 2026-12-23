@@ -138,9 +138,9 @@ and re-add Vox in Accessibility if necessary).
 
 `dist/Vox.app` runs as a menu bar item (no Dock icon). The icon reflects idle,
 recording, and transcribing; the popover has start/stop, a level meter, the
-Mode menu (see [App modes](#app-modes)), today's numbers, the last
+Mode menu (see [Apps](#apps-per-app-profiles)), today's numbers, the last
 transcript, and **Open Vox**, **History…**, **Insights…** and **Settings…**. The Vox window has a sidebar in three groups:
-*Activity* (History, Insights), *Writing* (Vocabulary, Modes, App modes, and
+*Activity* (History, Insights), *Writing* (Vocabulary, Modes, Apps, and
 Snippets, marked Soon) and *Settings* (General, LLM,
 Output, Privacy & data). While the window is open Vox shows in the Dock and
 the app switcher, with its own menu bar (⌘, opens Settings, ⌘W closes the
@@ -322,7 +322,7 @@ Nothing leaves the Mac.
 | `vox vocab list/add/remove/seed/refresh/clear` | Custom vocabulary, hand-added or seeded from your notes |
 | `vox models list/download/set/remove` | Manage whisper models |
 | `vox modes list/add/remove/set-default/test` | Manage post-processing modes |
-| `vox modes app [list/set/remove]` | Per-app modes (see [App modes](#app-modes)) |
+| `vox modes app [list/set/remove]` | Per-app profiles: mode, output (see [Apps](#apps-per-app-profiles)) |
 | `vox permissions` | Check microphone and Accessibility access |
 | `vox devices` | List microphones and which one the next recording uses |
 | `vox stats [--range today\|week\|month\|year\|all] [--since DATE] [--app ID] [--json]` | Dictation stats (same numbers as the app's Insights) |
@@ -617,7 +617,7 @@ vox modes test bullets "so we should probably ship the fix today and tell suppor
 vox record --mode bullets
 ```
 
-### App modes
+### Apps (per-app profiles)
 
 The Vox window's **Apps** pane holds one profile per app. Each row sums up
 what's different there ("raw · Copy only · no History"); click it to open
@@ -671,7 +671,7 @@ With an app in front, the Mode menu shows "Mode in <app>" and a checkbox,
 one click (unchecking it removes the rule).
 
 **Changed:** the popover's Mode menu used to set the default mode, and no
-longer does. Set the default in the Modes pane, in App modes' "Any other
+longer does. Set the default in the Modes pane, in Apps' "Any other
 app" row, or with `vox modes set-default <mode>`.
 
 ```bash
@@ -687,7 +687,7 @@ front is the terminal that ran vox, so they keep `--mode` or `default_mode`.
 Rules are stored in `config.json` as `app_modes`, a list of
 `{"bundle_id", "mode", "app_name"}`. An entry Vox can't read (no mode, say,
 or a second rule for the same app) is skipped rather than making the whole
-file unreadable: Vox warns on stderr and in the App modes pane, and keeps the
+file unreadable: Vox warns on stderr and in the Apps pane, and keeps the
 entry in the file unchanged when it saves. (A second rule for an app goes
 when that app's rule is removed, so the removal sticks.) A Vox or `vox` from before App
 modes doesn't know `app_modes` and deletes it when it saves a setting, so

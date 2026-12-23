@@ -161,7 +161,7 @@ public final class ConfigStore {
     static let appModesUnreadableKey = "app_modes_unreadable"
 
     /// The `app_modes` entries in config.json that Vox skips (and keeps in
-    /// the file), for the App modes pane and `vox modes app`.
+    /// the file), for the Apps pane and `vox modes app`.
     public func unreadableAppModeEntries() -> [AppModeRule.Unreadable] {
         guard let data = try? Data(contentsOf: paths.configFile),
             let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]

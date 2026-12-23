@@ -268,7 +268,7 @@ final class AppState: ObservableObject {
         }
     }
 
-    // MARK: - App modes
+    // MARK: - Apps (per-app profiles)
 
     /// Makes `mode` the rule for `app`, and drops a pending pick (the rule
     /// now gives the same answer).

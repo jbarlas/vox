@@ -36,7 +36,7 @@ expanded, plus the flag sheet); its demo session history and
 recordings (sine tones) are synthetic too. `--privacy` renders Privacy & data
 with Keep recordings on and one flagged clip.
 `VOX_HOME=<scratch> VoxApp --render-app-modes <dir>` renders the window's
-App modes pane and the menu bar's Mode menu from synthetic rules. Only run a render
+Apps pane (per-app profiles) and the menu bar's Mode menu from synthetic rules. Only run a render
 after `swift build` succeeds: an older VoxApp binary doesn't know a new flag
 and launches as the real menu bar app instead.
 `--check-hover-layout` lays the card out with each row hovered, then

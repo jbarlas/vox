@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import VoxKit
 
-/// Offscreen renders of the Vox window's App modes pane and the menu bar's
+/// Offscreen renders of the Vox window's Apps pane and the menu bar's
 /// Mode menu from synthetic rules: `VOX_HOME=<scratch> VoxApp
 /// --render-app-modes <dir>`. The rules are written to the scratch home's
 /// config.json (the pane reads it, as in the app); nothing is read from or
