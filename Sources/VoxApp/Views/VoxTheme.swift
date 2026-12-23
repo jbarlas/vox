@@ -611,7 +611,7 @@ struct VoxBadge: View {
             .foregroundStyle(Color.white)
             .padding(.horizontal, 7)
             .padding(.vertical, 2)
-            .background(Capsule(style: .circular).fill(inverted ? Color.white.opacity(0.25) : VoxTheme.accent))
+            .background(Capsule(style: .circular).fill(inverted ? Color.black.opacity(0.2) : VoxTheme.accent))
     }
 }
 

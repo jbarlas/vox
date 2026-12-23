@@ -217,13 +217,13 @@ private struct MicrophoneSection: View {
                 HStack {
                     Text("Vox can't record: Microphone access is off.")
                         .font(.caption)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(VoxTheme.warningText)
                     Button("Open Settings…") { state.requestMicrophone() }
                 }
                 if state.grantRequested.contains(.microphone) {
                     Text(PermissionSettingsPane.microphone.alreadyListedHint)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(VoxTheme.secondaryText)
                 }
             }
             LabeledContent("Input") {

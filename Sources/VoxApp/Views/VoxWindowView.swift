@@ -173,7 +173,7 @@ struct SidebarRow: View {
                         .foregroundStyle(selected ? Color.white : VoxTheme.secondaryText)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 1.5)
-                        .background(Capsule().fill(selected ? Color.white.opacity(0.22) : Color.primary.opacity(0.08)))
+                        .background(Capsule().fill(selected ? Color.black.opacity(0.2) : Color.primary.opacity(0.08)))
                 }
             }
             .padding(.horizontal, 10)
