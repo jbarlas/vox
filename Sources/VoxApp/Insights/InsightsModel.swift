@@ -528,7 +528,8 @@ final class InsightsModel: ObservableObject {
     private func scheduleBackgroundAnalysis(justFinished: Bool = false) {
         idleTimer?.cancel()
         idleTimer = nil
-        guard settings.analysisEnabled else { return }
+        // Offscreen renders show the analysis state but never run it.
+        guard settings.analysisEnabled, !OffscreenRender.isActive else { return }
         switch settings.schedule {
         case .manual:
             return
@@ -560,7 +561,7 @@ final class InsightsModel: ObservableObject {
     }
 
     private func startAnalysis(ids: [UUID]?, limit: Int?, manual: Bool, categoriesOnly: Bool = false) {
-        guard analysisTask == nil, !isDictating() else { return }
+        guard analysisTask == nil, !isDictating(), !OffscreenRender.isActive else { return }
         guard manual || settings.analysisEnabled else { return }
         let config = loadConfig()
         let llm = config.insightsSettings.effectiveLLM(base: config.llm)

@@ -35,7 +35,14 @@ re-transcribing, re-transcribed, failed); its demo session history and
 recordings (sine tones) are synthetic too. `--privacy` renders Privacy & data
 with Keep recordings on.
 `VOX_HOME=<scratch> VoxApp --render-app-modes <dir>` renders the window's
-App modes pane and the menu bar's Mode menu from synthetic rules. Only run a render
+App modes pane and the menu bar's Mode menu from synthetic rules. No render or check can reach a real
+LLM (`OffscreenRender`, VoxKit): the render entry points set
+`OffscreenRender.isActive`, which makes `LiteLLMClient`, `ModelListClient`
+and `OllamaControl` refuse before building a request, and save the scratch
+config through `OffscreenRender.sandbox` (every endpoint
+`http://127.0.0.1:9/v1`, warming off); Insights' analysis scheduler doesn't
+run. The script ends with `--check-no-llm` on each scratch home. Loading a
+model in the owner's Ollama evicts the one they dictate with. Only run a render
 after `swift build` succeeds: an older VoxApp binary doesn't know a new flag
 and launches as the real menu bar app instead.
 `--check-hover-layout` lays the card out with each row hovered, then

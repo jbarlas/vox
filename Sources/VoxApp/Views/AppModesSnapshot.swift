@@ -14,13 +14,15 @@ enum AppModesSnapshot {
     static func runIfRequested() -> Bool {
         let arguments = CommandLine.arguments
         guard let index = arguments.firstIndex(of: flag) else { return false }
+        // No render may reach a real LLM (see `OffscreenRender`).
+        OffscreenRender.isActive = true
         guard let home = ProcessInfo.processInfo.environment["VOX_HOME"], !home.isEmpty else {
             FileHandle.standardError.write(Data("error: set VOX_HOME to a scratch directory\n".utf8))
             exit(2)
         }
         let output = URL(fileURLWithPath: arguments.count > index + 1 ? arguments[index + 1] : ".")
         try? FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-        let config = demoConfig()
+        let config = OffscreenRender.sandbox(demoConfig())
         // The window reads its config from the scratch home, like the app.
         let paths = VoxPaths(supportDirectory: URL(fileURLWithPath: home))
         do {

@@ -92,6 +92,7 @@ public struct LiteLLMClient: ChatCompletionClient {
     }
 
     public func complete(_ request: ChatCompletionRequest) async throws -> String {
+        try OffscreenRender.guardNetwork()
         var urlRequest = URLRequest(url: endpoint)
         urlRequest.httpMethod = "POST"
         urlRequest.timeoutInterval = timeout

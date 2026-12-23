@@ -26,6 +26,8 @@ enum InsightsSnapshot {
     static func runIfRequested() -> Bool {
         let arguments = CommandLine.arguments
         guard let index = arguments.firstIndex(of: flag) else { return false }
+        // No render or check may reach a real LLM (see `OffscreenRender`).
+        OffscreenRender.isActive = true
         guard let home = ProcessInfo.processInfo.environment["VOX_HOME"], !home.isEmpty else {
             FileHandle.standardError.write(Data("error: set VOX_HOME to a scratch directory\n".utf8))
             exit(2)
@@ -47,6 +49,15 @@ enum InsightsSnapshot {
         }
         if arguments.contains("--expand") { suffix += "-expanded" }
 
+        // The script's last step, before this run saves anything: the
+        // scratch config, as every earlier render left it, points nowhere.
+        if arguments.contains("--check-no-llm") {
+            let saved = try? ConfigStore(paths: paths).load()
+            let ok = saved.map(OffscreenRender.isSandboxed) ?? false
+            print(ok ? "no LLM: every endpoint is \(OffscreenRender.unreachableBaseURL), warming and analysis off"
+                : "no LLM: FAILED, scratch config reaches \(saved?.llm.baseURL ?? "unreadable")")
+            exit(ok ? 0 : 1)
+        }
         _ = NSApplication.shared
         var config = (try? ConfigStore(paths: paths).load()) ?? VoxConfig()
         // With analysed demo sessions, show the pane as it looks with the
@@ -60,6 +71,10 @@ enum InsightsSnapshot {
                 )]
             }
         }
+        // Every endpoint unreachable, warming and idle analysis off, saved
+        // before anything reads the scratch config (AppState does).
+        config = OffscreenRender.sandbox(config)
+        try? ConfigStore(paths: paths).save(config)
         if arguments.contains("--privacy") {
             config.output.keepRecordings = .thirtyDays
             renderPrivacy(paths: paths, config: config, to: output)
