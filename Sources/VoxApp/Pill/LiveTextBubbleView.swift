@@ -65,11 +65,11 @@ struct LiveBubbleCard: View {
         switch content {
         case .hidden:
             EmptyView()
-        case .live(let snapshot):
-            scrolling(key: snapshot.text) { previewText(snapshot, cursor: true) }
-                .accessibilityLabel("Live preview: \(snapshot.text)")
-        case .frozen(let snapshot):
-            scrolling(key: snapshot.text) { previewText(snapshot, cursor: false) }
+        case .live(let snapshot), .frozen(let snapshot):
+            // One branch for both, so freezing keeps the same scroll area
+            // and the user's scroll position (a second branch would be a
+            // new view that scrolls back to the bottom on appear).
+            scrolling(key: snapshot.text) { previewText(snapshot, cursor: content == .live(snapshot)) }
                 .accessibilityLabel("Live preview: \(snapshot.text)")
         case .transcribed(let text, let smoothing):
             VStack(alignment: .leading, spacing: LiveBubbleLayout.rowSpacing) {

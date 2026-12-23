@@ -109,6 +109,12 @@ public enum PillProximity {
         hypot(pointer.x - pill.midX, pointer.y - pill.midY) < nearDistance
     }
 
+    /// Whether the pointer's position is needed: only while the hairline
+    /// is collapsed (or about to grow). Grown or busy, the pill is opaque.
+    public static func watchesPointer(_ state: PillHoverState) -> Bool {
+        state == .collapsed || state == .pending
+    }
+
     /// The pill's opacity: dimmed only as the collapsed hairline.
     public static func opacity(for state: PillHoverState, near: Bool) -> Double {
         state.isExpanded || state == .busy ? 1 : (near ? nearOpacity : restingOpacity)

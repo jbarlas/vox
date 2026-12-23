@@ -131,7 +131,15 @@ Every `NSHostingView` that hosts a Vox-placed panel must call
 `PillController.disableAutomaticResizing`: left alone, it resizes the panel
 from its bottom-left corner when the content grows, which pushed a hovered
 pill off a right or top edge. With that off, the hosting view's
-`fittingSize` is zero: measure with `PillController.contentSize(of:)`. The
+`fittingSize` is zero: measure with `PillController.contentSize(of:probe:)`,
+keeping one probe controller per panel. The pill's 80 pt brightening and a
+scrolling live bubble's hover gate need the pointer outside their own
+panel, which a tracking area can't see (a click-through window gets no
+tracking events). So `PointerWatcher` runs one mouse-moved monitor pair
+(position only, never keys or clicks), and only while a client needs it
+(`PillProximity.watchesPointer`, `BubbleMouse.watchesPointer`). Live text
+stays click-through, and a scrolling bubble takes the mouse only with the
+pointer over the card. The
 check also asserts the pill's style A sizes (36×5 hairline, 64×22 hovered)
 through the real hover timers (`PillHoverMachine`, VoxKit). The pill and
 bubble must never activate Vox: Open Vox goes through the host to

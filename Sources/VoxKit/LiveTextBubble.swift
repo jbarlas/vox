@@ -123,3 +123,21 @@ public struct LiveBubbleStateMachine: Sendable, Equatable {
         return .none
     }
 }
+
+/// When the bubble panel takes the mouse. Live text is click-through, so a
+/// click meant for the app beneath it reaches that app. The exception is
+/// live text long enough to scroll: then the bubble takes the mouse only
+/// while the pointer is over the card itself, so the user can scroll it.
+/// The delivered bubble always takes the mouse (hover to hold, Copy, ×).
+public enum BubbleMouse {
+    public static func takesMouse(content: LiveBubbleContent, scrolls: Bool, pointerOverCard: Bool) -> Bool {
+        guard content.isVisible else { return false }
+        return content.acceptsMouse || (scrolls && pointerOverCard)
+    }
+
+    /// Whether the pointer's position is needed: only for a scrolling,
+    /// otherwise click-through bubble.
+    public static func watchesPointer(content: LiveBubbleContent, scrolls: Bool) -> Bool {
+        content.isVisible && !content.acceptsMouse && scrolls
+    }
+}
