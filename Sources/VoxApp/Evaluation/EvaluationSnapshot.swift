@@ -19,9 +19,31 @@ enum EvaluationSnapshot {
         let output = URL(fileURLWithPath: arguments.count > index + 1 ? arguments[index + 1] : ".")
         try? FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         let paths = VoxPaths(supportDirectory: URL(fileURLWithPath: home))
-        let config = EvaluationDemo.seed(paths: paths)
-        VoxTheme.offscreenRender = true
         _ = NSApplication.shared
+        VoxTheme.offscreenRender = true
+        if arguments.contains("--empty") {
+            // A fresh home: the pane before any ideal is saved.
+            var config = VoxConfig()
+            config.llm.baseURL = "http://127.0.0.1:9/v1"
+            try? ConfigStore(paths: paths).save(config)
+            renderPane(paths: paths, name: "evaluation-empty", height: 560, to: output)
+            exit(0)
+        }
+        let config = EvaluationDemo.seed(paths: paths)
+        renderPane(paths: paths, name: "evaluation", height: 1640, to: output)
+        let state = AppState(paths: paths, tracksApps: false)
+        preload(state.insights.evaluationModel)
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            let scheme = appearance == .darkAqua ? "dark" : "light"
+            for (name, size) in [("default", VoxWindow.defaultSize), ("minimum", VoxWindow.minimumSize)] {
+                let url = output.appendingPathComponent("window-evaluation-\(name)-\(scheme).png")
+                InsightsSnapshot.render(
+                    VoxWindowView(state: state, pinned: .evaluation), size: size,
+                    appearance: appearance, to: url, hiddenTitleBar: true, desktop: true
+                )
+                print(url.path)
+            }
+        }
 
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             let scheme = appearance == .darkAqua ? "dark" : "light"
@@ -45,6 +67,28 @@ enum EvaluationSnapshot {
             }
         }
         exit(0)
+    }
+}
+
+extension EvaluationSnapshot {
+    static func preload(_ model: EvaluationModel) {
+        var done = false
+        model.reload { done = true }
+        InsightsSnapshot.waitUntil(timeout: 5) { done }
+    }
+
+    /// The whole pane (scrolled content laid out at full height).
+    static func renderPane(paths: VoxPaths, name: String, height: CGFloat, to output: URL) {
+        let state = AppState(paths: paths, tracksApps: false)
+        preload(state.insights.evaluationModel)
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            let scheme = appearance == .darkAqua ? "dark" : "light"
+            let pane = EvaluationPane(state: state, model: state.insights.evaluationModel, scheduler: state.insights.evaluation)
+                .background(WindowBackdrop().ignoresSafeArea())
+            let url = output.appendingPathComponent("\(name)-full-\(scheme).png")
+            InsightsSnapshot.render(pane, size: CGSize(width: VoxWindow.defaultSize.width - VoxWindowView.sidebarWidth - 16, height: height), appearance: appearance, to: url)
+            print(url.path)
+        }
     }
 }
 
@@ -102,7 +146,7 @@ enum EvaluationDemo {
             for (index, goldCase) in saved.enumerated() {
                 let item = dictations[index]
                 // The live one mostly matches; the others miss in their own ways.
-                let text = c == 0 ? (index == 5 ? item.challenger : item.ideal) : c == 1 ? item.challenger : (index % 3 == 0 ? item.challenger : item.ideal)
+                let text = c == 0 ? (index == 4 ? item.challenger : item.ideal) : c == 1 ? item.challenger : (index % 3 == 0 ? item.challenger : item.ideal)
                 let score = EvalScoring.score(raw: goldCase.raw, output: text, ideal: goldCase.ideal, outputGuard: candidate.mode.effectiveOutputGuard)
                 outputs.append(EvalOutput(
                     candidateKey: candidate.key, caseID: goldCase.id, caseRevision: goldCase.revision, output: text, error: nil,
@@ -118,7 +162,7 @@ enum EvaluationDemo {
                 results.appendRun(EvalRunRecord(
                     at: start.addingTimeInterval(Double(day) * 86400 + 3 * 3600), trigger: .scheduled, candidateKey: candidate.key,
                     mode: "smooth", model: candidate.model, promptLabel: candidate.promptLabel, corpusVersion: GoldStore.version(of: saved),
-                    cases: 3 + day, errors: [1, 4, 2][c], meanSimilarity: [0.91, 0.78, 0.86][c] + Double(day) * 0.01,
+                    cases: 3 + day, errors: [1, 4, 2][c], meanSimilarity: [0.88, 0.80, 0.90][c] + Double(day) * [0.01, 0.005, 0.015][c],
                     p50LatencyMs: [820, 1430, 900][c]
                 ), begunAt: EraseStamp())
             }

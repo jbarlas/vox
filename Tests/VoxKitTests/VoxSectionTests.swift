@@ -42,7 +42,7 @@ final class VoxSectionTests: XCTestCase {
         XCTAssertEqual(VoxSection.Group.allCases.map(\.title), ["Activity", "Writing", "Settings"])
         XCTAssertEqual(VoxSection.Group.activity.sections, [.history, .meetings, .insights])
         XCTAssertEqual(VoxSection.Group.writing.sections, [.vocabulary, .modes, .appModes, .snippets])
-        XCTAssertEqual(VoxSection.Group.settings.sections, [.general, .llm, .output, .privacy])
+        XCTAssertEqual(VoxSection.Group.settings.sections, [.general, .llm, .evaluation, .output, .privacy])
         XCTAssertEqual(VoxSection.snippets.badge, "Soon")
         XCTAssertNil(VoxSection.appModes.badge)
         XCTAssertEqual(VoxSection.allCases.filter { $0.badge != nil }, [.snippets])

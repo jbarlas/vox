@@ -37,6 +37,7 @@ final class TextColorLintTests: XCTestCase {
     /// Every `// contrast-ok:` in Sources/VoxApp, as "File.swift: reason".
     static let waivers: [String] = [
         "AppModesPane.swift: drawn as a primary voxButton (white on indigo)",
+        "EvaluationPane.swift: chart series key, not a colour",
         "InsightsPane.swift: chart area fill",
         "InsightsPane.swift: chart rule line",
         "MainMenu.swift: a menu item kind, not a colour",

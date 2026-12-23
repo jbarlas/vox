@@ -176,8 +176,11 @@ final class InsightsModel: ObservableObject {
     private(set) lazy var evaluation: EvaluationScheduler = {
         let scheduler = EvaluationScheduler(paths: paths, loadConfig: loadConfig, isDictating: isDictating)
         scheduler.isAnalysisRunning = { [weak self] in self?.queueState == .running }
+        scheduler.onResults = { [weak self] in self?.evaluationModel.reload() }
         return scheduler
     }()
+    /// What the Evaluation pane shows.
+    private(set) lazy var evaluationModel = EvaluationModel(paths: paths, loadConfig: loadConfig)
     /// False until `launch(backgroundAnalysis: true)`: renders and the
     /// moments before launch never schedule analysis.
     private var backgroundAnalysisAllowed = false
