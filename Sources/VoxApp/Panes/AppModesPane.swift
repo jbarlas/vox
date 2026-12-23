@@ -37,7 +37,7 @@ struct AppModesPane: View {
                     Text("App"); Spacer(); Text("Mode").padding(.trailing, 30)
                 }
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(VoxTheme.secondaryText)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
                 ForEach(config.appModeRules) { rule in
@@ -53,7 +53,7 @@ struct AppModesPane: View {
                 unreadableNote
             }
             if let error {
-                Text(error).font(.caption).foregroundStyle(.orange)
+                Text(error).font(.caption).foregroundStyle(VoxTheme.warningText)
             }
         }
         .onAppear { unreadable = loadUnreadable() }
@@ -80,7 +80,7 @@ struct AppModesPane: View {
                 Group {
                     if missing {
                         Text("Mode '\(rule.mode)' no longer exists; uses \(config.defaultMode)")
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(VoxTheme.warningText)
                     } else if let count {
                         Text("\(count) \(count == 1 ? "dictation" : "dictations") in the last 30 days")
                     } else {
@@ -88,7 +88,7 @@ struct AppModesPane: View {
                     }
                 }
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(VoxTheme.secondaryText)
             }
             Spacer()
             Picker("Mode for \(rule.appName ?? rule.bundleId)", selection: Binding(
@@ -117,7 +117,7 @@ struct AppModesPane: View {
         HStack(spacing: 10) {
             Image(systemName: "square.dashed")
                 .font(.system(size: 16))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(VoxTheme.secondaryText)
                 .frame(width: 24, height: 24)
             Text("Any other app")
             Spacer()
@@ -171,7 +171,7 @@ struct AppModesPane: View {
             Label("Add app", systemImage: "plus")
         }
         .menuIndicator(.hidden)
-        .menuStyle(.button)
+        .menuStyle(.button) // contrast-ok: drawn as a primary voxButton (white on indigo)
         .voxButton(.primary)
         .fixedSize()
         .help("Pick the mode Vox uses in another app")
@@ -200,9 +200,9 @@ struct AppModesPane: View {
                     : "\(count) entries in config.json's app_modes can't be read",
                 systemImage: "exclamationmark.triangle"
             )
-            .foregroundStyle(.orange)
+            .foregroundStyle(VoxTheme.warningText)
             Text("Vox ignores \(count == 1 ? "it" : "them") and keeps \(count == 1 ? "it" : "them") in the file unchanged. Fix or remove \(count == 1 ? "it" : "them") there: \(unreadable.map(\.message).joined(separator: "; ")).")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(VoxTheme.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .font(.caption)
@@ -246,7 +246,7 @@ struct AppIconView: View {
                 // Not installed (or not found): a neutral placeholder.
                 Image(systemName: "app.dashed")
                     .font(.system(size: size * 0.75))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(VoxTheme.secondaryText)
             }
         }
         .frame(width: size, height: size)

@@ -18,13 +18,13 @@ struct CategoriesSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Categories").font(.title3.bold())
             Text("The LLM puts each session in one of these, and keeps a specific topic under it. Keep the list short (up to \(InsightsCategories.maxCount)): a small local model sorts more reliably into a few broad groups. \"\(InsightsCategories.other)\" is always last, for anything that fits nowhere.")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(VoxTheme.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
 
             List {
                 ForEach(Array(editable.enumerated()), id: \.offset) { index, _ in
                     HStack(spacing: 6) {
-                        TextField("Category", text: Binding(
+                        VoxTextField("Category", text: Binding(
                             get: { index < editable.count ? editable[index] : "" },
                             set: { rename(at: index, to: $0) }
                         ))
@@ -44,15 +44,15 @@ struct CategoriesSheet: View {
                     .buttonStyle(VoxIconButtonStyle())
                 }
                 HStack {
-                    Text(InsightsCategories.other).foregroundStyle(.secondary)
+                    Text(InsightsCategories.other).foregroundStyle(VoxTheme.secondaryText)
                     Spacer()
-                    Text("always kept").font(.caption).foregroundStyle(.secondary)
+                    Text("always kept").font(.caption).foregroundStyle(VoxTheme.secondaryText)
                 }
             }
             .frame(minHeight: 260)
 
             HStack {
-                TextField("New category", text: $newName)
+                VoxTextField("New category", text: $newName)
                     .voxField()
                     .onSubmit(add)
                 Button("Add", action: add)

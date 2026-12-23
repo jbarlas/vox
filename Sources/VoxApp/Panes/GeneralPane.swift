@@ -23,10 +23,10 @@ struct GeneralPane: View {
                 }
                 if let downloadingModel {
                     Text("Downloading \(downloadingModel)…").font(.caption).foregroundStyle(
-                        .secondary)
+                        VoxTheme.secondaryText)
                 } else if !modelInstalled {
                     HStack {
-                        Text("Not downloaded yet.").font(.caption).foregroundStyle(.secondary)
+                        Text("Not downloaded yet.").font(.caption).foregroundStyle(VoxTheme.secondaryText)
                         Button("Download now") { download() }
                     }
                 }
@@ -60,7 +60,7 @@ struct GeneralPane: View {
                 }
                 Text(activationHelp)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(VoxTheme.secondaryText)
             }
 
             MicrophoneSection(state: state)
@@ -98,7 +98,7 @@ struct GeneralPane: View {
                             + "trailing sound as speech, so it takes longer to count as silence."
                     )
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(VoxTheme.secondaryText)
                 }
             }
 
@@ -217,13 +217,13 @@ private struct MicrophoneSection: View {
                 HStack {
                     Text("Vox can't record: Microphone access is off.")
                         .font(.caption)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(VoxTheme.warningText)
                     Button("Open Settings…") { state.requestMicrophone() }
                 }
                 if state.grantRequested.contains(.microphone) {
                     Text(PermissionSettingsPane.microphone.alreadyListedHint)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(VoxTheme.secondaryText)
                 }
             }
             LabeledContent("Input") {
@@ -253,7 +253,7 @@ private struct MicrophoneSection: View {
                         + "while the lid is closed."
                 )
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(VoxTheme.secondaryText)
             }
             LabeledContent("Next recording uses") {
                 Text(devices.nextRecordingName)
@@ -360,13 +360,13 @@ private struct HotkeyRecorderButton: View {
                         ? "Press the new shortcut… (Esc to cancel)"
                         : HotkeyManager.displayString(state.config.hotkey)
                 )
-                .foregroundStyle(isRecording ? .secondary : .primary)
+                .foregroundStyle(isRecording ? VoxTheme.secondaryText : Color.primary)
                 Button(isRecording ? "Cancel" : "Record new shortcut…") {
                     isRecording ? stopRecording() : startRecording()
                 }
             }
             if let warning {
-                Text(warning).font(.caption).foregroundStyle(.orange)
+                Text(warning).font(.caption).foregroundStyle(VoxTheme.warningText)
             }
         }
         .onDisappear { stopRecording() }
@@ -436,7 +436,7 @@ private struct FeedbackSettings: View {
                     "A click-through strip under the menu bar showing the microphone input while recording."
                 )
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(VoxTheme.secondaryText)
             }
         }
     }

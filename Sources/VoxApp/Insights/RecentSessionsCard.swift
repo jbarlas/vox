@@ -29,7 +29,7 @@ struct RecentSessionsCard: View {
                 if let filter = model.categoryFilter {
                     FilterChip(label: filter) { model.categoryFilter = nil }
                 }
-                TextField(width < 560 ? "Search" : "Search your dictations", text: $model.searchQuery)
+                VoxTextField(width < 560 ? "Search" : "Search your dictations", text: $model.searchQuery)
                     .voxField()
                     .frame(minWidth: 120, maxWidth: 220)
                     .onChange(of: model.searchQuery) { _ in model.searchChanged() }
@@ -37,7 +37,7 @@ struct RecentSessionsCard: View {
             }
             if model.recent.isEmpty {
                 Text(model.searchQuery.isEmpty && model.categoryFilter == nil && model.appFilter == nil ? "No dictations in this range." : "No matches.")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(VoxTheme.secondaryText)
                     .padding(.vertical, 8)
             } else {
                 VStack(alignment: .leading, spacing: 0) {
@@ -47,7 +47,7 @@ struct RecentSessionsCard: View {
                         if index == 0 || InsightsFormat.dayHeader(items[index - 1].row.startedAt) != day {
                             Text(day.uppercased())
                                 .font(.caption2.weight(.semibold))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(VoxTheme.secondaryText)
                                 .padding(.top, index == 0 ? 2 : 12)
                                 .padding(.bottom, 4)
                         }
@@ -78,7 +78,7 @@ struct RecentSessionsCard: View {
             }
         }
         .font(.caption)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(VoxTheme.secondaryText)
     }
 }
 
@@ -119,7 +119,7 @@ private struct RecentSessionRow: View {
                         Text(InsightsHighlight.attributed(snippet, query: query)).lineLimit(1).truncationMode(.middle)
                     }
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(VoxTheme.secondaryText)
                 }
                 SessionMeta(item: item)
             }
@@ -157,10 +157,10 @@ private struct RecentSessionRow: View {
                 Text("Text not kept").italic()
                 if let summary = item.analysis?.summary { Text("· " + summary).lineLimit(1) }
             }
-            .foregroundStyle(.secondary)
+            .foregroundStyle(VoxTheme.secondaryText)
         } else {
             // Session history not read yet.
-            Text(item.analysis?.summary ?? " ").foregroundStyle(.secondary).lineLimit(1)
+            Text(item.analysis?.summary ?? " ").foregroundStyle(VoxTheme.secondaryText).lineLimit(1)
         }
     }
 
@@ -203,12 +203,12 @@ private struct RecentSessionRow: View {
                 // own clicks.
                 HStack(spacing: 8) {
                     if let summary = item.analysis?.summary {
-                        Text(summary).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                        Text(summary).font(.caption).foregroundStyle(VoxTheme.secondaryText).lineLimit(2)
                     }
                 if let topic = item.analysis?.topic, !topic.isEmpty {
                     Text(topic)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(VoxTheme.secondaryText)
                         .lineLimit(1)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 1)
@@ -231,8 +231,7 @@ private struct RecentSessionRow: View {
                     } label: {
                         Label("Move to category…", systemImage: "folder")
                     }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
+                    .voxMenuText()
                     .help("Fixes your stats. If the LLM chose the category, it also counts as the model's miss.")
                 }
             }
@@ -294,51 +293,51 @@ private struct RecentSessionRow: View {
                 } else {
                     Text(text.modeFailure != nil ? "Pasted or copied · original transcript" : "Pasted or copied")
                         .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(VoxTheme.secondaryText)
                         .textCase(.uppercase)
                 }
                 Spacer(minLength: 0)
             }
             Text(InsightsHighlight.attributed(text.text(for: shown), query: query))
-                .foregroundStyle(shown == .original ? .secondary : .primary)
+                .foregroundStyle(shown == .original ? VoxTheme.secondaryText : Color.primary)
                 .lineSpacing(2)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .textBackgroundColor)))
-                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.secondary.opacity(0.25)))
+                .background(RoundedRectangle(cornerRadius: 6).fill(VoxTheme.textWell))
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.primary.opacity(0.12)))
             if let failure = text.modeFailure {
                 Label("\(failure). Vox delivered the original transcript instead.", systemImage: "exclamationmark.triangle")
                     .font(.caption)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(VoxTheme.warningText)
             } else if !text.showsSwitch {
                 Text(item.row.modeKind == .raw || item.row.mode == "raw"
                     ? "Raw mode pastes the transcript as is."
                     : "Only the delivered text is in session history for this dictation.")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(VoxTheme.secondaryText)
             } else if shown == .original, let model = text.retranscribedWith {
                 Text("Re-transcribed with \(model), replacing what Vox heard at the time. The pasted text is unchanged.")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(VoxTheme.secondaryText)
             } else if shown == .original {
                 Text("What Vox heard, before the \(InsightsFormat.modeName(item.row.mode ?? "selected")) mode cleaned it up.")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(VoxTheme.secondaryText)
             }
         }
     }
 
     private var notKept: some View {
         HStack(alignment: .top, spacing: 8) {
-            Image(systemName: "eye.slash").foregroundStyle(.secondary)
+            Image(systemName: "eye.slash").foregroundStyle(VoxTheme.secondaryText)
             VStack(alignment: .leading, spacing: 3) {
                 Text("Text not kept").font(.callout.weight(.medium))
-                Text(item.textMissing?.message ?? "").font(.caption).foregroundStyle(.secondary)
+                Text(item.textMissing?.message ?? "").font(.caption).foregroundStyle(VoxTheme.secondaryText)
                 Text("Vox still has the summary, category and stats; there's nothing to copy.")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(VoxTheme.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
@@ -348,7 +347,7 @@ private struct RecentSessionRow: View {
         .background(
             RoundedRectangle(cornerRadius: 6)
                 .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                .foregroundStyle(Color.secondary.opacity(0.5))
+                .foregroundStyle(VoxTheme.secondaryText.opacity(0.5)) // contrast-ok: dashed border, not text
         )
     }
 
@@ -441,12 +440,12 @@ private struct RetranscriptionBox: View {
             HStack(spacing: 6) {
                 Text("Re-transcribed with \(result.model)")
                     .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(VoxTheme.secondaryText)
                     .textCase(.uppercase)
                 if case .done(let text) = result.state {
                     Text("· " + Self.summary(WordDiff.score(reference: original, hypothesis: text)))
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(VoxTheme.secondaryText)
                 }
                 Spacer(minLength: 0)
                 Button(action: onDismiss) { Image(systemName: "xmark") }
@@ -458,7 +457,7 @@ private struct RetranscriptionBox: View {
             case .running:
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.small)
-                    Text("Re-transcribing…").foregroundStyle(.secondary)
+                    Text("Re-transcribing…").foregroundStyle(VoxTheme.secondaryText)
                 }
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -466,7 +465,7 @@ private struct RetranscriptionBox: View {
             case .failed(let message):
                 Label(message, systemImage: "exclamationmark.triangle")
                     .font(.caption)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(VoxTheme.warningText)
             case .done(let text):
                 Text(Self.diff(reference: original, hypothesis: text))
                     .lineSpacing(2)
@@ -478,7 +477,7 @@ private struct RetranscriptionBox: View {
                 HStack(spacing: 8) {
                     Text("Highlighted: new words. Struck through: words only in the original transcript.")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(VoxTheme.secondaryText)
                     Spacer(minLength: 0)
                     Button("Copy") { onCopy(text) }
                     Button("Replace original transcript…") { confirmingReplace = true }
@@ -495,7 +494,7 @@ private struct RetranscriptionBox: View {
 
     private var box: some View {
         RoundedRectangle(cornerRadius: 6)
-            .fill(Color(nsColor: .textBackgroundColor))
+            .fill(VoxTheme.textWell)
             .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(VoxTheme.accent.opacity(0.45), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
     }
 
@@ -526,14 +525,14 @@ private struct RetranscriptionBox: View {
 
     private static func added(_ word: String) -> AttributedString {
         var text = AttributedString(word)
-        text.backgroundColor = Color.green.opacity(0.25)
+        text.backgroundColor = VoxTheme.addedFill
         return text
     }
 
     private static func removed(_ word: String) -> AttributedString {
         var text = AttributedString(word)
         text.strikethroughStyle = .single
-        text.foregroundColor = .secondary
+        text.foregroundColor = VoxTheme.secondaryText // contrast-ok: AttributedString's attribute, set to the tested colour
         return text
     }
 }
@@ -558,11 +557,11 @@ private struct SessionMeta: View {
             if item.text?.modeFailure != nil {
                 Text("·")
                 Label("mode failed", systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(VoxTheme.warningText)
             }
         }
         .font(.caption)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(VoxTheme.secondaryText)
         .lineLimit(1)
     }
 
@@ -599,7 +598,7 @@ private struct CopyIconButton: View {
         Button(action: action) {
             Image(systemName: copied ? "checkmark" : "doc.on.doc")
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(copied ? Color.green : VoxTheme.accent)
+                .foregroundStyle(VoxTheme.accentText)
                 .frame(width: Self.size, height: Self.size)
                 .background(RoundedRectangle(cornerRadius: 5).fill(VoxTheme.accent.opacity(0.15)))
                 .contentShape(Rectangle())
@@ -650,7 +649,7 @@ private struct RowKeys: ViewModifier {
                         .strokeBorder(VoxTheme.accent.opacity(0.8), lineWidth: 2)
                         .padding(.horizontal, -8)
                         .padding(.bottom, expanded ? Self.expandedSpacingBelow : 0)
-                        .opacity(previewRing || (focused && showsRing && activeState != .inactive) ? 1 : 0)
+                        .opacity(previewRing || (focused && showsRing && activeState != .inactive) ? 1 : 0) // contrast-ok: focus ring shown or hidden, not text
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 )
@@ -709,7 +708,7 @@ struct FilterChip: View {
             Text(label).lineLimit(1)
             Button(action: onClear) { Image(systemName: "xmark.circle.fill") }
                 .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(VoxTheme.secondaryText)
                 .help("Show all categories")
                 .accessibilityLabel("Clear the \(label) filter")
         }
@@ -721,25 +720,6 @@ struct FilterChip: View {
     }
 }
 
-/// A steady colour per default category; custom ones get the accent.
-enum InsightsCategoryColor {
-    static func color(_ category: String?) -> Color {
-        switch category {
-        case "Coding & tools"?: .blue
-        case "Email & messages"?: .teal
-        case "Planning & tasks"?: .orange
-        case "Docs & writing"?: .purple
-        case "Meetings & notes"?: .pink
-        case "Research"?: .indigo
-        case "Property & business"?: .brown
-        case "Personal"?: .green
-        case "Other"?: .gray
-        case nil: .gray.opacity(0.5)
-        default: VoxTheme.accent
-        }
-    }
-}
-
 /// Search matches, highlighted.
 enum InsightsHighlight {
     static func attributed(_ text: String, query: String) -> AttributedString {
@@ -748,7 +728,7 @@ enum InsightsHighlight {
         guard !needle.isEmpty else { return result }
         var start = result.startIndex
         while start < result.endIndex, let range = result[start...].range(of: needle, options: [.caseInsensitive, .diacriticInsensitive]) {
-            result[range].backgroundColor = Color.yellow.opacity(0.4)
+            result[range].backgroundColor = VoxTheme.highlightFill
             start = range.upperBound
         }
         return result

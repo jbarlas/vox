@@ -38,7 +38,7 @@ struct InsightsDashboard: View {
                 if !model.settings.isEnabled {
                     InsightsCard {
                         Text("Usage stats are off. Turn them on in Privacy & data.")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(VoxTheme.secondaryText)
                     }
                 }
                 statCards
@@ -183,11 +183,11 @@ struct InsightsDashboard: View {
             HStack(alignment: .firstTextBaseline) {
                 Text("Words per minute").font(.headline)
                 Spacer()
-                Text(chartCaption(series)).font(.caption).foregroundStyle(.secondary)
+                Text(chartCaption(series)).font(.caption).foregroundStyle(VoxTheme.secondaryText)
             }
             if series.points.isEmpty {
                 Text("No dictations long enough to measure in this range.")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(VoxTheme.secondaryText)
                     .frame(maxWidth: .infinity, minHeight: 150)
             } else {
                 WPMChart(series: series).frame(height: 160)
@@ -207,9 +207,9 @@ struct InsightsDashboard: View {
             CardHeader(title: "Where you dictate", trailing: "share of sessions")
             if !model.settings.recordsApp {
                 Text("App recording is off (Privacy & data).")
-                    .font(.callout).foregroundStyle(.secondary)
+                    .font(.callout).foregroundStyle(VoxTheme.secondaryText)
             } else if report.topApps.isEmpty {
-                Text(noAppsText).font(.callout).foregroundStyle(.secondary)
+                Text(noAppsText).font(.callout).foregroundStyle(VoxTheme.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
             ForEach(report.topApps) { app in
@@ -217,7 +217,7 @@ struct InsightsDashboard: View {
             }
             if !report.topApps.isEmpty, model.appless.backfilled > 0 {
                 Text("\(InsightsFormat.count(model.appless.backfilled, "earlier session")) from before app tracking not counted")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).foregroundStyle(VoxTheme.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -242,10 +242,10 @@ struct InsightsDashboard: View {
             if !model.settings.analysisEnabled && report.topCategories.isEmpty {
                 Text("Categories come from the optional LLM analysis, which is off. Turn it on in Privacy & data.")
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(VoxTheme.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             } else if report.topCategories.isEmpty {
-                Text("No analysed sessions in this range yet.").font(.callout).foregroundStyle(.secondary)
+                Text("No analysed sessions in this range yet.").font(.callout).foregroundStyle(VoxTheme.secondaryText)
             }
             let maxCount = report.topCategories.map(\.sessions).max() ?? 1
             ForEach(report.topCategories.prefix(6)) { category in
@@ -265,18 +265,18 @@ struct InsightsDashboard: View {
                 )
             }
             if report.topCategories.count > 6 {
-                Text("+ \(report.topCategories.count - 6) more").font(.caption).foregroundStyle(.secondary)
+                Text("+ \(report.topCategories.count - 6) more").font(.caption).foregroundStyle(VoxTheme.secondaryText)
             }
             Spacer(minLength: 0)
-            Text(analysisLine).font(.caption).foregroundStyle(.secondary)
+            Text(analysisLine).font(.caption).foregroundStyle(VoxTheme.secondaryText)
             if let accuracy = accuracyLine {
-                Text(accuracy).font(.caption).foregroundStyle(.secondary)
+                Text(accuracy).font(.caption).foregroundStyle(VoxTheme.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if model.uncategorized > 0, model.settings.analysisEnabled, !model.isAnalyzing {
                 Text("\(InsightsFormat.count(model.uncategorized, "session")) (all time) sorted by keyword rules; re-categorise them in Privacy & data.")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(VoxTheme.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -305,7 +305,7 @@ struct InsightsDashboard: View {
     private var footer: some View {
         Label("Stored only on this Mac · stats keep no text · the sessions are in History", systemImage: "lock.fill")
             .font(.caption)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(VoxTheme.secondaryText)
             .lineLimit(1)
     }
 }
@@ -331,7 +331,7 @@ private struct CardHeader: View {
         HStack(alignment: .firstTextBaseline) {
             Text(title).font(.headline).lineLimit(1)
             Spacer(minLength: 8)
-            Text(trailing).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            Text(trailing).font(.caption).foregroundStyle(VoxTheme.secondaryText).lineLimit(1)
         }
     }
 }
@@ -347,7 +347,7 @@ private struct WPMChart: View {
                 let run = "run \(point.segment)"
                 if series.bucket != .session {
                     AreaMark(x: .value("Day", point.date), y: .value("WPM", point.wpm), series: .value("Run", run), stacking: .unstacked)
-                        .foregroundStyle(VoxTheme.accent.opacity(0.12))
+                        .foregroundStyle(VoxTheme.accent.opacity(0.12)) // contrast-ok: chart area fill
                         .interpolationMethod(.monotone)
                 }
                 LineMark(x: .value("Day", point.date), y: .value("WPM", point.wpm), series: .value("Run", run))
@@ -365,7 +365,7 @@ private struct WPMChart: View {
                 RuleMark(y: .value("Average", average))
                     .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
                     // Charts draws `.secondary` light blue; the average is indigo.
-                    .foregroundStyle(VoxTheme.accent.opacity(0.7))
+                    .foregroundStyle(VoxTheme.accent.opacity(0.7)) // contrast-ok: chart rule line
             }
         }
         .chartXScale(domain: series.start...series.end)
@@ -399,7 +399,7 @@ private struct CategoryRow: View {
                     Image(systemName: "chevron.right")
                         .imageScale(.small)
                         .rotationEffect(.degrees(expanded ? 90 : 0))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(VoxTheme.secondaryText)
                         .frame(width: 10)
                     ShareRow(label: category.category, fraction: fraction, trailing: "\(category.sessions)")
                 }
@@ -415,7 +415,7 @@ private struct CategoryRow: View {
                             .lineLimit(1)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background(Capsule().fill(Color.secondary.opacity(0.15)))
+                            .background(Capsule().fill(Color.primary.opacity(0.08)))
                     }
                 }
                 .padding(.leading, 16)
@@ -491,17 +491,17 @@ private struct StatCard<Caption: View>: View {
 
     var body: some View {
         InsightsCard {
-            Text(title).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            Text(title).font(.caption).foregroundStyle(VoxTheme.secondaryText).lineLimit(1)
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(value).font(.system(size: 26, weight: .semibold)).monospacedDigit().lineLimit(1)
-                if let unit { Text(unit).foregroundStyle(.secondary).lineLimit(1) }
+                if let unit { Text(unit).foregroundStyle(VoxTheme.secondaryText).lineLimit(1) }
             }
             .minimumScaleFactor(0.7)
             VStack(alignment: .leading, spacing: 2) {
                 caption
             }
             .font(.caption)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(VoxTheme.secondaryText)
             .lineLimit(1)
             .minimumScaleFactor(0.85)
         }
@@ -518,12 +518,12 @@ struct ShareRow: View {
             Text(label).lineLimit(1).truncationMode(.tail).frame(width: 110, alignment: .leading).help(label)
             GeometryReader { geometry in
                 ZStack(alignment: .leading) {
-                    Capsule().fill(Color.secondary.opacity(0.15))
+                    Capsule().fill(Color.primary.opacity(0.08))
                     Capsule().fill(VoxTheme.accent).frame(width: geometry.size.width * min(1, max(0, fraction)))
                 }
             }
             .frame(height: 6)
-            Text(trailing).monospacedDigit().foregroundStyle(.secondary).frame(width: 40, alignment: .trailing)
+            Text(trailing).monospacedDigit().foregroundStyle(VoxTheme.secondaryText).frame(width: 40, alignment: .trailing)
         }
         .font(.callout)
     }

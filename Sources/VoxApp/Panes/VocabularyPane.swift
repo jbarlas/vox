@@ -20,7 +20,7 @@ struct VocabularyPane: View {
             }
         ) {
             SettingsCard("Your terms") {
-                Text("One term per line.").font(.caption).foregroundStyle(.secondary)
+                Text("One term per line.").font(.caption).foregroundStyle(VoxTheme.secondaryText)
                 TextEditor(text: $text)
                     .font(.system(.body, design: .monospaced))
                     .scrollContentBackground(.hidden)
@@ -28,7 +28,7 @@ struct VocabularyPane: View {
                     .frame(minHeight: 150, maxHeight: 220)
                     .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.04)))
                     .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
-                Text(promptPreview).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                Text(promptPreview).font(.caption).foregroundStyle(VoxTheme.secondaryText).lineLimit(2)
             }
             SettingsCard("Seeded from your notes") {
                 CorpusVocabularySection(corpus: $seeded)
@@ -83,7 +83,7 @@ extension VocabularyPane {
                 systemImage: "lock.fill"
             )
             .font(.caption)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(VoxTheme.secondaryText)
         } else {
             VStack(alignment: .leading, spacing: 6) {
                 Label(
@@ -91,7 +91,7 @@ extension VocabularyPane {
                     systemImage: "network"
                 )
                 .font(.caption)
-                .foregroundStyle(.orange)
+                .foregroundStyle(VoxTheme.warningText)
                 .fixedSize(horizontal: false, vertical: true)
                 Toggle(isOn: Binding(
                     get: { state.config.sendsSeededVocabToRemoteLLM },
@@ -101,7 +101,7 @@ extension VocabularyPane {
                         Text("Also send seeded terms to that endpoint")
                         Text("They come from your notes: names, projects and other private words.")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(VoxTheme.secondaryText)
                     }
                 }
             }
@@ -121,7 +121,7 @@ private struct CorpusVocabularySection: View {
             HStack {
                 Text("Folders of notes whose project names and jargon Vox should know.")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(VoxTheme.secondaryText)
                 Spacer()
                 if isSyncing {
                     ProgressView().controlSize(.small)
@@ -146,7 +146,7 @@ private struct CorpusVocabularySection: View {
                                         .help("\(source.path)\nAdded \(source.addedAt.formatted(date: .abbreviated, time: .shortened))")
                                     if corpus.missingSources.contains(source.path) {
                                         Image(systemName: "exclamationmark.triangle")
-                                            .foregroundStyle(.orange)
+                                            .foregroundStyle(VoxTheme.warningText)
                                             .help("Not found at last sync; skipped")
                                             .accessibilityLabel("Missing source")
                                     }
@@ -181,12 +181,12 @@ private struct CorpusVocabularySection: View {
                             + corpus.generatedAt.formatted(date: .abbreviated, time: .shortened)
                     )
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(VoxTheme.secondaryText)
 
                     if corpus.activeTerms.isEmpty {
                         Text("No distinctive terms found in these folders yet.")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(VoxTheme.secondaryText)
                     } else {
                         List(corpus.activeTerms, id: \.term) { term in
                             HStack {
@@ -194,7 +194,7 @@ private struct CorpusVocabularySection: View {
                                 Spacer()
                                 Text(String(format: "%.1f", term.score))
                                     .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(VoxTheme.secondaryText)
                             }
                         }
                         .frame(minHeight: 60, maxHeight: 100)
@@ -204,7 +204,7 @@ private struct CorpusVocabularySection: View {
                         Text("\(corpus.sources.count) \(corpus.sources.count == 1 ? "folder" : "folders") · \(corpus.activeTerms.count) terms")
                         if !corpus.missingSources.isEmpty {
                             Label("\(corpus.missingSources.count) missing", systemImage: "exclamationmark.triangle")
-                                .foregroundStyle(.orange)
+                                .foregroundStyle(VoxTheme.warningText)
                                 .help("Expand to see which folders were missing at the last sync.")
                         }
                     }
@@ -216,11 +216,11 @@ private struct CorpusVocabularySection: View {
                         + "and LLM modes toward its project names and jargon."
                 )
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(VoxTheme.secondaryText)
             }
 
             if let error {
-                Text(error).font(.caption).foregroundStyle(.orange)
+                Text(error).font(.caption).foregroundStyle(VoxTheme.warningText)
             }
         }
         .onAppear { corpus = try? store.load() }

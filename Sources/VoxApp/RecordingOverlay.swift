@@ -292,7 +292,7 @@ struct HUDCapsule: View {
         case .hidden, .starting:
             HStack(spacing: 10) {
                 PhaseIcon(symbol: "mic.fill", tint: .secondary, palette: false)
-                Text("Starting…").hudTitle().foregroundStyle(.secondary)
+                Text("Starting…").hudTitle().foregroundStyle(VoxTheme.secondaryText)
                 Spacer(minLength: 0)
             }
             .frame(width: 236)
@@ -302,13 +302,13 @@ struct HUDCapsule: View {
                 Waveform(meter: meter)
                     .frame(width: locked ? 130 : 170, height: 24)
                 ElapsedText(since: since, style: .clock)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(VoxTheme.secondaryText)
                 if locked {
                     // Hands-free: the user let go of the hotkey and recording
                     // carries on until the next press.
                     Image(systemName: "lock.fill")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(.white) // contrast-ok: glyph on the indigo fill
                         .frame(width: 22, height: 22)
                         .background(Circle().fill(VoxTheme.accent))
                         .help("Hands-free — press the hotkey to stop")
@@ -332,13 +332,13 @@ struct HUDCapsule: View {
                 .frame(maxWidth: 260, alignment: .leading)
                 Spacer(minLength: 12)
                 ElapsedText(since: since, style: .seconds)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(VoxTheme.secondaryText)
             }
             .frame(minWidth: 236)
         case .succeeded(let outcome):
             HStack(spacing: 10) {
                 if outcome.style == .success {
-                    PhaseIcon(symbol: "checkmark.circle.fill", tint: .green)
+                    PhaseIcon(symbol: "checkmark.circle.fill", tint: VoxTheme.successTint)
                 } else {
                     PhaseIcon(symbol: "waveform", tint: .secondary, palette: false)
                 }
@@ -350,7 +350,7 @@ struct HUDCapsule: View {
             HStack(spacing: 10) {
                 PhaseIcon(
                     symbol: failure.fallbackNote == nil ? "xmark.octagon.fill" : "exclamationmark.triangle.fill",
-                    tint: failure.fallbackNote == nil ? .red : .orange
+                    tint: failure.fallbackNote == nil ? VoxTheme.errorTint : VoxTheme.warningTint
                 )
                 TitleAndDetail(
                     title: failure.title,
@@ -384,7 +384,7 @@ private extension Text {
     }
 
     func hudDetail() -> some View {
-        font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+        font(.system(size: 11)).foregroundStyle(VoxTheme.secondaryText).lineLimit(1).truncationMode(.tail)
     }
 }
 
@@ -401,7 +401,7 @@ private struct PhaseIcon: View {
             if palette {
                 Image(systemName: symbol)
                     .symbolRenderingMode(.palette)
-                    .foregroundStyle(.white, tint)
+                    .foregroundStyle(.white, tint) // contrast-ok: HUD phase glyph, white on its tint
             } else {
                 Image(systemName: symbol).foregroundStyle(tint)
             }
@@ -427,9 +427,9 @@ private struct RecordingDot: View {
 
     var body: some View {
         Circle()
-            .fill(Color.red)
+            .fill(VoxTheme.errorTint)
             .frame(width: 9, height: 9)
-            .opacity(dim ? 0.45 : 1)
+            .opacity(dim ? 0.45 : 1) // contrast-ok: pulsing recording dot, not text
             .frame(width: 22, height: 22)
             .onAppear {
                 guard !reduceMotion else { return }
@@ -512,7 +512,7 @@ struct Waveform: View {
 
     private func drawLevelBar(context: GraphicsContext, size: CGSize) {
         let track = CGRect(x: 0, y: size.height / 2 - 3, width: size.width, height: 6)
-        context.fill(Path(roundedRect: track, cornerRadius: 3), with: .color(Color.secondary.opacity(0.25)))
+        context.fill(Path(roundedRect: track, cornerRadius: 3), with: .color(Color.primary.opacity(0.12)))
         var fill = track
         fill.size.width = max(6, size.width * CGFloat(meter.meter.level))
         context.fill(Path(roundedRect: fill, cornerRadius: 3), with: .color(VoxTheme.accent))

@@ -37,7 +37,9 @@ struct VoxWindowView: View {
         }
         .background { backdrop }
         .tint(VoxTheme.accent)
-        .frame(minWidth: VoxWindow.minimumSize.width, minHeight: VoxWindow.minimumSize.height)
+        // No SwiftUI minimum here: it would apply below the toolbar band
+        // and grow the window's real minimum by its height. The window's
+        // `contentMinSize` (the whole content, band included) is the one.
     }
 
     /// The desktop behind the window, blurred (a light, see-through
@@ -97,7 +99,11 @@ struct VoxSidebar: View {
     let select: (VoxSection) -> Void
     @Environment(\.colorScheme) private var scheme
 
-    private static let radius: CGFloat = 16
+    static let radius: CGFloat = 16
+    /// The panel's frame in the window's content (top-left origin), as
+    /// last laid out; `--check-window-presence` checks the traffic lights
+    /// against it.
+    nonisolated(unsafe) static var measuredFrame = CGRect.null
 
     var body: some View {
         ScrollView(showsIndicators: false) {
@@ -105,7 +111,7 @@ struct VoxSidebar: View {
                 ForEach(VoxSection.Group.allCases) { group in
                     Text(group.title)
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(VoxTheme.headerText)
                         .padding(.leading, 10)
                         .padding(.top, 12)
                         .padding(.bottom, 3)
@@ -122,6 +128,12 @@ struct VoxSidebar: View {
         }
         .frame(maxHeight: .infinity)
         .modifier(SidebarPanel(radius: Self.radius))
+        .background(GeometryReader { geometry in
+            let frame = geometry.frame(in: .global)
+            Color.clear
+                .onAppear { VoxSidebar.measuredFrame = frame }
+                .onChange(of: frame) { VoxSidebar.measuredFrame = $0 }
+        })
         .voxArrowKeys { direction in
             let order = VoxSection.Group.allCases.flatMap(\.sections)
             guard let index = order.firstIndex(of: selection) else { return }
@@ -158,10 +170,10 @@ struct SidebarRow: View {
                 if let badge = section.badge {
                     Text(badge)
                         .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(selected ? Color.white : Color.secondary)
+                        .foregroundStyle(selected ? Color.white : VoxTheme.secondaryText)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 1.5)
-                        .background(Capsule().fill(selected ? Color.white.opacity(0.22) : Color.primary.opacity(0.08)))
+                        .background(Capsule().fill(selected ? Color.black.opacity(0.2) : Color.primary.opacity(0.08)))
                 }
             }
             .padding(.horizontal, 10)
@@ -189,7 +201,7 @@ private struct SidebarPanel: ViewModifier {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         if #available(macOS 26, *), VoxTheme.usesGlass {
             content
-                .glassEffect(.regular.tint(VoxTheme.glassLift(scheme)), in: shape)
+                .glassEffect(.regular.tint(VoxTheme.glassLift(scheme)), in: shape) // contrast-ok: glass tint, not text
                 .overlay(VoxRim(radius: radius))
         } else {
             content
@@ -216,7 +228,7 @@ struct ConfigErrorBanner: View {
         VStack(alignment: .leading, spacing: 6) {
             Label("Vox can't read its settings file", systemImage: "exclamationmark.triangle.fill")
                 .font(.callout.weight(.semibold))
-                .foregroundStyle(.orange)
+                .foregroundStyle(VoxTheme.warningText)
             Text(state.usingFallbackConfig
                 ? "Until it's fixed, Vox uses default settings with history, Insights, recordings and analysis turned off, and won't save changes over the file. Fix it, then reload."
                 : "Vox keeps the settings it last read, and won't save changes over the file until it's fixed. Fix it, then reload.")
@@ -224,7 +236,7 @@ struct ConfigErrorBanner: View {
                 .font(.caption)
             Text(resetError ?? message)
                 .font(.caption.monospaced())
-                .foregroundStyle(.secondary)
+                .foregroundStyle(VoxTheme.secondaryText)
                 .lineLimit(4)
                 .textSelection(.enabled)
             HStack {
@@ -247,8 +259,8 @@ struct ConfigErrorBanner: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.orange.opacity(contrast.voxIncreased ? 0.2 : 0.12)))
-        .voxEdge(RoundedRectangle(cornerRadius: 12, style: .continuous), contrast.voxIncreased ? Color.orange : nil)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(VoxTheme.warningTint.opacity(contrast.voxIncreased ? 0.2 : 0.12)))
+        .voxEdge(RoundedRectangle(cornerRadius: 12, style: .continuous), contrast.voxIncreased ? VoxTheme.warningTint : nil)
         .padding(.horizontal, 24)
         .padding(.top, 12)
     }

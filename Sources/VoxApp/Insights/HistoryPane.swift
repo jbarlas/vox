@@ -28,12 +28,12 @@ struct HistoryPane: View {
                     Spacer(minLength: 8)
                     Text(InsightsFormat.count(model.listedCount, "dictation"))
                         .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(VoxTheme.secondaryText)
                         .monospacedDigit()
                 }
                 if model.showsHistoryBackupNotice {
                     HStack(alignment: .top, spacing: 10) {
-                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(VoxTheme.warningText)
                         Text("Vox couldn't read your session history, so it set the file aside and started a new one. Dictation and recordings work as usual. The old file still holds your earlier transcripts: delete it in Privacy & data › Session history.")
                             .font(.callout)
                             .fixedSize(horizontal: false, vertical: true)
@@ -42,7 +42,7 @@ struct HistoryPane: View {
                             .controlSize(.small)
                     }
                     .padding(12)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.orange.opacity(0.1)))
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(VoxTheme.warningTint.opacity(0.1)))
                 }
                 RecentSessionsCard(
                     model: model, width: contentWidth, shown: shown,
@@ -80,8 +80,7 @@ struct HistoryPane: View {
         } label: {
             Text(model.categoryFilter ?? "All categories")
         }
-        .menuStyle(.borderlessButton)
-        .fixedSize()
+        .voxMenuText()
         .font(.system(size: 12))
         .accessibilityLabel("Category filter")
         .accessibilityValue(model.categoryFilter ?? "All categories")
@@ -106,8 +105,7 @@ struct HistoryPane: View {
         } label: {
             Text(selectedAppName ?? "All apps")
         }
-        .menuStyle(.borderlessButton)
-        .fixedSize()
+        .voxMenuText()
         .font(.system(size: 12))
         .accessibilityLabel("App filter")
         .accessibilityValue(selectedAppName ?? "All apps")

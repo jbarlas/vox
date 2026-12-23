@@ -43,7 +43,7 @@ struct PopoverView: View {
                     HStack {
                         Text("Pasting needs Accessibility access.")
                             .font(.caption)
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(VoxTheme.warningText)
                         Button("Grant…") { state.requestAccessibility() }
                             .voxLink()
                             .font(.caption)
@@ -51,7 +51,7 @@ struct PopoverView: View {
                     if state.grantRequested.contains(.accessibility) {
                         Text(PermissionSettingsPane.accessibility.alreadyListedHint)
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(VoxTheme.secondaryText)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -75,7 +75,7 @@ struct PopoverView: View {
                     Text("LAST DICTATION")
                         .font(.system(size: 9.5, weight: .semibold))
                         .tracking(0.6)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(VoxTheme.secondaryText)
                     Text(transcript)
                         .lineLimit(4)
                         .textSelection(.enabled)
@@ -132,7 +132,7 @@ struct PopoverView: View {
                 .font(.callout.weight(.semibold))
             Text("Keep holding it for push-to-talk as now; tap it twice to lock recording on until the next press.")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(VoxTheme.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
                 Button("Turn it on") {
@@ -153,7 +153,7 @@ struct PopoverView: View {
         HStack(spacing: 10) {
             Image(systemName: "waveform")
                 .font(.system(size: 14, weight: .bold))
-                .foregroundStyle(.white)
+                .foregroundStyle(.white) // contrast-ok: glyph on the indigo fill
                 .frame(width: 30, height: 30)
                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(VoxTheme.accent))
             VStack(alignment: .leading, spacing: 1) {
@@ -161,7 +161,7 @@ struct PopoverView: View {
                     .layoutPriority(1)
                 Text("\(state.config.model) · \(HotkeyManager.displayString(state.config.hotkey))")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(VoxTheme.secondaryText)
             }
             Spacer(minLength: 0)
         }
@@ -206,7 +206,7 @@ private struct PopoverRow: View {
         Button(action: action) {
             HStack(spacing: 8) {
                 Image(systemName: systemImage).frame(width: 18)
-                    .foregroundStyle(hovering ? Color.white : VoxTheme.accent)
+                    .foregroundStyle(hovering ? Color.white : VoxTheme.accentText)
                 Text(title)
                 Spacer()
             }
@@ -231,7 +231,7 @@ struct LevelMeter: View {
         GeometryReader { geometry in
             ZStack(alignment: .leading) {
                 Capsule()
-                    .fill(Color.secondary.opacity(0.2))
+                    .fill(Color.primary.opacity(0.1))
                 Capsule()
                     .fill(VoxTheme.accent)
                     .frame(width: geometry.size.width * fraction)

@@ -13,7 +13,7 @@ struct InsightsTodayCard: View {
                 Text("Today").font(.subheadline.bold())
                 Spacer()
                 if report.streak.current > 1 {
-                    Text("\(report.streak.current)-day streak").font(.caption).foregroundStyle(.secondary)
+                    Text("\(report.streak.current)-day streak").font(.caption).foregroundStyle(VoxTheme.secondaryText)
                 }
             }
             HStack(alignment: .bottom, spacing: 14) {
@@ -26,7 +26,7 @@ struct InsightsTodayCard: View {
             if !report.topApps.isEmpty {
                 Text("Mostly in " + report.topApps.filter { $0.bundleId != nil }.prefix(2).map(\.name).joined(separator: " · "))
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(VoxTheme.secondaryText)
                     .lineLimit(1)
             }
         }
@@ -37,7 +37,7 @@ struct InsightsTodayCard: View {
     private func metric(_ value: String, _ label: String) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(value).font(.title3.bold()).monospacedDigit()
-            Text(label).font(.caption2).foregroundStyle(.secondary)
+            Text(label).font(.caption2).foregroundStyle(VoxTheme.secondaryText)
         }
     }
 
@@ -54,7 +54,7 @@ struct InsightsTodayCard: View {
                         .frame(width: 10)
                     Text(Self.weekdayInitial(day.date))
                         .font(.system(size: 8))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(VoxTheme.secondaryText)
                         .fixedSize()
                         .frame(width: 10)
                 }

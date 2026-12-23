@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import VoxKit
 
 /// The Vox look: one accent, Liquid Glass cards and pills where the OS has
 /// them (macOS 26+, through SwiftUI's own `glassEffect`), and a quiet
@@ -8,16 +9,70 @@ enum VoxTheme {
     /// Soft indigo. Distinct from system blue, so Vox's own controls don't
     /// read as generic links; calm next to the coloured category dots; and
     /// it keeps contrast on light and dark glass alike.
-    static let accent = Color(red: 0.36, green: 0.35, blue: 0.93)
+    /// Fills and icons only; text in indigo is `accentText`, and only links
+    /// use it. Values and their contrast tests: `VoxColorSpec` (VoxKit).
+    static let accent = color(VoxColorSpec.accent)
 
-    /// The accent for text and glyphs (links, the selected pill, sidebar
-    /// icons): the same indigo in light mode, a lighter one in dark mode so
-    /// it stays legible on dark glass (≥ 4.5:1 on the dark card fill).
-    static let accentText = Color(nsColor: NSColor(name: "VoxAccentText") { appearance in
-        appearance.bestMatch(from: [.darkAqua, .vibrantDark, .accessibilityHighContrastDarkAqua]) != nil
-            ? NSColor(srgbRed: 0.66, green: 0.66, blue: 1.0, alpha: 1)
-            : NSColor(srgbRed: 0.33, green: 0.31, blue: 0.86, alpha: 1)
-    })
+    /// Link text and accent glyphs: a pale indigo in dark mode, a deep one
+    /// in light mode, ≥ 4.5:1 on any glass Vox draws over
+    /// (`VoxColorSpec.darkSurfaces` / `lightSurfaces`). Labels, headers and
+    /// pill text use primary colours instead: the owner found indigo text
+    /// on glass hard to read.
+    static let accentText = dynamic("VoxAccentText", dark: VoxColorSpec.accentTextDark, light: VoxColorSpec.accentTextLight)
+
+    /// Section and sidebar group headers: solid (not vibrant, which lets the
+    /// wallpaper's colour through glass), ≥ 4.5:1 on any surface.
+    static let headerText = dynamic(
+        "VoxHeaderText",
+        dark: VoxColorSpec.headerTextDark.color, darkAlpha: VoxColorSpec.headerTextDark.alpha,
+        light: VoxColorSpec.headerTextLight.color, lightAlpha: VoxColorSpec.headerTextLight.alpha
+    )
+
+    /// Secondary text, captions and placeholders, in place of `.secondary`
+    /// and `.tertiary` (vibrant, and below 4.5:1 on glass).
+    static let secondaryText = dynamic(
+        "VoxSecondaryText",
+        dark: VoxColorSpec.secondaryTextDark.color, darkAlpha: VoxColorSpec.secondaryTextDark.alpha,
+        light: VoxColorSpec.secondaryTextLight.color, lightAlpha: VoxColorSpec.secondaryTextLight.alpha
+    )
+
+    /// Destructive button text.
+    static let destructiveText = dynamic("VoxDestructiveText", dark: VoxColorSpec.destructiveTextDark, light: VoxColorSpec.destructiveTextLight)
+
+    /// Warning text and glyphs, in place of system orange.
+    static let warningText = dynamic("VoxWarningText", dark: VoxColorSpec.warningTextDark, light: VoxColorSpec.warningTextLight)
+
+    /// Fills and glyph tints (never text), named so views stay on the
+    /// palette: the colour lint allows only these and the text colours.
+    static let warningTint = Color.orange
+    static let successTint = Color.green
+    static let errorTint = Color.red
+    /// Behind text (tested with primary text on them): search matches, and
+    /// words a re-transcription added.
+    static let highlightFill = dynamicFill("VoxHighlightFill", dark: VoxColorSpec.highlightFillDark, light: VoxColorSpec.highlightFillLight)
+    static let addedFill = dynamicFill("VoxAddedFill", dark: VoxColorSpec.addedFillDark, light: VoxColorSpec.addedFillLight)
+    /// A text well's background (the system text background).
+    static let textWell = Color(nsColor: .textBackgroundColor)
+
+    private static func dynamicFill(
+        _ name: String, dark: (color: VoxColorSpec.RGB, alpha: Double), light: (color: VoxColorSpec.RGB, alpha: Double)
+    ) -> Color {
+        dynamic(name, dark: dark.color, darkAlpha: dark.alpha, light: light.color, lightAlpha: light.alpha)
+    }
+
+    private static func color(_ rgb: VoxColorSpec.RGB) -> Color {
+        Color(.sRGB, red: rgb.red, green: rgb.green, blue: rgb.blue)
+    }
+
+    private static func dynamic(
+        _ name: String, dark: VoxColorSpec.RGB, darkAlpha: Double = 1, light: VoxColorSpec.RGB, lightAlpha: Double = 1
+    ) -> Color {
+        Color(nsColor: NSColor(name: NSColor.Name(name)) { appearance in
+            let isDark = appearance.bestMatch(from: [.darkAqua, .vibrantDark, .accessibilityHighContrastDarkAqua, .accessibilityHighContrastVibrantDark]) != nil
+            let (rgb, alpha) = isDark ? (dark, darkAlpha) : (light, lightAlpha)
+            return NSColor(srgbRed: rgb.red, green: rgb.green, blue: rgb.blue, alpha: alpha)
+        })
+    }
 
     /// Offscreen renders set `VOX_NO_GLASS=1`: real glass only draws in a
     /// window on screen, so a render shows the fallback instead of blanks.
@@ -83,7 +138,26 @@ struct VoxPalette {
 
     /// Secondary buttons, menus, the pill track.
     var controlFill: Double {
-        increased ? (scheme == .dark ? 0.22 : 0.14) : (scheme == .dark ? 0.13 : 0.075)
+        scheme == .dark ? VoxColorSpec.controlFillDark
+            : increased ? VoxColorSpec.controlFillLightIncreased : VoxColorSpec.controlFillLight
+    }
+
+    /// The pill picker's track.
+    var pillTrack: Double {
+        scheme == .dark ? VoxColorSpec.pillTrackDark
+            : increased ? VoxColorSpec.pillTrackLightIncreased : VoxColorSpec.pillTrackLight
+    }
+
+    /// Unselected pill labels.
+    var quietTextAlpha: Double {
+        increased ? 1 : scheme == .dark ? VoxColorSpec.quietTextAlphaDark : VoxColorSpec.quietTextAlphaLight
+    }
+
+    /// A destructive capsule's fill.
+    func destructiveFill(pressed: Bool) -> Color {
+        let fill = scheme == .dark ? VoxColorSpec.destructiveFillDark : VoxColorSpec.destructiveFillLight
+        let alpha = fill.alpha * (pressed ? VoxColorSpec.destructivePressedScale : 1)
+        return Color(.sRGB, red: fill.color.red, green: fill.color.green, blue: fill.color.blue, opacity: alpha)
     }
 
     /// The edge drawn around a drawn control under Increase Contrast (none
@@ -203,9 +277,9 @@ struct VoxCardBackground: ViewModifier {
 
     private var fill: LinearGradient {
         let increased = contrast.voxIncreased
-        let colors: [Color] = scheme == .dark
-            ? [Color.white.opacity(increased ? 0.18 : 0.13), Color.white.opacity(increased ? 0.14 : 0.07)]
-            : [Color.white.opacity(increased ? 0.96 : 0.82), Color.white.opacity(increased ? 0.92 : 0.62)]
+        let fill = scheme == .dark ? VoxColorSpec.cardFillDark
+            : increased ? VoxColorSpec.cardFillLightIncreased : VoxColorSpec.cardFillLight
+        let colors: [Color] = [Color.white.opacity(fill.top), Color.white.opacity(fill.bottom)]
         return LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom)
     }
 }
@@ -329,9 +403,11 @@ struct VoxButtonModifier: ViewModifier {
         case .primary:
             content.buttonStyle(.glassProminent).buttonBorderShape(.capsule).tint(VoxTheme.accent)
         case .secondary:
-            content.buttonStyle(.glass).buttonBorderShape(.capsule)
+            // Primary text: a tinted glass button would draw its label in
+            // indigo, hard to read on glass.
+            content.buttonStyle(.glass).buttonBorderShape(.capsule).tint(nil).foregroundStyle(Color.primary)
         case .destructive:
-            content.buttonStyle(.glass).buttonBorderShape(.capsule).foregroundStyle(.red)
+            content.buttonStyle(.glass).buttonBorderShape(.capsule).tint(nil).foregroundStyle(VoxTheme.destructiveText)
         }
     }
 }
@@ -376,8 +452,8 @@ struct VoxCapsuleButtonStyle: ButtonStyle {
         switch kind {
         case .primary: return .white
         case .secondary: return .primary
-        // systemRed is ~4:1 on a light card; the darker red keeps 4.5:1.
-        case .destructive: return scheme == .dark ? Color(red: 1, green: 0.45, blue: 0.42) : Color(red: 0.75, green: 0.1, blue: 0.1)
+        // systemRed is ~4:1 on a light card; this one keeps 4.5:1.
+        case .destructive: return VoxTheme.destructiveText
         }
     }
 
@@ -390,9 +466,13 @@ struct VoxCapsuleButtonStyle: ButtonStyle {
             colors = pressed || palette.increased
                 ? [VoxTheme.accent.opacity(pressed ? 0.85 : 1), VoxTheme.accent.opacity(pressed ? 0.85 : 1)]
                 : [Color(red: 0.40, green: 0.39, blue: 0.95), VoxTheme.accent]
-        case .secondary, .destructive:
-            let base = palette.controlFill + (pressed ? 0.08 : 0)
-            colors = [Color.primary.opacity(base + 0.03), Color.primary.opacity(base)]
+        case .secondary:
+            let step = scheme == .dark ? VoxColorSpec.controlPressedStepDark : VoxColorSpec.controlPressedStepLight
+            let base = palette.controlFill + (pressed ? step : 0)
+            colors = [Color.primary.opacity(base + VoxColorSpec.controlFillTopStep), Color.primary.opacity(base)]
+        case .destructive:
+            let fill = palette.destructiveFill(pressed: pressed)
+            colors = [fill, fill]
         }
         return LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom)
     }
@@ -416,10 +496,53 @@ struct VoxLinkStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .foregroundStyle(quiet ? Color.secondary : VoxTheme.accentText)
+            .foregroundStyle(quiet ? VoxTheme.secondaryText : VoxTheme.accentText)
             .underline(configuration.isPressed)
             .opacity(isEnabled ? (configuration.isPressed ? 0.7 : 1) : 0.4)
             .contentShape(Rectangle())
+    }
+}
+
+/// A text field whose placeholder is drawn by Vox in `secondaryText`
+/// (≥ 4.5:1 on glass); the system placeholder is about 2:1 there, and some
+/// placeholders say what a blank field means. Style it with `voxField()`
+/// or `fieldStyle()` as before. Views use this, not `TextField` (a lint
+/// test enforces it).
+struct VoxTextField: View {
+    let title: String
+    @Binding var text: String
+    var prompt: String?
+
+    /// The plain field's text starts this far in from its leading edge.
+    static let textInset: CGFloat = 0
+
+    init(_ title: String, text: Binding<String>, prompt: String? = nil) {
+        self.title = title
+        self._text = text
+        self.prompt = prompt
+    }
+
+    var body: some View {
+        TextField(title, text: $text, prompt: Text(""))
+            .overlay(alignment: .leading) {
+                if text.isEmpty {
+                    Text(prompt ?? title)
+                        .foregroundStyle(VoxTheme.secondaryText)
+                        .lineLimit(1)
+                        .padding(.leading, Self.textInset)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+    }
+}
+
+extension View {
+    /// A pull-down `Menu` shown as plain primary text (filters, "Move to
+    /// category…"): a borderless menu otherwise draws its label in the
+    /// window's indigo tint, 1.7:1 on dark glass.
+    func voxMenuText() -> some View {
+        menuStyle(.borderlessButton).tint(Color.primary).foregroundStyle(Color.primary).fixedSize()
     }
 }
 
@@ -466,7 +589,7 @@ struct VoxIconButtonStyle: ButtonStyle {
         var body: some View {
             configuration.label
                 .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(hovering && isEnabled ? VoxTheme.accentText : Color.secondary)
+                .foregroundStyle(hovering && isEnabled ? VoxTheme.accentText : VoxTheme.secondaryText)
                 .frame(width: 24, height: 24)
                 .background(Circle().fill(Color.primary.opacity(configuration.isPressed ? 0.14 : hovering ? 0.08 : 0)))
                 .contentShape(Circle())
@@ -488,7 +611,7 @@ struct VoxBadge: View {
             .foregroundStyle(Color.white)
             .padding(.horizontal, 7)
             .padding(.vertical, 2)
-            .background(Capsule(style: .circular).fill(inverted ? Color.white.opacity(0.25) : VoxTheme.accent))
+            .background(Capsule(style: .circular).fill(inverted ? Color.black.opacity(0.2) : VoxTheme.accent))
     }
 }
 
@@ -638,7 +761,7 @@ struct VoxPane<Trailing: View, Content: View>: View {
                 if let subtitle {
                     Text(subtitle)
                         .font(.system(size: 12.5))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(VoxTheme.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -675,7 +798,7 @@ struct SettingsCard<Content: View, Footer: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let title {
-                Text(title).font(VoxTheme.sectionFont).foregroundStyle(.secondary).padding(.leading, 4)
+                Text(title).font(VoxTheme.sectionFont).foregroundStyle(VoxTheme.headerText).padding(.leading, 4)
             }
             VStack(alignment: .leading, spacing: 12) { content }
                 .labeledContentStyle(VoxRowStyle())
@@ -687,7 +810,7 @@ struct SettingsCard<Content: View, Footer: View>: View {
                 .voxCard()
             footer
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(VoxTheme.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 4)
         }
@@ -729,7 +852,7 @@ struct RowLabel: View {
             if let detail {
                 Text(detail)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(VoxTheme.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -774,7 +897,9 @@ struct PillPicker<Value: Hashable>: View {
                 } label: {
                     Text(item.title)
                         .font(.system(size: 12, weight: selected ? .semibold : .regular))
-                        .foregroundStyle(selected ? VoxTheme.accentText : Color.primary.opacity(palette.increased ? 0.9 : 0.62))
+                        // Primary text, selected or not: the raised pill marks
+                        // the selection (indigo text was hard to read on glass).
+                        .foregroundStyle(Color.primary.opacity(selected ? 1 : palette.quietTextAlpha))
                         .padding(.horizontal, 11)
                         .padding(.vertical, 4)
                         .background(selectedBackground(selected, palette: palette))
@@ -785,7 +910,7 @@ struct PillPicker<Value: Hashable>: View {
             }
         }
         .padding(3)
-        .background(Capsule(style: .circular).fill(Color.primary.opacity(palette.increased ? palette.controlFill : (scheme == .dark ? 0.08 : 0.05))))
+        .background(Capsule(style: .circular).fill(Color.primary.opacity(palette.pillTrack)))
         .voxEdge(Capsule(style: .circular), palette.controlEdge)
         .fixedSize()
         .accessibilityElement(children: .contain)
@@ -796,7 +921,7 @@ struct PillPicker<Value: Hashable>: View {
     private func selectedBackground(_ selected: Bool, palette: VoxPalette) -> some View {
         if selected {
             Capsule(style: .circular)
-                .fill(scheme == .dark ? Color.white.opacity(palette.increased ? 0.26 : 0.16) : Color.white)
+                .fill(scheme == .dark ? Color.white.opacity(VoxColorSpec.pillSelectedDark) : Color.white)
                 .shadow(color: .black.opacity(0.10), radius: 2, y: 1)
                 .voxEdge(Capsule(style: .circular), palette.increased ? VoxTheme.accent : nil)
         }
@@ -813,15 +938,15 @@ struct SearchPill: View {
     var body: some View {
         let palette = VoxPalette(scheme: scheme, contrast: contrast)
         HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass").font(.system(size: 11.5)).foregroundStyle(.secondary)
-            TextField(prompt, text: $text)
+            Image(systemName: "magnifyingglass").font(.system(size: 11.5)).foregroundStyle(VoxTheme.secondaryText)
+            VoxTextField(prompt, text: $text)
                 .textFieldStyle(.plain)
                 .font(.system(size: 12.5))
             if !text.isEmpty {
                 Button {
                     text = ""
                 } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(VoxTheme.secondaryText)
                 }
                 .buttonStyle(.plain)
                 .help("Clear the search")
@@ -850,7 +975,7 @@ struct ComingSoonPane: View {
                 Text("Coming soon").font(.title3.weight(.semibold))
                 Text(message)
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(VoxTheme.secondaryText)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 380)
             }
@@ -861,9 +986,30 @@ struct ComingSoonPane: View {
     }
 }
 
-extension TextField {
+extension VoxTextField {
     /// A Vox field of a settings row's usual width.
     func fieldStyle() -> some View {
         labelsHidden().voxField().frame(width: 300)
+    }
+}
+
+/// A steady colour per default category, for dots and bars (never text);
+/// custom ones get the accent. Part of the palette file, so the colour
+/// lint allows it.
+enum InsightsCategoryColor {
+    static func color(_ category: String?) -> Color {
+        switch category {
+        case "Coding & tools"?: .blue
+        case "Email & messages"?: .teal
+        case "Planning & tasks"?: .orange
+        case "Docs & writing"?: .purple
+        case "Meetings & notes"?: .pink
+        case "Research"?: .indigo
+        case "Property & business"?: .brown
+        case "Personal"?: .green
+        case "Other"?: .gray
+        case nil: .gray.opacity(0.5)
+        default: VoxTheme.accent
+        }
     }
 }

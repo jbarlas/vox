@@ -83,11 +83,11 @@ struct ModesPane: View {
                 if let mode = state.config.modes.first(where: { $0.name == selection }) {
                     ModeDetail(state: state, mode: mode, selection: $selection, error: $error)
                 } else {
-                    Text("Select a mode.").foregroundStyle(.secondary).frame(
+                    Text("Select a mode.").foregroundStyle(VoxTheme.secondaryText).frame(
                         maxWidth: .infinity, maxHeight: .infinity)
                 }
                 if let error {
-                    Text(error).font(.caption).foregroundStyle(.orange).padding(12)
+                    Text(error).font(.caption).foregroundStyle(VoxTheme.warningText).padding(12)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -148,7 +148,7 @@ private struct ModeRow: View {
                         .foregroundStyle(selected ? Color.white : Color.primary)
                     Text(mode.kind.rawValue)
                         .font(.system(size: 11))
-                        .foregroundStyle(selected ? Color.white : Color.secondary)
+                        .foregroundStyle(selected ? Color.white : VoxTheme.secondaryText)
                 }
                 Spacer(minLength: 4)
                 if isDefault { VoxBadge(text: "Default", inverted: selected) }
@@ -183,17 +183,17 @@ private struct ModeDetail: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            TextField("Name", text: $name)
+            VoxTextField("Name", text: $name)
                 .font(.system(size: 17, weight: .semibold))
                 .textFieldStyle(.plain)
                 .accessibilityLabel("Mode name")
-            Text(mode.description ?? "").font(.caption).foregroundStyle(.secondary)
+            Text(mode.description ?? "").font(.caption).foregroundStyle(VoxTheme.secondaryText)
 
             if mode.kind == .llm {
-                Text("System prompt").font(.caption).foregroundStyle(.secondary)
+                Text("System prompt").font(.caption).foregroundStyle(VoxTheme.secondaryText)
                 TextEditor(text: $prompt)
                     .voxEditor()
-                TextField("Model (blank uses \(state.config.llm.model))", text: $model)
+                VoxTextField("Model (blank uses \(state.config.llm.model))", text: $model)
                     .voxField()
                 Toggle("Send this mode to its own endpoint", isOn: $overridesEndpoint)
                     .toggleStyle(VoxSwitchStyle())
@@ -205,20 +205,20 @@ private struct ModeDetail: View {
                         Text("Custom endpoint").tag("")
                     }
                     .fixedSize()
-                    TextField("URL", text: $baseURL, prompt: Text("https://…/v1"))
+                    VoxTextField("URL", text: $baseURL, prompt: "https://…/v1")
                         .voxField()
-                    TextField("API key variable", text: $apiKeyEnvVar, prompt: Text("none"))
+                    VoxTextField("API key variable", text: $apiKeyEnvVar, prompt: "none")
                         .voxField()
                     Text(
                         "The global key variable is not reused for another endpoint — name "
                             + "this one's own, or it is called without a key."
                     )
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(VoxTheme.secondaryText)
                 }
                 Text("Sent to \(destinationSummary).")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(VoxTheme.secondaryText)
             } else {
                 Text(
                     "Built-in mode with no prompt: \(mode.kind == .raw ? "returns the transcript untouched" : "applies local rule-based cleanup")."

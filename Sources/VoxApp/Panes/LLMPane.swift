@@ -34,18 +34,18 @@ struct LLMPane: View {
                     .fixedSize()
                 }
                 LabeledContent("URL") {
-                    TextField("URL", text: $baseURL, prompt: Text("https://…/v1")).fieldStyle()
+                    VoxTextField("URL", text: $baseURL, prompt: "https://…/v1").fieldStyle()
                 }
                 LabeledContent("Default model") {
-                    TextField("Default model", text: $model).fieldStyle()
+                    VoxTextField("Default model", text: $model).fieldStyle()
                 }
                 LabeledContent("API key variable") {
-                    TextField("API key variable", text: $apiKeyEnvVar, prompt: Text("none")).fieldStyle()
+                    VoxTextField("API key variable", text: $apiKeyEnvVar, prompt: "none").fieldStyle()
                 }
                 keyStatus
                 HStack {
                     if let error {
-                        Text(error).font(.caption).foregroundStyle(.orange)
+                        Text(error).font(.caption).foregroundStyle(VoxTheme.warningText)
                     }
                     Spacer()
                     Button("Apply") { apply() }
@@ -104,11 +104,11 @@ struct LLMPane: View {
                     modelRow(name, isActive: name == active, isListed: listed.contains(name))
                 }
                 if listed.isEmpty && active.isEmpty {
-                    Text("No models reported.").font(.caption).foregroundStyle(.secondary)
+                    Text("No models reported.").font(.caption).foregroundStyle(VoxTheme.secondaryText)
                 }
                 Text(modelListFooter(source: source, host: host))
                     .font(.caption)
-                    .foregroundStyle(source == .examples && isLocalEndpoint ? Color.orange : Color.secondary)
+                    .foregroundStyle(source == .examples && isLocalEndpoint ? VoxTheme.warningText : VoxTheme.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -121,11 +121,11 @@ struct LLMPane: View {
                 .fontWeight(isActive ? .semibold : .regular)
             if isActive {
                 Image(systemName: "checkmark.circle.fill")
-                    .foregroundStyle(.tint)
+                    .foregroundStyle(VoxTheme.accentText)
                     .accessibilityLabel("Active model")
                 Text(isListed ? "active" : "active — not in this list")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(VoxTheme.secondaryText)
             }
             Spacer()
         }
@@ -172,11 +172,11 @@ struct LLMPane: View {
         if envVar.isEmpty {
             Text("No key is sent. Local endpoints accept that; hosted providers won't.")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(VoxTheme.secondaryText)
         } else if ProcessInfo.processInfo.environment[envVar]?.isEmpty == false {
             Text("\(envVar) is set for this app. Vox reads it per request and never stores it.")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(VoxTheme.secondaryText)
         } else {
             Text(
                 "\(envVar) is not set for this app. Opened from Finder, Vox doesn't inherit "
@@ -184,7 +184,7 @@ struct LLMPane: View {
                     + "start Vox from a shell that exports it."
             )
             .font(.caption)
-            .foregroundStyle(.orange)
+            .foregroundStyle(VoxTheme.warningText)
         }
     }
 

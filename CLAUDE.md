@@ -65,7 +65,40 @@ Increase Contrast); offscreen, a high-contrast `NSAppearance` doesn't set
 it, so the `*-contrast` window renders force it with
 `VoxTheme.forceIncreasedContrast`. Use `Capsule(style: .circular)` for a
 stroked capsule: the default style leaves a short straight segment at each
-end that a stroke draws as a tick. `--check-window-presence` drives the
+end that a stroke draws as a tick. Text colours and control fills on glass live in `VoxColorSpec` (VoxKit).
+`VoxColorSpecTests` checks each text colour at 4.5:1 against every surface
+it can sit on, including bounds for real glass and the control's own fill
+(capsule, pill track, selected pill, destructive tint). Indigo is for fills
+and icons; only links use indigo text (`accentText`). Captions use
+`secondaryText`, not the vibrant `.secondary`/`.tertiary`; headers use
+`headerText`, warnings `warningText`, errors and destructive buttons
+`destructiveText`. `TextColorLintTests` is an allowlist over `Sources/VoxApp`
+(all but `VoxTheme.swift`, the palette, and the render harness): any
+colour reference fails unless it is a `VoxTheme` colour, `Color.primary`/
+`.white`/`.black`/`.clear`, or `palette.…`. Roles are separate: a TEXT argument
+(`foregroundStyle`/`foregroundColor`) takes only the tested text colours
+and primary (≥ 70% or the quiet alpha), and white only as a ternary branch
+opposite a text colour (text on the indigo selection); fill and tint
+tokens (`VoxTheme.accent`, `warningTint`, `highlightFill`, `palette.…`) are
+rejected there. A `tint`/`accentColor` takes only `VoxTheme.accent`,
+primary or nil. It also fails on system
+ShapeStyle names, `Color(`/`NSColor`, `foregroundColor`, opacity on a view,
+`.buttonStyle(.link/.borderless)`, `Link(`, markdown links, a raw
+`.menuStyle` (use `voxMenuText()` / `voxMenuCapsule()`) and a raw
+`TextField` (use `VoxTextField`). Fills and glyph tints come from
+`VoxTheme` too (`warningTint`, `successTint`, `textWell`…); fills behind
+text (`highlightFill`, `addedFill`) are in `VoxColorSpec` and tested with
+primary and secondary text on them. Indirection through a variable isn't
+caught by the scan (see the follow-up issue). A deliberate
+exception needs `// contrast-ok: <reason>` and an entry in the test's
+`waivers` list. `VoxWindowController.applyChrome` adds an
+empty unified toolbar so macOS lays the traffic lights out on the
+sidebar's glass (hidden in full screen, where the lights hide). The renders share that chrome and draw stand-in lights
+where the window puts the real ones; `--check-window-presence` fails if
+the lights aren't inside the sidebar panel's rounded rect
+(`SidebarChrome`) at the default or the minimum size. `VoxWindow.minimumSize` is the whole
+content, toolbar band included (`contentMinSize`); `VoxWindowView` sets
+no SwiftUI minimum, which would apply below the band. `--check-window-presence` drives the
 real `VoxWindowController` (window never ordered in) through open/close
 cycles with a recording `ActivationHost` and fails on a wrong
 activation-policy call or a lost window frame; the rules themselves are

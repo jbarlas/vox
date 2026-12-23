@@ -19,7 +19,7 @@ struct OutputPane: View {
                 }
                 Text(destinationHelp)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(VoxTheme.secondaryText)
                 if state.config.output.destination == .autoPaste {
                     Toggle("Restore my previous clipboard after pasting", isOn: restoreClipboardBinding)
                 }
@@ -27,13 +27,13 @@ struct OutputPane: View {
                     HStack {
                         Text("Auto-paste needs Accessibility permission.")
                             .font(.caption)
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(VoxTheme.warningText)
                         Button("Grant…") { state.requestAccessibility() }
                     }
                     if state.grantRequested.contains(.accessibility) {
                         Text(PermissionSettingsPane.accessibility.alreadyListedHint)
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(VoxTheme.secondaryText)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -42,7 +42,7 @@ struct OutputPane: View {
             SettingsCard("History") {
                 Text("Transcript history and how much of it Vox keeps are in Privacy & data.")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(VoxTheme.secondaryText)
             }
         }
         .onAppear { state.refreshPermissions() }
