@@ -34,6 +34,9 @@ public struct SessionEntry: Codable, Sendable, Equatable, Identifiable {
     /// `transcript` (what was pasted at the time) is never rewritten.
     public var retranscribedWith: String? = nil
     public var retranscribedAt: Date? = nil
+    /// Why the dictation skipped work (see `DictationSkipReason`); `nil`
+    /// when everything ran, and on entries from before it was recorded.
+    public var skipReason: DictationSkipReason? = nil
 
     public init(
         id: UUID = UUID(),
@@ -97,6 +100,7 @@ public struct SessionEntry: Codable, Sendable, Equatable, Identifiable {
             errorMessage: result.modeError?.message,
             createdAt: result.finishedAt
         )
+        skipReason = result.skipReason
     }
 
     /// A dictation that never produced a `RecordResult` at all.

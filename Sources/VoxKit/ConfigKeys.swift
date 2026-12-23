@@ -19,6 +19,7 @@ public enum ConfigKeys {
         "recording.silence_threshold_db",
         "recording.input_device_uid",
         "recording.prefer_built_in_mic",
+        "recording.min_duration_seconds",
         "output.destination",
         "output.keep_session_history",
         "output.session_history_limit",
@@ -58,6 +59,7 @@ public enum ConfigKeys {
         "llm.warm_on_hotkey",
         "llm.output_token_factor",
         "llm.disable_thinking",
+        "llm.min_transcript_words",
     ]
 
     public static func get(_ key: String, from config: VoxConfig) throws -> String {
@@ -77,6 +79,7 @@ public enum ConfigKeys {
         case "recording.silence_threshold_db": return String(config.recording.silenceThresholdDB)
         case "recording.input_device_uid": return config.recording.inputDeviceUID ?? "default"
         case "recording.prefer_built_in_mic": return String(config.recording.preferBuiltInMicOverBluetooth)
+        case "recording.min_duration_seconds": return String(config.recording.minimumDurationSeconds)
         case "output.destination": return config.output.destination.rawValue
         case "output.keep_session_history": return String(config.output.keepSessionHistory)
         case "output.session_history_limit":
@@ -119,6 +122,7 @@ public enum ConfigKeys {
         case "llm.warm_on_hotkey": return String(config.llm.warmOnHotkey ?? true)
         case "llm.output_token_factor": return config.llm.outputTokenFactor.map { String($0) } ?? "off"
         case "llm.disable_thinking": return String(config.llm.disableThinking ?? false)
+        case "llm.min_transcript_words": return String(config.llm.minimumTranscriptWords)
         default: throw unknownKey(key)
         }
     }
@@ -162,6 +166,16 @@ public enum ConfigKeys {
             config.recording.inputDeviceUID = isUnset(value) ? nil : value
         case "recording.prefer_built_in_mic":
             config.recording.preferBuiltInMic = try bool(value, key)
+        case "recording.min_duration_seconds":
+            if isUnset(value) {
+                config.recording.minDurationSeconds = nil
+            } else {
+                let seconds = try number(value, key)
+                guard seconds >= 0, seconds <= 5 else {
+                    throw VoxError.config("\(key) must be between 0 (off) and 5 seconds")
+                }
+                config.recording.minDurationSeconds = seconds
+            }
         case "output.destination":
             guard let destination = OutputConfig.Destination(rawValue: value) else {
                 throw VoxError.config(
@@ -336,6 +350,8 @@ public enum ConfigKeys {
             }
         case "llm.disable_thinking":
             config.llm.disableThinking = try bool(value, key)
+        case "llm.min_transcript_words":
+            config.llm.minTranscriptWords = isUnset(value) ? nil : try integer(value, key, in: 0...50)
         default:
             throw unknownKey(key)
         }

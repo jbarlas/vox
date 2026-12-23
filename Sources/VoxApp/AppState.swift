@@ -581,13 +581,7 @@ final class AppState: ObservableObject {
             hud(.recordingStarted(at: Date()))
             if activation.isLocked { hud(.recordingLocked) }
         case .transcribing, .processingMode:
-            // The stop chime belongs here, not in `stopDictation()`: a
-            // recording also ends on silence or the duration cap.
-            if status != .processing {
-                feedback.playStop()
-                tapTimeout?.cancel()
-                activation.recordingEnded()
-            }
+            recordingDidEnd()
             status = .processing
             hud(.transcriptionStarted)
             bubble.send(.recordingStopped)
@@ -601,7 +595,18 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// The stop chime belongs here, not in `stopDictation()`: a recording
+    /// also ends on silence or the duration cap. A recording too short to
+    /// transcribe never reaches `.transcribing`, so `finish` calls it too.
+    private func recordingDidEnd() {
+        guard status != .processing else { return }
+        feedback.playStop()
+        tapTimeout?.cancel()
+        activation.recordingEnded()
+    }
+
     private func finish(with result: RecordResult, source: InsightsSource, app: AppRef?, audio: PCMAudio?) {
+        recordingDidEnd()
         // The keeper decides whether to keep the audio from `config.json` as
         // it is on disk, on its own queue: `vox config set
         // output.keep_recordings off` applies at once even while this app
@@ -635,9 +640,12 @@ final class AppState: ObservableObject {
                 destination: destination,
                 transcriptIsEmpty: result.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                 mode: result.mode,
-                usedLLM: result.modeKind == .llm,
+                // An LLM mode that skipped its request (too few words, no
+                // speech) didn't refine anything.
+                usedLLM: result.modeKind == .llm && result.llmModel != nil,
                 modeError: result.modeError,
-                modeElapsed: Double(result.timings.modeMs) / 1000
+                modeElapsed: Double(result.timings.modeMs) / 1000,
+                skipReason: result.skipReason
             )))
             if let modeError = result.modeError {
                 // Whisper still succeeded and its output was already
@@ -646,6 +654,9 @@ final class AppState: ObservableObject {
                 // pretending the LLM step actually ran.
                 status = .failed("\(modeError.message) — copied the raw transcript instead")
                 feedback.playError()
+            } else if result.skipReason == .tooShort {
+                // A misclick: the HUD's "Too short" is the whole indication.
+                status = .idle
             } else {
                 status = .idle
                 feedback.playDone()

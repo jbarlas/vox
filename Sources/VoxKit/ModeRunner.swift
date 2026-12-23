@@ -6,12 +6,19 @@ public struct ModeResult: Sendable, Equatable {
     public let kind: ModeDefinition.Kind
     /// The LLM actually used, when the mode was an LLM mode.
     public let llmModel: String?
+    /// Set when the mode skipped its work: no speech (nothing delivered), or
+    /// too few words for the LLM (the local cleanup delivered).
+    public let skipReason: DictationSkipReason?
 
-    public init(text: String, mode: String, kind: ModeDefinition.Kind, llmModel: String? = nil) {
+    public init(
+        text: String, mode: String, kind: ModeDefinition.Kind, llmModel: String? = nil,
+        skipReason: DictationSkipReason? = nil
+    ) {
         self.text = text
         self.mode = mode
         self.kind = kind
         self.llmModel = llmModel
+        self.skipReason = skipReason
     }
 }
 
@@ -56,6 +63,12 @@ public struct ModeRunner: Sendable {
     ) async throws -> ModeResult {
         try mode.validate()
         let trimmed = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Whisper's "." or "..." for a breath or silence is not speech, in any
+        // mode: deliver nothing rather than paste a lone full stop, and never
+        // spend an LLM round trip on it (it would only hallucinate content).
+        guard DictationGate.hasSpeech(trimmed) else {
+            return ModeResult(text: "", mode: mode.name, kind: mode.kind, skipReason: .noSpeech)
+        }
 
         switch mode.kind {
         case .raw:
@@ -66,10 +79,13 @@ public struct ModeRunner: Sendable {
             // Whisper's initial prompt already biased the decode.
             return ModeResult(text: TextCleanup.clean(trimmed), mode: mode.name, kind: .cleanup)
         case .llm:
-            // An empty transcript means the mic captured nothing; spending an
-            // LLM round trip on it would only hallucinate content.
-            guard !trimmed.isEmpty else {
-                return ModeResult(text: "", mode: mode.name, kind: .llm, llmModel: nil)
+            // A word or so needs no rewrite, and a slow model would make the
+            // user wait seconds for a stray "Okay.": deliver the local cleanup.
+            if DictationGate.llmSkipReason(for: trimmed, minimumWords: llmConfig.minimumTranscriptWords) != nil {
+                return ModeResult(
+                    text: TextCleanup.clean(trimmed), mode: mode.name, kind: .llm, llmModel: nil,
+                    skipReason: .tooFewWords
+                )
             }
             // Per-mode endpoint/key/model overrides resolve here, so one mode
             // can run on a hosted provider while the rest stay local.

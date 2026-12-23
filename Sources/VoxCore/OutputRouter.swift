@@ -70,8 +70,17 @@ public struct OutputRouter {
         }
         let receipt = { (output: String?) in DeliveryReceipt(entryID: entry.id, persisted: persisted, output: output) }
         // Same id as the history entry, which is how the analysis pass finds
-        // the transcript later. Best-effort, like history.
-        insights?.record(result: result, id: entry.id, app: app, source: source)
+        // the transcript later. Best-effort, like history. A recording too
+        // short to transcribe was a misclick, not a session.
+        if result.skipReason != .tooShort {
+            insights?.record(result: result, id: entry.id, app: app, source: source)
+        }
+
+        // Nothing to deliver (a misclick, or no speech): never overwrite the
+        // clipboard with an empty string or send ⌘V.
+        if !DictationGate.delivers(result.transcript), destination == .clipboard || destination == .autoPaste {
+            return receipt(nil)
+        }
 
         switch destination {
         case .clipboard:

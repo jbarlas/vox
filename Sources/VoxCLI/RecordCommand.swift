@@ -286,6 +286,9 @@ struct RecordRunner {
             )
         }
         if !quiet {
+            if result.skipReason == .tooShort {
+                Stderr.write("Recording too short (under \(config.recording.minimumDurationSeconds)s): nothing transcribed.")
+            }
             if let modeError = result.modeError {
                 // whisper.cpp already succeeded; only the mode step (an LLM
                 // call, typically) failed. result.raw_transcript is always
@@ -293,7 +296,7 @@ struct RecordRunner {
                 // copied/pasted/printed as `result.transcript` this time.
                 Stderr.write("\(modeError.message) — \(destination.rawValue) got the raw transcript instead.")
             }
-            if destination == .clipboard {
+            if destination == .clipboard, DictationGate.delivers(result.transcript) {
                 Stderr.write("Copied \(result.transcript.count) characters to the clipboard.")
             }
         }

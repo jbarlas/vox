@@ -176,6 +176,22 @@ public final class DictationPipeline {
             }
             audio = output.audio
             stopReason = output.stopReason
+            // A misclick or a tap: discard it without transcribing (nothing
+            // is delivered, and it is not kept as a recording).
+            if DictationGate.isTooShort(
+                audioDurationMs: audio.durationMilliseconds,
+                minimumSeconds: config.recording.minimumDurationSeconds
+            ) {
+                let finishedAt = Date()
+                timings.totalMs = Self.elapsedMs(since: startedAt, until: finishedAt)
+                onStage?(.finished)
+                return RecordResult(
+                    transcript: "", rawTranscript: "", mode: mode.name, modeKind: mode.kind, model: model.id,
+                    language: nil, durationMs: timings.totalMs, audioDurationMs: audio.durationMilliseconds,
+                    stopReason: stopReason, startedAt: startedAt, finishedAt: finishedAt, timings: timings,
+                    skipReason: .tooShort
+                )
+            }
             setCapturedAudio(audio)
         }
 
@@ -244,6 +260,7 @@ public final class DictationPipeline {
             finishedAt: finishedAt,
             timings: timings,
             modeError: modeError,
+            skipReason: modeResult.skipReason,
             words: transcription.words,
             prompt: prompt
         )
