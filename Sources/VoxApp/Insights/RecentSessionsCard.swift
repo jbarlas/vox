@@ -95,11 +95,17 @@ private struct RecentSessionRow: View {
     @State private var hovering = false
     @State private var tab: InsightsSessionText.Tab = .pasted
     @State private var copied = false
+    /// "Edit as Ideal…" is open, with the draft being written.
+    @State private var editingIdeal = false
+    @State private var idealDraft = ""
+    /// The saved revision the editor opened on (nil: none was saved).
+    @State private var idealOpenedRevision: Int?
 
     private var expanded: Bool { model.expandedSession == item.id }
     private var flagged: FlaggedIssue? { model.issues[item.id] }
     /// Only a session still in history can be flagged (FR-7.1).
     private var canFlag: Bool { item.text != nil }
+    private var ideal: String? { model.ideals[item.id]?.ideal }
     private var hovered: Bool { hovering || model.previewHover == item.id }
 
     /// The search hits only whisper's original (a word the mode changed).
@@ -113,6 +119,7 @@ private struct RecentSessionRow: View {
         .accessibilityAction(named: expanded ? "Collapse" : "Expand") { toggle() }
         .onAppear {
             if let preview = model.previewTab, expanded { tab = preview } else if expanded, matchesOnlyOriginal { tab = .original }
+            if model.previewIdealEdit == item.id { beginIdealEdit() }
         }
     }
 
@@ -130,7 +137,7 @@ private struct RecentSessionRow: View {
                     .font(.caption)
                     .foregroundStyle(VoxTheme.secondaryText)
                 }
-                SessionMeta(item: item, flagged: flagged != nil)
+                SessionMeta(item: item, flagged: flagged != nil, isIdeal: ideal != nil)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(GeometryReader { proxy in
@@ -187,6 +194,12 @@ private struct RecentSessionRow: View {
             Divider()
             Button("Flag as Wrong…") { model.flagging = item }
         }
+        if ideal != nil || model.canMarkIdeal(item) { Divider() }
+        if ideal != nil {
+            Button("Remove Ideal") { model.removeIdeal(item.id) }
+        } else if model.canMarkIdeal(item) {
+            Button("Mark as Ideal") { model.saveIdeal(item) }
+        }
     }
 
     // MARK: Expanded
@@ -201,7 +214,7 @@ private struct RecentSessionRow: View {
     private var expandedBody: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .center, spacing: 10) {
-                SessionMeta(item: item, flagged: flagged != nil).frame(maxWidth: .infinity, alignment: .leading)
+                SessionMeta(item: item, flagged: flagged != nil, isIdeal: ideal != nil).frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
                     .onTapGesture { toggle() }
                 // Left of Copy, so Copy keeps the hover slot; the meta line
@@ -219,8 +232,11 @@ private struct RecentSessionRow: View {
                 }
                 copySlot(visible: true)
             }
-            if let text = item.text {
+            if editingIdeal {
+                idealEditor
+            } else if let text = item.text {
                 textBlock(text)
+                idealBar
             } else {
                 notKept
             }
@@ -359,6 +375,88 @@ private struct RecentSessionRow: View {
                     .foregroundStyle(VoxTheme.secondaryText)
             }
         }
+    }
+
+    // MARK: Ideal output
+
+    /// Mark as Ideal / Edit as Ideal…, or the saved ideal's controls.
+    @ViewBuilder
+    private var idealBar: some View {
+        if model.canEditIdeal(item) {
+            HStack(spacing: 8) {
+                if let ideal {
+                    Label("Ideal saved", systemImage: "star.fill")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(VoxTheme.accentText)
+                    if ideal != item.text?.pasted {
+                        Text("· differs from the pasted text").font(.caption).foregroundStyle(VoxTheme.secondaryText)
+                    }
+                    Spacer(minLength: 8)
+                    Button("Edit Ideal…") { beginIdealEdit() }.voxButton(size: .small)
+                    Button("Remove") { model.removeIdeal(item.id) }.voxButton(size: .small)
+                } else {
+                    Text("Ideal outputs show Vox's evaluation what \(InsightsFormat.modeName(model.idealMode(for: item))) should produce. They stay on this Mac.")
+                        .font(.caption)
+                        .foregroundStyle(VoxTheme.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                    Button("Edit as Ideal…") { beginIdealEdit() }.voxButton(size: .small)
+                    if model.canMarkIdeal(item) {
+                        Button {
+                            model.saveIdeal(item)
+                        } label: {
+                            Label("Mark as Ideal", systemImage: "star")
+                        }
+                        .voxButton(.primary, size: .small)
+                        .help("The pasted text is exactly what you wanted")
+                    }
+                }
+            }
+            if let error = model.idealError {
+                Label(error, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(VoxTheme.warningText)
+            }
+        }
+    }
+
+    private var idealEditor: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Ideal output for \(InsightsFormat.modeName(model.idealMode(for: item)))")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(VoxTheme.secondaryText)
+                .textCase(.uppercase)
+            if let original = item.text?.original ?? item.text?.pasted {
+                Text("You said: " + original)
+                    .font(.caption)
+                    .foregroundStyle(VoxTheme.secondaryText)
+                    .lineLimit(3)
+                    .textSelection(.enabled)
+            }
+            TextEditor(text: $idealDraft)
+                .voxEditor()
+                .frame(minHeight: 72)
+                .accessibilityLabel("Ideal output")
+            HStack(spacing: 8) {
+                Text("Write what the mode should have produced. Stays on this Mac; deleted when you clear history.")
+                    .font(.caption)
+                    .foregroundStyle(VoxTheme.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                Button("Cancel") { editingIdeal = false }.voxButton(size: .small)
+                    .keyboardShortcut(.cancelAction)
+                Button("Save as Ideal") {
+                    model.saveIdeal(item, text: idealDraft, openedRevision: idealOpenedRevision)
+                    editingIdeal = false
+                }
+                .voxButton(.primary, size: .small)
+                .disabled(idealDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+    }
+
+    private func beginIdealEdit() {
+        idealDraft = ideal ?? item.text?.pasted ?? ""
+        idealOpenedRevision = model.ideals[item.id]?.revision
+        editingIdeal = true
     }
 
     private var notKept: some View {
@@ -573,6 +671,7 @@ private struct RetranscriptionBox: View {
 private struct SessionMeta: View {
     let item: InsightsSessionItem
     var flagged = false
+    var isIdeal = false
 
     var body: some View {
         HStack(spacing: 5) {
@@ -582,6 +681,13 @@ private struct SessionMeta: View {
                 Text("·")
             }
             Text(parts.joined(separator: " · "))
+            if isIdeal {
+                Text("·")
+                Label("Ideal", systemImage: "star.fill")
+                    .labelStyle(.titleAndIcon)
+                    .foregroundStyle(VoxTheme.accentText)
+                    .accessibilityLabel("Saved as an ideal output")
+            }
             if let category = item.category {
                 Text("·")
                 Circle().fill(InsightsCategoryColor.color(category)).frame(width: 7, height: 7)

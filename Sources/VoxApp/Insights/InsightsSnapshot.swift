@@ -132,6 +132,9 @@ enum InsightsSnapshot {
             case recording, retranscribing, retranscribed, retranscribeFailed = "retranscribe-failed"
             // Flagged as wrong: a collapsed row, expanded with its issue, and the sheet.
             case flagged, flaggedExpanded = "flagged-expanded", flagSheet = "flag-sheet"
+            // Ideal outputs: a row with one saved (and another marked, in
+            // the collapsed list), and Edit as Ideal… open.
+            case ideal, idealEdit = "ideal-edit"
         }
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             for state in State.allCases {
@@ -208,6 +211,21 @@ enum InsightsSnapshot {
                                 model.retranscriptions[item.id] = Retranscription(model: name, state: state)
                             }
                         }
+                    case .ideal, .idealEdit:
+                        let smooth = items.filter { $0.text?.showsSwitch == true && $0.text?.modeFailure == nil && $0.row.modeKind == .llm }
+                        let item = smooth.first
+                        model.expandedSession = item?.id
+                        if state == .ideal {
+                            seedIdeal(item, edit: true, paths: paths)
+                            seedIdeal(smooth.dropFirst().first, edit: false, paths: paths)
+                            model.recordingsDidChange()
+                            waitUntil(timeout: 5) { model.ideals.count >= 2 }
+                        } else {
+                            _ = try? GoldStore(paths: paths).removeAll()
+                            model.recordingsDidChange()
+                            RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+                            model.previewIdealEdit = item?.id
+                        }
                     case .search:
                         model.searchQuery = "branch"
                         model.searchChanged()
@@ -228,6 +246,18 @@ enum InsightsSnapshot {
                 }
             }
         }
+    }
+
+    /// Saves a synthetic ideal for a demo row in the scratch `VOX_HOME`:
+    /// the delivered text, or (`edit`) a lightly edited version of it.
+    private static func seedIdeal(_ item: InsightsSessionItem?, edit: Bool, paths: VoxPaths) {
+        guard let item, let text = item.text else { return }
+        let ideal = edit ? text.pasted.replacingOccurrences(of: ".", with: "!", options: [.backwards, .anchored]) : text.pasted
+        let gold = GoldCase(
+            id: item.id, raw: text.original ?? text.pasted, ideal: edit && ideal == text.pasted ? ideal + " Thanks." : ideal,
+            source: edit ? .edited : .marked, mode: item.row.mode ?? "smooth", app: item.row.app
+        )
+        _ = try? GoldStore(paths: paths).save(gold, begunAt: EraseGeneration(paths: paths).capture())
     }
 
     /// Vox window › Privacy & data, the whole pane, light and dark:

@@ -39,8 +39,9 @@ done
 VOX_HOME="$SCRATCH/demo" "$BIN" --render-insights-snapshots "$OUT" --range month --analysis --expand "Coding & tools"
 # Recent sessions on its own, in each state (hover Copy, expanded, original
 # transcript, raw mode, failed mode, text not kept, search, focus ring, and a
-# kept recording: play, re-transcribing, re-transcribed, failed; and flagged as
-# wrong: collapsed, expanded with its issue, and the flag sheet).
+# kept recording: play, re-transcribing, re-transcribed, failed; flagged as
+# wrong: collapsed, expanded with its issue, and the flag sheet; an ideal
+# output saved, and Edit as Ideal open).
 VOX_HOME="$SCRATCH/demo" "$BIN" --render-insights-snapshots "$OUT/recent" --recent
 # Privacy & data with Keep recordings on (synthetic tone recordings).
 VOX_HOME="$SCRATCH/demo" "$BIN" --render-insights-snapshots "$OUT" --privacy

@@ -101,7 +101,7 @@ public struct ModeRunner: Sendable {
                     mode.prompt ?? "",
                     vocabulary: LLMGlossary.terms(
                         for: trimmed, vocabulary: vocabulary,
-                        includeSeeded: effective.isLoopbackEndpoint || seededToRemote
+                        includeSeeded: effective.keepsDataOnDevice || seededToRemote
                     )
                 ),
                 priorTurns: (mode.examples ?? []).map {

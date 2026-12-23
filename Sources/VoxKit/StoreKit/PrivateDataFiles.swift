@@ -40,6 +40,13 @@ public struct PrivateDataFiles: Sendable {
     public var issuesFile: URL { issuesDirectory.appendingPathComponent("issues.json") }
     public var issuesLockFile: URL { issuesDirectory.appendingPathComponent("issues.lock") }
     public var issuesAudioDirectory: URL { issuesDirectory.appendingPathComponent("audio", isDirectory: true) }
+
+    // Evaluation: the gold corpus of ideal outputs (`GoldStore`).
+    public var evalsDirectory: URL { home.appendingPathComponent("evals", isDirectory: true) }
+    public var goldFile: URL { evalsDirectory.appendingPathComponent("gold.json") }
+    public var goldLockFile: URL { evalsDirectory.appendingPathComponent("gold.lock") }
+    public var goldLog: URL { evalsDirectory.appendingPathComponent("gold-log.jsonl") }
+    public var goldLogLockFile: URL { evalsDirectory.appendingPathComponent("gold-log.lock") }
 }
 
 extension VoxPaths {
