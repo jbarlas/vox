@@ -215,6 +215,7 @@ struct PrivacyPane: View {
             triggers.contains(.historyCleared) ? "session history" : nil,
             triggers.contains(.recordingsDeleted) ? "recordings" : nil,
             triggers.contains(.flaggedClipsDeleted) ? "flagged clips" : nil,
+            triggers.contains(.evalResultsDeleted) ? "evaluation results" : nil,
         ].compactMap { $0 }
         switch subjects.count {
         case 0: return "session history"

@@ -1,5 +1,6 @@
 import ArgumentParser
 import Foundation
+import VoxCore
 import VoxKit
 
 /// `vox eval`: the evaluation engine. Scores each mode's candidates (model ×
@@ -42,8 +43,9 @@ struct EvalCommand: AsyncParsableCommand {
                     Stderr.write("No ideal outputs yet. Mark some in History (or `vox gold add last`), then run `vox eval run`.")
                     return
                 }
+                let outputs = EvalResultsStore(paths: paths).allOutputs()
                 let summaries = EvalSummaries.summarize(
-                    candidates: candidates, cases: cases, outputs: EvalResultsStore(paths: paths).allOutputs()
+                    candidates: candidates, cases: cases, outputs: outputs, fingerprint: engine.fingerprints()
                 )
                 Stdout.write("Corpus \(GoldStore.version(of: cases)) · \(cases.count) ideal\(cases.count == 1 ? "" : "s") · schedule \(config.evaluation?.effectiveSchedule.rawValue ?? "while_away")")
                 Stdout.write("")
@@ -98,13 +100,31 @@ struct EvalCommand: AsyncParsableCommand {
                     Stderr.write("No ideal outputs yet. Mark some in History, or run `vox gold add last`.")
                     return
                 }
+                // The same guards as the app's Run Now: never during a
+                // dictation (the app's `DictationActivity` marker) or under
+                // memory pressure, checked again before every request.
+                let activity = DictationActivity(paths: paths)
+                let reasons = EvalGate.waitReasons(
+                    manual: true, dictating: activity.isActive(), lastDictationEnded: nil, now: Date(),
+                    conditions: EvalConditions(system: MacSystemConditions().current())
+                )
+                guard reasons.isEmpty else {
+                    throw VoxError.config("Not now: \(reasons.map(\.summary).joined(separator: ", "))")
+                }
                 var engine = EvalEngine(paths: paths, config: config)
                 engine.maxRequests = max(1, limit)
                 let report = await engine.runBatch(
                     trigger: .manual, allowSwaps: false, only: mode.map { [$0] }, rerun: rerun,
-                    shouldContinue: { !Task.isCancelled },
+                    shouldContinue: {
+                        guard !Task.isCancelled else { return false }
+                        return EvalGate.mayContinue(
+                            manual: true, dictating: activity.isActive(),
+                            conditions: EvalConditions(system: MacSystemConditions().current())
+                        )
+                    },
                     progress: { Stderr.write($0) }
                 )
+                if report.interrupted { Stderr.write("Stopped early: a dictation started, or memory got tight.") }
                 for problem in report.problems { Stderr.write("Note: \(problem)") }
                 for skipped in report.skipped { Stderr.write("Skipped \(skipped)") }
                 Stdout.write("Scored \(report.ran) output\(report.ran == 1 ? "" : "s")\(report.failed > 0 ? ", \(report.failed) failed" : "") on corpus \(report.corpusVersion). See `vox eval`.")

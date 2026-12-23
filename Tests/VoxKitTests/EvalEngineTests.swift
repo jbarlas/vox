@@ -141,6 +141,21 @@ final class EvalGateTests: XCTestCase {
         )
     }
 
+    func testUnpluggingHeatOrAnAnalysisPassStopsAScheduledBatch() {
+        XCTAssertFalse(EvalGate.mayContinue(manual: false, dictating: false, conditions: conditions(idle: 3600, power: false)))
+        XCTAssertFalse(EvalGate.mayContinue(manual: false, dictating: false, conditions: conditions(idle: 3600, power: nil)))
+        var lowPower = conditions(idle: 3600)
+        lowPower.system.lowPowerMode = true
+        XCTAssertFalse(EvalGate.mayContinue(manual: false, dictating: false, conditions: lowPower))
+        var hot = conditions(idle: 3600)
+        hot.system.thermal = .serious
+        XCTAssertFalse(EvalGate.mayContinue(manual: false, dictating: false, conditions: hot))
+        XCTAssertFalse(EvalGate.mayContinue(manual: false, dictating: false, analysisRunning: true, conditions: conditions(idle: 3600)))
+        XCTAssertFalse(EvalGate.mayContinue(manual: true, dictating: false, analysisRunning: true, conditions: conditions(idle: 1)))
+        // A manual run on battery carries on.
+        XCTAssertTrue(EvalGate.mayContinue(manual: true, dictating: false, conditions: conditions(idle: 1, power: false)))
+    }
+
     func testActivityStopsAScheduledBatch() {
         XCTAssertTrue(EvalGate.mayContinue(manual: false, dictating: false, conditions: conditions(idle: 1300)))
         XCTAssertFalse(EvalGate.mayContinue(manual: false, dictating: false, conditions: conditions(idle: 2)))
@@ -165,10 +180,41 @@ final class EvalEngineTests: XCTestCase {
         }
     }
 
-    final class FakeControl: EvalModelControl, @unchecked Sendable {
+    /// A pretend Ollama that holds `capacity` models: loads and requests
+    /// evict the oldest. Records every load and unload, and whether the task
+    /// making the call was cancelled.
+    final class FakeControl: EvalModelControl, OllamaLoadedModelsProbe, @unchecked Sendable {
         let calls = Box<[String]>([])
-        func load(_ llm: LLMConfig, model: String) async -> Bool { calls.value.append("load \(model)"); return true }
-        func unload(_ llm: LLMConfig, model: String) async { calls.value.append("unload \(model)") }
+        let cancelledCalls = Box<[String]>([])
+        let resident = Box<[String]>([])
+        let loadedConfigs = Box<[LLMConfig]>([])
+        var capacity = 1
+        /// Called on every probe, to change residency mid-batch.
+        var onProbe: (@Sendable (FakeControl) -> Void)?
+
+        func touch(_ model: String) {
+            var names = resident.value
+            guard !names.contains(model) else { return }
+            names.append(model)
+            while names.count > capacity { names.removeFirst() }
+            resident.value = names
+        }
+        func load(_ llm: LLMConfig, model: String) async -> Bool {
+            calls.value.append("load \(model)")
+            if Task.isCancelled { cancelledCalls.value.append("load \(model)") }
+            loadedConfigs.value.append(llm)
+            touch(model)
+            return true
+        }
+        func unload(_ llm: LLMConfig, model: String) async {
+            calls.value.append("unload \(model)")
+            if Task.isCancelled { cancelledCalls.value.append("unload \(model)") }
+            resident.value.removeAll { $0 == model }
+        }
+        func residency(baseURL: String) async -> OllamaResidency {
+            onProbe?(self)
+            return .loaded(resident.value)
+        }
     }
 
     struct FakeClient: ChatCompletionClient {
@@ -215,10 +261,26 @@ final class EvalEngineTests: XCTestCase {
         return cases
     }
 
+    /// `.loaded(names)` seeds the pretend Ollama (`control`); any other
+    /// residency is a fixed answer.
     func engine(_ config: VoxConfig, residency: OllamaResidency, control: FakeControl = FakeControl(), reply: @escaping @Sendable (ChatCompletionRequest) async throws -> String) -> EvalEngine {
-        EvalEngine(
-            paths: paths, config: config, probe: FakeProbe(answer: residency), control: control,
-            clientFactory: { _ in FakeClient(reply: reply) }
+        let probe: OllamaLoadedModelsProbe
+        if case .loaded(let names) = residency {
+            control.resident.value = names
+            control.capacity = max(1, names.count)
+            probe = control
+        } else {
+            probe = FakeProbe(answer: residency)
+        }
+        return EvalEngine(
+            paths: paths, config: config, probe: probe, control: control,
+            clientFactory: { _ in
+                FakeClient(reply: { request in
+                    // A request loads its model, as Ollama does.
+                    control.touch(request.model)
+                    return try await reply(request)
+                })
+            }
         )
     }
 
@@ -265,7 +327,8 @@ final class EvalEngineTests: XCTestCase {
         XCTAssertEqual(report.ran, 4)
         XCTAssertEqual(report.swaps, 1)
         XCTAssertEqual(control.calls.value, ["load big:8b", "unload big:8b", "load small:1b"])
-        XCTAssertEqual(report.restored, "small:1b")
+        XCTAssertEqual(report.restored, ["small:1b"])
+        XCTAssertEqual(control.loadedConfigs.value.first?.keepAlive, EvalEngine.candidateKeepAlive, "a candidate loads with a short keep_alive")
         let outputs = EvalResultsStore(paths: paths).allOutputs().filter { $0.candidateKey.contains("big:8b") }
         XCTAssertEqual(outputs.filter { $0.cold == true }.count, 1, "the first request after a load is marked cold")
     }
@@ -273,7 +336,8 @@ final class EvalEngineTests: XCTestCase {
     func testOwnerReturningStopsTheBatchAndStillRestores() async throws {
         try seedIdeals(4)
         let control = FakeControl()
-        let budget = Box(3)
+        // One check before the first model, then one per request.
+        let budget = Box(4)
         let report = await engine(
             config(challenger: EvalCandidate(mode: "smooth", model: "big:8b")), residency: .loaded(["small:1b"]),
             control: control, reply: Self.reply
@@ -305,11 +369,126 @@ final class EvalEngineTests: XCTestCase {
     func testAModelLoadedIntoAnEmptyOllamaIsUnloadedAfter() async throws {
         try seedIdeals(1)
         let control = FakeControl()
-        _ = await engine(
+        let config = config(challenger: EvalCandidate(mode: "smooth", model: "big:8b"))
+        let big = try XCTUnwrap(EvalCandidates.resolve(config: config, prompts: [], modesWithIdeals: ["smooth"]).candidates.first { $0.model == "big:8b" })
+        let report = await engine(config, residency: .loaded([]), control: control, reply: Self.reply)
+            .runBatch(trigger: .manual, allowSwaps: false, only: [big.key], shouldContinue: { true })
+        XCTAssertEqual(report.ran, 1)
+        XCTAssertEqual(control.calls.value, ["unload big:8b"], "the challenger goes")
+        XCTAssertEqual(control.resident.value, [])
+    }
+
+    func testAnEmptyOllamaTakesOneModelWithoutSwaps() async throws {
+        try seedIdeals(2)
+        let control = FakeControl()
+        let report = await engine(
             config(challenger: EvalCandidate(mode: "smooth", model: "big:8b")), residency: .loaded([]), control: control,
             reply: Self.reply
         ).runBatch(trigger: .manual, allowSwaps: false, shouldContinue: { true })
-        XCTAssertEqual(control.calls.value, ["unload big:8b"], "the dictation model stays; the challenger goes")
+        XCTAssertEqual(report.ran, 2, "only the first model (the live one) ran")
+        XCTAssertEqual(report.skipped.count, 1)
+        XCTAssertTrue(report.skipped[0].contains("big:8b"))
+        XCTAssertEqual(control.calls.value, [], "the dictation model loaded into the empty Ollama stays")
+        XCTAssertEqual(control.resident.value, ["small:1b"])
+    }
+
+    func testAnEmptyOllamaCountsAgainstTheSwapLimit() async throws {
+        try seedIdeals(1)
+        var config = config()
+        config.evaluation = EvaluationConfig(candidates: [
+            EvalCandidate(mode: "smooth", model: "a:1b"), EvalCandidate(mode: "smooth", model: "b:1b"),
+        ])
+        var engine = engine(config, residency: .loaded([]), reply: Self.reply)
+        engine.maxSwaps = 1
+        let report = await engine.runBatch(trigger: .scheduled, allowSwaps: true, shouldContinue: { true })
+        XCTAssertEqual(report.swaps, 1, "the second model is a swap, the third is over the limit")
+        XCTAssertEqual(report.skipped.count, 1)
+        XCTAssertTrue(report.skipped[0].contains("limit of 1"))
+    }
+
+    func testResidencyIsCheckedAgainBeforeEachModel() async throws {
+        var config = config()
+        var notes = ModeDefinition.smooth
+        notes.name = "notes"
+        notes.model = "mail:3b"
+        config.modes.append(notes)
+        try seedIdeals(1)
+        try seedIdeals(1, mode: "notes")
+        let control = FakeControl()
+        // Both models resident when the batch is planned; then the owner
+        // dictates with another model, which pushes small:1b out.
+        let probes = Box(0)
+        control.onProbe = { ollama in
+            probes.value += 1
+            if probes.value == 3 { ollama.resident.value = ["mail:3b", "dictation:7b"] }
+        }
+        let report = await engine(config, residency: .loaded(["mail:3b", "small:1b"]), control: control, reply: Self.reply)
+            .runBatch(trigger: .manual, allowSwaps: false, shouldContinue: { true })
+        XCTAssertEqual(report.ran, 1, "the second model was skipped, not loaded over the dictation model")
+        XCTAssertTrue(report.skipped.contains { $0.contains("could unload") && $0.contains("dictation:7b") }, "\(report.skipped)")
+        XCTAssertTrue(control.resident.value.contains("dictation:7b"))
+    }
+
+    func testACancelledBatchStillRestoresOutsideTheCancelledTask() async throws {
+        try seedIdeals(3)
+        let control = FakeControl()
+        let started = Box(false)
+        let engine = engine(
+            config(challenger: EvalCandidate(mode: "smooth", model: "big:8b")), residency: .loaded(["small:1b"]),
+            control: control,
+            reply: { request in
+                if request.model == "big:8b" {
+                    started.value = true
+                    try await Task.sleep(nanoseconds: 5_000_000_000)
+                }
+                return Self.reply(request)
+            }
+        )
+        let batch = Task { await engine.runBatch(trigger: .scheduled, allowSwaps: true, shouldContinue: { !Task.isCancelled }) }
+        while !started.value { try await Task.sleep(nanoseconds: 5_000_000) }
+        batch.cancel()  // A dictation starts.
+        let report = await batch.value
+        XCTAssertTrue(report.interrupted)
+        XCTAssertEqual(control.calls.value, ["load big:8b", "unload big:8b", "load small:1b"])
+        XCTAssertEqual(control.cancelledCalls.value, [], "cleanup ran in a task the cancellation didn't reach")
+        XCTAssertEqual(control.resident.value, ["small:1b"])
+        let big = EvalResultsStore(paths: paths).allOutputs().filter { $0.candidateKey.contains("big:8b") }
+        XCTAssertEqual(big, [], "the cut-short request isn't filed as a failure")
+        XCTAssertFalse(EvalResultsStore(paths: paths).allOutputs().contains { $0.error != nil })
+    }
+
+    func testAnInterruptedRequestStaysPending() async throws {
+        try seedIdeals(1)
+        let stop = Box(false)
+        let engine = engine(config(), residency: .loaded(["small:1b"]), reply: { _ in
+            stop.value = true  // The owner comes back while the request is out.
+            throw VoxError.llm("cancelled")
+        })
+        let report = await engine.runBatch(trigger: .scheduled, allowSwaps: true, shouldContinue: { !stop.value })
+        XCTAssertTrue(report.interrupted)
+        XCTAssertEqual(report.failed, 0)
+        XCTAssertEqual(EvalResultsStore(paths: paths).allOutputs(), [])
+        let again = await self.engine(config(), residency: .loaded(["small:1b"]), reply: Self.reply)
+            .runBatch(trigger: .manual, allowSwaps: false, shouldContinue: { true })
+        XCTAssertEqual(again.ran, 1, "retried on the next run")
+    }
+
+    func testAnEvictedAppModeModelIsRestoredWithItsOwnSettings() async throws {
+        var config = config(challenger: EvalCandidate(mode: "smooth", model: "big:8b"))
+        // Raw by default; Mail's mode uses mail:3b with its own keep_alive.
+        config.defaultMode = "raw"
+        config.llm.keepAlive = "30m"
+        var mail = ModeDefinition.smooth
+        mail.name = "mailmode"
+        mail.model = "mail:3b"
+        config.modes.append(mail)
+        try seedIdeals(1)
+        let control = FakeControl()
+        let report = await engine(config, residency: .loaded(["mail:3b"]), control: control, reply: Self.reply)
+            .runBatch(trigger: .scheduled, allowSwaps: true, shouldContinue: { true })
+        XCTAssertEqual(report.restored, ["mail:3b"])
+        XCTAssertEqual(control.resident.value, ["mail:3b"])
+        XCTAssertEqual(control.loadedConfigs.value.last?.keepAlive, "30m")
     }
 
     func testOffDeviceAndNonOllamaEndpointsAreSkipped() async throws {
@@ -370,6 +549,107 @@ final class EvalEngineTests: XCTestCase {
         _ = try PrivateDataEraser(paths: paths).erase(.historyCleared)
         XCTAssertEqual(EvalResultsStore(paths: paths).allOutputs(), [])
         XCTAssertEqual(EvalResultsStore(paths: paths).runHistory(), [])
+    }
+
+    func testScoresGoStaleWhenInferenceOrScoringInputsChange() async throws {
+        try seedIdeals(2)
+        var config = config()
+        _ = await engine(config, residency: .loaded(["small:1b"]), reply: Self.reply)
+            .runBatch(trigger: .manual, allowSwaps: false, shouldContinue: { true })
+        func ran(_ config: VoxConfig) async -> Int {
+            await engine(config, residency: .loaded(["small:1b"]), reply: Self.reply)
+                .runBatch(trigger: .manual, allowSwaps: false, shouldContinue: { true }).ran
+        }
+        let unchanged = await ran(config)
+        XCTAssertEqual(unchanged, 0)
+        config.llm.temperature = 0.7
+        let warmer = await ran(config)
+        XCTAssertEqual(warmer, 2, "a temperature change makes every score stale")
+        let index = try XCTUnwrap(config.modes.firstIndex { $0.name == "smooth" })
+        var guarded = config.modes[index].effectiveOutputGuard ?? .default
+        guarded.enabled = !(guarded.enabled ?? true)
+        config.modes[index].outputGuard = guarded
+        let regarded = await ran(config)
+        XCTAssertEqual(regarded, 2, "so does a guard change")
+        config.vocabulary = ["Lightswitch"]
+        let vocab = await ran(config)
+        XCTAssertEqual(vocab, 2, "and the vocabulary it is scored with")
+        // Status agrees with the engine.
+        let current = engine(config, residency: .loaded(["small:1b"]), reply: Self.reply)
+        let cases = GoldStore(paths: paths).cases()
+        let summary = EvalSummaries.summarize(
+            candidates: current.candidates(cases: cases).candidates, cases: cases,
+            outputs: EvalResultsStore(paths: paths).allOutputs(), fingerprint: current.fingerprints()
+        )
+        XCTAssertEqual(summary.first?.scored, 2)
+        config.llm.temperature = 0.1
+        let stale = EvalSummaries.summarize(
+            candidates: self.engine(config, residency: .loaded([]), reply: Self.reply).candidates(cases: cases).candidates,
+            cases: cases, outputs: EvalResultsStore(paths: paths).allOutputs(),
+            fingerprint: self.engine(config, residency: .loaded([]), reply: Self.reply).fingerprints()
+        )
+        XCTAssertEqual(stale.first?.scored, 0, "status doesn't show old settings' scores as current")
+    }
+
+    func testRemovingAnIdealDeletesItsOutputsAndAReAddedOneIsScoredAgain() async throws {
+        let cases = try seedIdeals(2)
+        let batch = engine(config(), residency: .loaded(["small:1b"]), reply: Self.reply)
+        _ = await batch.runBatch(trigger: .manual, allowSwaps: false, shouldContinue: { true })
+        XCTAssertEqual(EvalResultsStore(paths: paths).allOutputs().count, 2)
+        try GoldStore(paths: paths).remove(cases[0].id)
+        XCTAssertEqual(EvalResultsStore(paths: paths).allOutputs().map(\.caseID), [cases[1].id], "its rewrite went with it")
+        // Re-added with different text: revision 1 again, but not "current".
+        var again = cases[0]
+        again.ideal = "Send report 0 to everyone."
+        try GoldStore(paths: paths).save(again, begunAt: EraseGeneration(paths: paths).capture())
+        let rerun = await batch.runBatch(trigger: .manual, allowSwaps: false, shouldContinue: { true })
+        XCTAssertEqual(rerun.ran, 1)
+        try GoldStore(paths: paths).removeAll()
+        XCTAssertEqual(EvalResultsStore(paths: paths).allOutputs(), [])
+    }
+
+    func testDeletingResultsDropsWhatARunningBatchWouldWrite() async throws {
+        try seedIdeals(1)
+        let paths = self.paths!
+        let report = await engine(config(), residency: .loaded(["small:1b"]), reply: { request in
+            // Delete results while the request is out.
+            try EvalResultsStore(paths: paths).removeAll()
+            return Self.reply(request)
+        }).runBatch(trigger: .manual, allowSwaps: false, shouldContinue: { true })
+        XCTAssertEqual(report.ran, 1)
+        XCTAssertEqual(EvalResultsStore(paths: paths).allOutputs(), [])
+        XCTAssertEqual(EvalResultsStore(paths: paths).runHistory(), [], "nor its run entry")
+        // The ideals stay; a new batch files again.
+        XCTAssertEqual(GoldStore(paths: paths).cases().count, 1)
+        let next = await engine(config(), residency: .loaded(["small:1b"]), reply: Self.reply)
+            .runBatch(trigger: .manual, allowSwaps: false, shouldContinue: { true })
+        XCTAssertEqual(next.ran, 1)
+        XCTAssertEqual(EvalResultsStore(paths: paths).allOutputs().count, 1)
+        XCTAssertEqual(EvalResultsStore(paths: paths).runHistory().count, 1)
+    }
+
+    func testAnOllamaCloudCandidateIsSkipped() async throws {
+        try seedIdeals(1)
+        let report = await engine(
+            config(challenger: EvalCandidate(mode: "smooth", model: "gpt-oss:120b-cloud")), residency: .loaded(["small:1b"]),
+            reply: Self.reply
+        ).runBatch(trigger: .scheduled, allowSwaps: true, shouldContinue: { true })
+        XCTAssertEqual(report.ran, 1)
+        XCTAssertTrue(report.skipped.contains { $0.contains("ollama.com") }, "\(report.skipped)")
+    }
+
+    func testDictationMarker() throws {
+        let activity = DictationActivity(paths: paths)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        XCTAssertFalse(activity.isActive())
+        activity.markStarted()
+        XCTAssertTrue(activity.isActive())
+        XCTAssertFalse(activity.isActive(now: Date().addingTimeInterval(DictationActivity.staleAfter + 1)), "stale")
+        activity.markFinished()
+        XCTAssertFalse(activity.isActive())
+        // A crashed app's marker: its pid is gone.
+        activity.markStarted(pid: 999_999)
+        XCTAssertFalse(activity.isActive())
     }
 
     func testOutputsFileIsPrivate() async throws {

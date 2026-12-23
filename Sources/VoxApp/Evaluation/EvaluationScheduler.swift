@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import IOKit.ps
+import VoxCore
 import VoxKit
 
 /// Runs the evaluation engine in deep idle (`EvalGate`): the screen locked
@@ -42,10 +43,15 @@ final class EvaluationScheduler: ObservableObject {
         self.isDictating = isDictating
     }
 
+    /// A batch is running: Insights analysis waits for it.
+    var isRunning: Bool { task != nil }
+
+    private var scheduleIsOn: Bool { loadConfig().evaluation?.effectiveSchedule ?? .whileAway == .whileAway }
+
     /// Starts the repeating check, or stops it when the schedule isn't
     /// `while_away`.
     func update() {
-        guard loadConfig().evaluation?.effectiveSchedule ?? .whileAway == .whileAway else {
+        guard scheduleIsOn else {
             stop()
             state = .waiting([.scheduleOff])
             return
@@ -74,12 +80,15 @@ final class EvaluationScheduler: ObservableObject {
 
     func dictationWillStart() {
         dictating = true
+        // For `vox eval run` in a terminal, which can't hear this call.
+        DictationActivity(paths: paths).markStarted()
         task?.cancel()
     }
 
     func dictationDidFinish() {
         dictating = false
         lastDictationEnded = Date()
+        DictationActivity(paths: paths).markFinished()
     }
 
     static func conditions() -> EvalConditions {
@@ -91,6 +100,13 @@ final class EvaluationScheduler: ObservableObject {
     @discardableResult
     func tick(systemDefers: Bool = false) async -> Bool {
         guard task == nil else { return false }
+        // The schedule may have changed since this heartbeat was set up
+        // (`vox config set evaluation.schedule off`).
+        guard scheduleIsOn else {
+            stop()
+            state = .waiting([.scheduleOff])
+            return false
+        }
         var reasons = EvalGate.waitReasons(
             manual: false, dictating: dictating || isDictating(), lastDictationEnded: lastDictationEnded,
             now: Date(), conditions: Self.conditions()
@@ -130,7 +146,10 @@ final class EvaluationScheduler: ObservableObject {
     }
 
     private func mayContinue() -> Bool {
-        EvalGate.mayContinue(manual: false, dictating: dictating || isDictating(), conditions: Self.conditions())
+        EvalGate.mayContinue(
+            manual: false, dictating: dictating || isDictating(), analysisRunning: isAnalysisRunning(),
+            conditions: Self.conditions()
+        )
     }
 
     // MARK: The Mac's state

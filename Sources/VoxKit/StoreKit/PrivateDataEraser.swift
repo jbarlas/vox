@@ -25,6 +25,7 @@ public struct EraseIncompleteError: Error, CustomStringConvertible, Equatable {
 /// |---|---|---|
 /// | `.historyCleared` | `vocab/suggestions.json`, `vocab/corrections.jsonl`, `vocab/decisions.jsonl`, `vocab/rule-stats.json`, all of `issues/`, `evals/gold.json`, `evals/gold-log.jsonl`, `evals/outputs.json`, `evals/runs.jsonl` | `vocab/rules.json` (owner decision) |
 /// | `.recordingsDeleted`, `.flaggedClipsDeleted` | `issues/audio/` | |
+/// | `.evalResultsDeleted` | `evals/outputs.json`, `evals/runs.jsonl` | `evals/gold.json`, `evals/prompts.json` |
 ///
 /// `words/` is not a target: `SessionHistory.clear()` deletes the sidecars
 /// itself, inside the history lock, atomically with the history (`WordsStore`).
@@ -63,12 +64,16 @@ public struct PrivateDataEraser: Sendable {
         case recordingsDeleted
         /// Privacy & data's (or `vox issues`') Delete flagged clips.
         case flaggedClipsDeleted
+        /// The Evaluation pane's (or Privacy & data's) Delete results, and
+        /// `vox eval reset`.
+        case evalResultsDeleted
 
         /// The erase generations this trigger bumps.
         public var scopes: Set<EraseScope> {
             switch self {
             case .historyCleared: [.history, .audio]
             case .recordingsDeleted, .flaggedClipsDeleted: [.audio]
+            case .evalResultsDeleted: [.evalResults]
             }
         }
     }
@@ -169,6 +174,11 @@ public struct PrivateDataEraser: Sendable {
             ]
         case .recordingsDeleted, .flaggedClipsDeleted:
             return [Target(kind: .contents(of: files.issuesAudioDirectory), lock: files.issuesLockFile)]
+        case .evalResultsDeleted:
+            return [
+                Target(kind: .file(files.evalOutputsFile), lock: files.evalOutputsLockFile),
+                Target(kind: .file(files.evalRunsLog), lock: files.evalRunsLockFile),
+            ]
         }
     }
 

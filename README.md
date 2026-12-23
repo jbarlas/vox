@@ -679,13 +679,24 @@ similar with no more errors per 10 ideals.
 locked or 20 minutes without input, on power, plus every Insights condition
 (no dictation in the last 2 minutes, no memory pressure, ≥2 GB free, not hot,
 Low Power Mode off). A batch checks before every request and stops the moment
-you come back or start dictating.
+you come back, start dictating, unplug, or Insights starts an analysis pass
+(and Insights waits for a batch to finish).
 
 - A candidate on a model Ollama doesn't have loaded may push your dictation
   model out. So it runs only in deep idle, and at most 2 such models load per
-  batch.
-- Afterwards the engine unloads that model and loads the dictation model back.
+  batch (an empty Ollama takes one model free; a second one counts).
+- Afterwards, even when a dictation cut the batch short, the engine unloads
+  what it loaded and loads back every model that was resident before (your
+  default mode's, or an app mode's), with that mode's keep_alive.
 - `vox eval run` never does that swap; it skips such candidates and says why.
+  It checks again what Ollama holds before each model change, refuses to
+  start during a dictation in the app, and stops if one starts or memory gets
+  tight.
+
+A request cut short by a dictation isn't filed as the model's failure; that
+ideal is tried again next run. A score counts as current only while the
+ideal, the endpoint and generation settings, the glossary, the guard and your
+vocabulary are what it was scored with; change any and it is scored again.
 
 Everything stays on this Mac. A candidate whose endpoint isn't on this Mac (see
 "Which endpoints count as on this Mac") or isn't Ollama is skipped. Outputs

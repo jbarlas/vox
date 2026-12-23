@@ -338,6 +338,9 @@ final class InsightsModel: ObservableObject {
         if analysisWasOn, !settings.analysisEnabled { analysisTask?.cancel() }
         updateQueueSchedule()
         recompute()
+        // A schedule change (from Settings or a CLI edit picked up by a
+        // save) applies now, not at the next launch.
+        if backgroundAnalysisAllowed { evaluation.update() }
     }
 
     // MARK: Data
@@ -1182,6 +1185,9 @@ extension InsightsModel: InsightsAnalysisWork {
     func analysisCandidates() -> [LLMConfig] { loadConfig().insightsAnalysisCandidates }
 
     func runAnalysisBatch(using llm: LLMConfig) async -> AnalysisBatchOutcome {
-        await performAnalysis(ids: nil, limit: Self.batchSize, manual: false, llm: llm)
+        // The two never share Ollama: an evaluation batch finishes first
+        // (the queue treats this as a deferral and tries again).
+        if evaluation.isRunning { return .cancelled }
+        return await performAnalysis(ids: nil, limit: Self.batchSize, manual: false, llm: llm)
     }
 }

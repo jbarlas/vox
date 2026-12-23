@@ -18,10 +18,15 @@ public struct EvalOutput: Codable, Sendable, Equatable, Identifiable {
     public var ranAt: Date
     /// The first request after the model was loaded.
     public var cold: Bool?
+    /// `EvalFingerprint` of everything the output and its score depend on
+    /// beyond the candidate key (the ideal's text and transcript, the
+    /// endpoint and generation settings, the glossary, the guard). A change
+    /// to any of them makes the output stale. `nil` (older files) is stale.
+    public var inputsHash: String?
 
     public init(
         candidateKey: String, caseID: UUID, caseRevision: Int, output: String?, error: String?, latencyMs: Int,
-        score: EvalScore?, ranAt: Date, cold: Bool? = nil
+        score: EvalScore?, ranAt: Date, cold: Bool? = nil, inputsHash: String? = nil
     ) {
         self.id = Self.id(candidateKey: candidateKey, caseID: caseID)
         self.candidateKey = candidateKey
@@ -33,13 +38,14 @@ public struct EvalOutput: Codable, Sendable, Equatable, Identifiable {
         self.score = score
         self.ranAt = ranAt
         self.cold = cold
+        self.inputsHash = inputsHash
     }
 
     public static func id(candidateKey: String, caseID: UUID) -> String { "\(candidateKey)#\(caseID.uuidString)" }
 
     // An acronym doesn't survive VoxJSON's snake_case round trip on its own.
     enum CodingKeys: String, CodingKey {
-        case id, candidateKey, caseRevision, output, error, latencyMs, score, ranAt, cold
+        case id, candidateKey, caseRevision, output, error, latencyMs, score, ranAt, cold, inputsHash
         case caseID = "caseId"
     }
 }
@@ -85,14 +91,21 @@ public struct EvalResultsStore: Sendable {
     public let paths: VoxPaths
     public init(paths: VoxPaths) { self.paths = paths }
 
+    /// Both are dropped by Clear history and by their own Delete
+    /// (`.evalResults`), so a batch that began before either can't write
+    /// them back.
+    static let eraseScopes: Set<EraseScope> = [.history, .evalResults]
+
     var outputs: VersionedStore<EvalOutput> {
         let files = paths.privateData
-        return VersionedStore(file: files.evalOutputsFile, lockFile: files.evalOutputsLockFile, version: 1, paths: paths)
+        return VersionedStore(
+            file: files.evalOutputsFile, lockFile: files.evalOutputsLockFile, version: 1, paths: paths, eraseScopes: Self.eraseScopes
+        )
     }
 
     var runs: JSONLLog<EvalRunRecord> {
         let files = paths.privateData
-        return JSONLLog(file: files.evalRunsLog, lockFile: files.evalRunsLockFile, paths: paths, eraseScopes: [])
+        return JSONLLog(file: files.evalRunsLog, lockFile: files.evalRunsLockFile, paths: paths, eraseScopes: Self.eraseScopes)
     }
 
     public func allOutputs() -> [EvalOutput] { outputs.entries() }
@@ -110,14 +123,27 @@ public struct EvalResultsStore: Sendable {
         return outcome.didWrite
     }
 
-    public func appendRun(_ record: EvalRunRecord) {
-        _ = try? runs.append(record, begunAt: EraseStamp())
+    /// Logs a finished candidate run. `begunAt` is the batch's stamp: a run
+    /// whose outputs an erase dropped isn't logged either.
+    public func appendRun(_ record: EvalRunRecord, begunAt: EraseStamp) {
+        _ = try? runs.append(record, begunAt: begunAt)
     }
 
-    /// Privacy & data and `vox eval reset`: every cached output and the run log.
+    /// Drops the cached outputs for `caseIDs` (the ideals were removed), or
+    /// every output when `nil` (they all were). The run log keeps only
+    /// aggregates, so it stays.
+    public func removeOutputs(forCases caseIDs: Set<UUID>?) {
+        guard FileManager.default.fileExists(atPath: paths.privateData.evalOutputsFile.path) else { return }
+        _ = try? outputs.update(begunAt: EraseGeneration(paths: paths).capture()) { entries in
+            if let caseIDs { entries.removeAll { caseIDs.contains($0.caseID) } } else { entries.removeAll() }
+        }
+    }
+
+    /// Privacy & data, the Evaluation pane and `vox eval reset`: every
+    /// cached output and the run log. An erase (`.evalResultsDeleted`), so a
+    /// batch still running drops what it would have written.
     public func removeAll() throws {
-        try outputs.update(begunAt: EraseGeneration(paths: paths).capture()) { $0.removeAll() }
-        _ = try? runs.rotate(keepingNewest: 0)
+        try PrivateDataEraser(paths: paths).erase(.evalResultsDeleted)
     }
 }
 
@@ -151,19 +177,23 @@ public struct EvalSummary: Sendable, Equatable {
 }
 
 public enum EvalSummaries {
-    /// Whether `output` is current for `goldCase`.
-    public static func isCurrent(_ output: EvalOutput?, for goldCase: GoldCase) -> Bool {
+    /// Whether `output` is current for `goldCase`: scored on its revision,
+    /// with the same inputs (`fingerprint`, from `EvalEngine.fingerprints`).
+    public static func isCurrent(_ output: EvalOutput?, for goldCase: GoldCase, fingerprint: String) -> Bool {
         guard let output else { return false }
-        return output.caseRevision == goldCase.revision
+        return output.caseRevision == goldCase.revision && output.inputsHash == fingerprint
     }
 
-    public static func summarize(candidates: [ResolvedCandidate], cases: [GoldCase], outputs: [EvalOutput]) -> [EvalSummary] {
+    public static func summarize(
+        candidates: [ResolvedCandidate], cases: [GoldCase], outputs: [EvalOutput],
+        fingerprint: (ResolvedCandidate, GoldCase) -> String
+    ) -> [EvalSummary] {
         let byID = Dictionary(outputs.map { ($0.id, $0) }, uniquingKeysWith: { a, b in a.ranAt > b.ranAt ? a : b })
         return candidates.map { candidate in
             let modeCases = cases.filter { $0.mode == candidate.mode.name }
             let current = modeCases.compactMap { goldCase -> (GoldCase, EvalOutput)? in
                 let output = byID[EvalOutput.id(candidateKey: candidate.key, caseID: goldCase.id)]
-                return isCurrent(output, for: goldCase) ? (goldCase, output!) : nil
+                return isCurrent(output, for: goldCase, fingerprint: fingerprint(candidate, goldCase)) ? (goldCase, output!) : nil
             }
             let scores = current.compactMap(\.1.score)
             let latencies = current.filter { $0.1.error == nil && $0.1.cold != true }.map(\.1.latencyMs)

@@ -9,22 +9,29 @@ public enum EraseScope: String, Sendable, CaseIterable {
     case history
     /// Flagged issue audio copied from kept recordings. `VOX_HOME/erase.audio`.
     case audio
+    /// The evaluation engine's cached outputs and run log, deleted on their
+    /// own (Delete results, `vox eval reset`), so a batch still running
+    /// can't write them back. `VOX_HOME/erase.evalResults`.
+    case evalResults
 }
 
 /// The erase generations captured when a piece of work began.
 public struct EraseStamp: Sendable, Equatable, Hashable {
     public var history: Int
     public var audio: Int
+    public var evalResults: Int
 
-    public init(history: Int = 0, audio: Int = 0) {
+    public init(history: Int = 0, audio: Int = 0, evalResults: Int = 0) {
         self.history = history
         self.audio = audio
+        self.evalResults = evalResults
     }
 
     public subscript(scope: EraseScope) -> Int {
         switch scope {
         case .history: history
         case .audio: audio
+        case .evalResults: evalResults
         }
     }
 }
@@ -73,7 +80,7 @@ public struct EraseGeneration: Sendable {
 
     /// Every scope's generation, to capture when work begins.
     public func capture() -> EraseStamp {
-        EraseStamp(history: current(.history), audio: current(.audio))
+        EraseStamp(history: current(.history), audio: current(.audio), evalResults: current(.evalResults))
     }
 
     /// Whether a write that began at `stamp`, and depends on `scopes`, may
