@@ -27,6 +27,8 @@ public struct DestructiveConfirmation: Equatable, Sendable {
         "issues": "flagged issues with their audio",
         "gold.json": "ideal outputs saved for evaluation",
         "gold-log.jsonl": "ideal outputs saved for evaluation",
+        "outputs.json": "evaluation results",
+        "runs.jsonl": "evaluation results",
     ]
 
     /// Clearing session history (Privacy & data › Session history).
@@ -37,7 +39,7 @@ public struct DestructiveConfirmation: Equatable, Sendable {
                 + "\(count(recordings, "kept recording")) and the word timing files that go with them, "
                 + "any history Vox set aside because it couldn't be read, "
                 + "and what Vox learned from them: vocabulary suggestions, corrections, your decisions on suggestions, "
-                + "rule stats, flagged issues with their audio, and ideal outputs saved for evaluation. "
+                + "rule stats, flagged issues with their audio, ideal outputs saved for evaluation, and evaluation results. "
                 + "Your vocabulary rules are kept, and so are your Insights stats. "
                 + "This can't be undone.",
             confirmTitle: "Clear History"
@@ -118,8 +120,18 @@ public struct DestructiveConfirmation: Equatable, Sendable {
     public static func deleteIdeals(count n: Int?) -> DestructiveConfirmation {
         DestructiveConfirmation(
             title: n.map { "Delete \(count($0, "ideal output"))?" } ?? "Delete all ideal outputs?",
-            message: "This deletes the ideal outputs you saved for evaluation, with the transcripts copied into them. "
-                + "Session history is kept. This can't be undone.",
+            message: "This deletes the ideal outputs you saved for evaluation, with the transcripts copied into them, "
+                + "and the models' outputs scored against them. Session history is kept. This can't be undone.",
+            confirmTitle: "Delete"
+        )
+    }
+
+    /// Deleting every evaluation result (Evaluation, `vox eval reset`).
+    public static func deleteEvalResults(count n: Int) -> DestructiveConfirmation {
+        DestructiveConfirmation(
+            title: "Delete \(count(n, "evaluation result"))?",
+            message: "This deletes every scored output and the run history. Ideal outputs and prompt versions are kept, "
+                + "and the next run scores them again. This can't be undone.",
             confirmTitle: "Delete"
         )
     }

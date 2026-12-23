@@ -61,13 +61,16 @@ public struct ModeRunner: Sendable {
     /// With `applyOutputGuard` (the default), an LLM output outside the
     /// mode's `ModeOutputGuard` throws `LLMFailureMessage.rejectedOutput`, so
     /// the caller delivers the cleanup fallback (`fallback(for:)`) instead. `vox modes eval`
-    /// turns it off to see and score every output.
+    /// turns it off to see and score every output. `reassertKeepAlive: false`
+    /// skips the keep_alive re-assert after the request (the engine's own
+    /// model lifecycle decides what stays loaded).
     public func run(
         transcript: String,
         mode: ModeDefinition,
         vocabulary: [VocabularyEntry] = [],
         seededToRemote: Bool = false,
         applyOutputGuard: Bool = true,
+        reassertKeepAlive: Bool = true,
         onRequest: (@Sendable (String) -> Void)? = nil
     ) async throws -> ModeResult {
         try mode.validate()
@@ -126,7 +129,9 @@ public struct ModeRunner: Sendable {
             let completion = Self.stripArtifacts(try await client.complete(request))
             // Ollama's /v1 endpoint ignores keep_alive and resets the model's
             // expiry to the server default on every request; re-assert it.
-            if effective.keepAlive != nil, effective.isLoopbackEndpoint {
+            // The evaluation engine turns this off: a re-assert landing after
+            // it unloads a candidate would load the candidate again.
+            if reassertKeepAlive, effective.keepAlive != nil, effective.isLoopbackEndpoint {
                 Task.detached(priority: .utility) { await OllamaControl.preload(config: effective) }
             }
             // A whitespace-only reply would otherwise "succeed" and replace

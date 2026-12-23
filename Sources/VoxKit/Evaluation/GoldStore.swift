@@ -216,6 +216,8 @@ public struct GoldStore: Sendable {
         }
         guard let removed = outcome.value ?? nil else { return false }
         _ = try? log.append(GoldEvent(at: now, action: .removed, caseID: id, revision: removed.revision, mode: removed.mode), begunAt: stamp)
+        // The models' rewrites of its transcript go with it.
+        EvalResultsStore(paths: paths).removeOutputs(forCases: [id])
         return true
     }
 
@@ -250,6 +252,7 @@ public struct GoldStore: Sendable {
             removed = outcome.value ?? 0
         }
         _ = try? log.rotate(keepingNewest: 0)
+        EvalResultsStore(paths: paths).removeOutputs(forCases: nil)
         return removed
     }
 

@@ -61,6 +61,7 @@ public enum ConfigKeys {
         "llm.disable_thinking",
         "llm.min_transcript_words",
         "llm.on_device_endpoints",
+        "evaluation.schedule",
     ]
 
     public static func get(_ key: String, from config: VoxConfig) throws -> String {
@@ -127,6 +128,7 @@ public enum ConfigKeys {
         case "llm.on_device_endpoints":
             let list = config.llm.onDeviceEndpoints ?? []
             return list.isEmpty ? "none" : list.joined(separator: ", ")
+        case "evaluation.schedule": return config.evaluation?.effectiveSchedule.rawValue ?? EvaluationConfig().effectiveSchedule.rawValue
         default: throw unknownKey(key)
         }
     }
@@ -369,6 +371,17 @@ public enum ConfigKeys {
                 }
                 config.llm.onDeviceEndpoints = entries.isEmpty ? nil : entries
             }
+        case "evaluation.schedule":
+            let spelled = value.replacingOccurrences(of: "-", with: "_")
+            guard let schedule = EvaluationConfig.Schedule(rawValue: spelled) else {
+                throw VoxError.config(
+                    "Invalid evaluation.schedule '\(value)'",
+                    detail: "Use while_away (deep idle on power), manual, or off."
+                )
+            }
+            var evaluation = config.evaluation ?? EvaluationConfig()
+            evaluation.schedule = schedule
+            config.evaluation = evaluation
         default:
             throw unknownKey(key)
         }

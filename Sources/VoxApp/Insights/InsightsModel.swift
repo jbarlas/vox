@@ -170,6 +170,14 @@ final class InsightsModel: ObservableObject {
         return queue
     }()
     private var memoryMonitor: MemoryPressureMonitor?
+    /// The evaluation engine's deep-idle runs (`EvalGate`). It hears about
+    /// dictations here, like the analysis queue, and never shares Ollama
+    /// with an analysis pass.
+    private(set) lazy var evaluation: EvaluationScheduler = {
+        let scheduler = EvaluationScheduler(paths: paths, loadConfig: loadConfig, isDictating: isDictating)
+        scheduler.isAnalysisRunning = { [weak self] in self?.queueState == .running }
+        return scheduler
+    }()
     /// False until `launch(backgroundAnalysis: true)`: renders and the
     /// moments before launch never schedule analysis.
     private var backgroundAnalysisAllowed = false
@@ -240,6 +248,8 @@ final class InsightsModel: ObservableObject {
                 self.lastCompaction = Date()
                 self.refresh()
                 self.backgroundAnalysisAllowed = backgroundAnalysis
+                // Renders never schedule an evaluation either.
+                if backgroundAnalysis { self.evaluation.update() }
                 // A minute to settle after launch, like the old idle timer.
                 self.updateQueueSchedule(firstCheckAfter: 60)
             }
@@ -279,6 +289,7 @@ final class InsightsModel: ObservableObject {
 
     /// A hotkey press or popover start: stop any analysis immediately.
     func dictationWillStart() {
+        evaluation.dictationWillStart()
         queue.dictationWillStart()
         analysisTask?.cancel()
         // The dictation gets the GPU to itself: a re-transcription stops at
@@ -290,6 +301,7 @@ final class InsightsModel: ObservableObject {
         compactIfDue()
         refresh()
         queue.dictationDidFinish()
+        evaluation.dictationDidFinish()
     }
 
     /// Enforces retention while the app stays running (it can run for weeks).
@@ -326,6 +338,9 @@ final class InsightsModel: ObservableObject {
         if analysisWasOn, !settings.analysisEnabled { analysisTask?.cancel() }
         updateQueueSchedule()
         recompute()
+        // A schedule change (from Settings or a CLI edit picked up by a
+        // save) applies now, not at the next launch.
+        if backgroundAnalysisAllowed { evaluation.update() }
     }
 
     // MARK: Data
@@ -1170,6 +1185,9 @@ extension InsightsModel: InsightsAnalysisWork {
     func analysisCandidates() -> [LLMConfig] { loadConfig().insightsAnalysisCandidates }
 
     func runAnalysisBatch(using llm: LLMConfig) async -> AnalysisBatchOutcome {
-        await performAnalysis(ids: nil, limit: Self.batchSize, manual: false, llm: llm)
+        // The two never share Ollama: an evaluation batch finishes first
+        // (the queue treats this as a deferral and tries again).
+        if evaluation.isRunning { return .cancelled }
+        return await performAnalysis(ids: nil, limit: Self.batchSize, manual: false, llm: llm)
     }
 }
