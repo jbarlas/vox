@@ -29,12 +29,14 @@ public enum RecheckPolicy {
     public struct Conditions: Sendable, Equatable {
         /// Another process (or this one) holds `VOX_HOME/dictation.active`.
         public var dictationActive: Bool
-        /// Seconds since the last user input.
+        /// Seconds since the last user input. NaN fails closed.
         public var idleSeconds: Double
         public var power: Power
         public var lowPowerMode: Bool
         public var thermal: ThermalState
-        /// Jobs of this kind already run today.
+        /// Jobs of this kind started today, **not** counting the one being
+        /// checked. Between a job's variants, pass the count from before the
+        /// job began, so a job never blocks itself at its last slot.
         public var usedToday: Int
 
         public init(
@@ -83,7 +85,7 @@ public enum RecheckPolicy {
         if conditions.dictationActive { return .hold(.dictationActive) }
         guard kind != .userDiagnosis else { return .run }
         if let budget = dailyBudget(for: kind), conditions.usedToday >= budget { return .hold(.dailyBudgetSpent) }
-        if conditions.idleSeconds < minimumIdleSeconds { return .hold(.userActive) }
+        if !(conditions.idleSeconds >= minimumIdleSeconds) { return .hold(.userActive) }
         if case .battery(let level) = conditions.power {
             // An unknown charge on battery fails closed.
             guard let level, level >= minimumBatteryLevel else { return .hold(.lowBattery) }

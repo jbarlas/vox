@@ -45,4 +45,21 @@ final class CommonSpeechTests: XCTestCase {
         XCTAssertNotNil(ReferenceWordFrequencies.shares["republicanism"])
         XCTAssertFalse(CommonSpeech.isOrdinary("republicanism"))
     }
+
+    // MARK: PR #65 review fixes
+
+    func testCurlyApostropheContractionsAreOrdinary() {
+        for word in ["isn\u{2019}t", "couldn\u{2019}t", "we\u{2019}re", "it\u{2019}s", "isn't", "couldn't"] {
+            XCTAssertTrue(CommonSpeech.isOrdinary(word), word)
+        }
+        XCTAssertFalse(CommonSpeech.isOrdinary("Zefferin\u{2019}s"))
+    }
+
+    func testHyphenatedCommonPhrasesAreOrdinary() {
+        for phrase in ["light-switch", "follow-up", "check-in", "re-run", "e-mail", "tide-water today"] {
+            XCTAssertTrue(CommonSpeech.isOrdinary(phrase), phrase)
+        }
+        XCTAssertFalse(CommonSpeech.isOrdinary("Zefferin-light"))
+        XCTAssertFalse(CommonSpeech.isOrdinary("light-Zefferin"))
+    }
 }

@@ -91,4 +91,10 @@ final class RecheckPolicyTests: XCTestCase {
         XCTAssertEqual(P.dailyBudget(for: .autoDiagnosis), 10)
         XCTAssertNil(P.dailyBudget(for: .userDiagnosis))
     }
+
+    func testNaNIdleTimeFailsClosed() {
+        XCTAssertEqual(P.decide(.recheck, P.Conditions(idleSeconds: .nan)), .hold(.userActive))
+        XCTAssertEqual(P.decide(.recheck, P.Conditions(power: .battery(level: .nan))), .hold(.lowBattery))
+        XCTAssertEqual(P.decide(.userDiagnosis, P.Conditions(idleSeconds: .nan)), .run)
+    }
 }

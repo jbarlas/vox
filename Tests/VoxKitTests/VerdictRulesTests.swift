@@ -86,4 +86,28 @@ final class VerdictRulesTests: XCTestCase {
             "smooth", "smooth_suspect", "prompt_hurt", "vocab_would_fix", "speech_model", "hard_audio", "unclear",
         ])
     }
+
+    // MARK: PR #65 review fixes
+
+    /// When R already matched G and Smooth didn't break it, another model
+    /// doing worse is not a finding.
+    func testRulesTwoToFiveNeedARawError() {
+        let promptLike = V.decide(.init(raw: 0, output: 0.05, v1: 0, v2: 0.2, v3: 0.05))
+        XCTAssertEqual(promptLike.verdict, .unclear)
+        XCTAssertTrue(promptLike.evidence.hasPrefix(V.rawMatchedEvidence))
+        XCTAssertEqual(verdict(.init(raw: 0, output: 0, v1: 0, v2: 0.04, v3: 0.3)), .unclear)
+        XCTAssertEqual(verdict(.init(raw: 0.05, output: 0.05, v1: 0.3, v2: 0.5, v3: 0.5, v4: 0.5)), .unclear)
+        // Just above the line, the rules apply again.
+        XCTAssertEqual(verdict(.init(raw: 0.06, output: 0.06, v2: 0.04, v3: 0.3)), .vocabWouldFix)
+        // Rule 1 still comes first.
+        XCTAssertEqual(verdict(.init(raw: 0, output: 0.2, v2: 0.04, v3: 0.3)), .smooth)
+    }
+
+    func testEmptyOrMissingGroundTruthTakesTheNoGPath() {
+        let empty = V.decide(groundTruth: "  ", raw: "ship the beta", output: "")
+        XCTAssertEqual(empty, V.Outcome(verdict: .unclear, evidence: "empty ground truth"))
+        XCTAssertEqual(V.decide(groundTruth: "", smoothSuspect: true, raw: "a b c d", output: "").verdict, .smoothSuspect)
+        XCTAssertEqual(V.decide(groundTruth: nil, raw: "x", output: "y").evidence, "no ground truth")
+        XCTAssertEqual(V.decide(groundTruth: nil, smoothSuspect: true, raw: "x", output: "y").verdict, .smoothSuspect)
+    }
 }

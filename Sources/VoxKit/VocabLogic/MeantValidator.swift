@@ -24,10 +24,17 @@ public enum MeantValidator {
 
     public enum Rejection: Error, Sendable, Equatable {
         case empty
-        /// Not in Unicode Normalization Form C (N7). Normalize with
-        /// `precomposedStringWithCanonicalMapping` and validate again.
+        /// Not in Unicode Normalization Form C (N7). Use `canonical(_:)` and
+        /// validate again.
         case notNFC
+        /// Changed by compatibility normalization (NFKC): a fullwidth "Ｚ", a
+        /// mathematical bold "𝐙", a letterlike "ℂ", a ligature "ﬁ" or a
+        /// superscript. Lookalikes of ordinary letters (N7).
+        case compatibilityCharacter
+        /// Over the character limit, or over twice that many Unicode scalars.
         case tooLong(limit: Int)
+        /// More than `maximumMarksPerLetter` combining marks on one letter.
+        case tooManyMarks
         case tooManyWords(limit: Int)
         /// Leading, trailing or doubled spaces.
         case badSpacing
@@ -37,10 +44,15 @@ public enum MeantValidator {
         case formatCharacter
         /// `<`, `>`, a backtick or `$`.
         case markupCharacter(Character)
-        /// Anything outside letters, digits, space, `-`, `'`, `.`, `_`.
+        /// Anything outside letters, digits, space, `-`, `'`, `.`, `_`,
+        /// including spacing modifier letters such as "ʼ" (U+02BC), which
+        /// look like punctuation.
         case disallowedCharacter(Character)
         /// A word with no letter or digit ("-", "...").
         case wordWithoutLetters
+        /// A word starting with `-`, `.` or `_`, or ending with `-` or `_`
+        /// ("Zeph-", "...a"). A trailing "." stays allowed for "Inc." and "St.".
+        case edgePunctuation(word: String)
         /// A word whose letters come from more than one script, like a
         /// Cyrillic "і" inside a Latin "Zephyrіne" (N7).
         case mixedScript(word: String)
@@ -52,11 +64,21 @@ public enum MeantValidator {
     public static let meantCharacterLimit = 40
     public static let heardCharacterLimit = 60
     public static let wordLimit = 4
+    /// Enough for any accented letter NFC can't precompose; it stops a
+    /// short-looking string from carrying hundreds of stacked marks.
+    public static let maximumMarksPerLetter = 2
 
     /// Allowed punctuation. U+2019 is the apostrophe macOS's smart quotes
-    /// type ("Zephyrine’s"); it is treated exactly like `'`.
+    /// type ("Zephyrine’s"); `canonical(_:)` turns it into `'`.
     static let allowedPunctuation: Set<Unicode.Scalar> = ["-", "'", "\u{2019}", ".", "_"]
     static let markup: Set<Unicode.Scalar> = ["<", ">", "`", "$"]
+
+    /// The form a term is stored in: NFC, with the typographic apostrophe
+    /// as `'`, so "Zephyrine’s" and "Zephyrine's" are one key (as
+    /// `WordDiff` keys keep only `'`). Validate the result.
+    public static func canonical(_ text: String) -> String {
+        text.precomposedStringWithCanonicalMapping.replacingOccurrences(of: "\u{2019}", with: "'")
+    }
 
     /// nil when `text` is acceptable as `kind`.
     public static func validate(_ text: String, as kind: ValidatedText) -> Rejection? {
@@ -71,47 +93,58 @@ public enum MeantValidator {
             }
             if markup.contains(scalar) { return .markupCharacter(Character(scalar)) }
         }
+        let limit = kind == .heard ? heardCharacterLimit : meantCharacterLimit
+        // Bounded before any normalization work.
+        guard text.unicodeScalars.count <= 2 * limit else { return .tooLong(limit: limit) }
         // Scalars, not `==`: Swift's String equality is canonical equivalence,
         // so "e\u{301}" == "é" and a plain comparison would accept NFD.
-        guard text.unicodeScalars.elementsEqual(text.precomposedStringWithCanonicalMapping.unicodeScalars) else {
-            return .notNFC
-        }
-
-        let limit = kind == .heard ? heardCharacterLimit : meantCharacterLimit
+        guard sameScalars(text, text.precomposedStringWithCanonicalMapping) else { return .notNFC }
+        guard sameScalars(text, text.precomposedStringWithCompatibilityMapping) else { return .compatibilityCharacter }
         guard text.count <= limit else { return .tooLong(limit: limit) }
 
         let words = text.split(separator: " ", omittingEmptySubsequences: false)
         guard !words.contains(where: \.isEmpty) else { return .badSpacing }
         guard words.count <= wordLimit else { return .tooManyWords(limit: wordLimit) }
 
+        // Checked before the per-word rules, so "-rf" is named as a flag.
+        if case .meant(.replace) = kind, text.hasPrefix("-") || text.contains(" -") {
+            return .flagLike
+        }
+
         for word in words {
             var hasLetterOrDigit = false
-            var previousWasLetter = false
+            var marksOnLetter: Int?  // nil when the previous scalar wasn't a letter or mark on one.
             for scalar in word.unicodeScalars {
                 let category = scalar.properties.generalCategory
-                if isLetter(category) || category == .decimalNumber {
+                if (0x2B0...0x2FF).contains(scalar.value) {
+                    return .disallowedCharacter(Character(scalar))
+                } else if isLetter(category) || category == .decimalNumber {
                     hasLetterOrDigit = true
-                    previousWasLetter = isLetter(category)
-                } else if isCombiningMark(category), previousWasLetter {
-                    continue  // A vowel sign or accent on a letter (NFC can't always compose it).
+                    marksOnLetter = isLetter(category) ? 0 : nil
+                } else if isCombiningMark(category), let marks = marksOnLetter {
+                    // A vowel sign or accent on a letter (NFC can't always compose it).
+                    guard marks < maximumMarksPerLetter else { return .tooManyMarks }
+                    marksOnLetter = marks + 1
                 } else if allowedPunctuation.contains(scalar) {
-                    previousWasLetter = false
+                    marksOnLetter = nil
                 } else {
                     return .disallowedCharacter(Character(scalar))
                 }
             }
             guard hasLetterOrDigit else { return .wordWithoutLetters }
+            if let first = word.first, "-._".contains(first) { return .edgePunctuation(word: String(word)) }
+            if let last = word.last, "-_".contains(last) { return .edgePunctuation(word: String(word)) }
             guard UnicodeScript.isSingleScript(String(word)) else { return .mixedScript(word: String(word)) }
-        }
-
-        if case .meant(.replace) = kind, text.hasPrefix("-") || text.contains(" -") {
-            return .flagLike
         }
         return nil
     }
 
     public static func isValid(_ text: String, as kind: ValidatedText) -> Bool {
         validate(text, as: kind) == nil
+    }
+
+    private static func sameScalars(_ lhs: String, _ rhs: String) -> Bool {
+        lhs.unicodeScalars.elementsEqual(rhs.unicodeScalars)
     }
 
     private static func isLetter(_ category: Unicode.GeneralCategory) -> Bool {
@@ -131,6 +164,12 @@ public enum MeantValidator {
 /// block. Only the distinction matters: digits, punctuation and combining
 /// marks are Common or Inherited and never conflict, and Han may mix with
 /// kana (Japanese) or Hangul (Korean), as UTS #39 allows.
+///
+/// Known limit: letters from blocks this table doesn't name all map to
+/// `.other`, so two different unnamed scripts in one word read as a single
+/// script. `.other` mixed with any named script is still rejected, and the
+/// NFKC check in `MeantValidator` already removes the lookalike blocks
+/// (mathematical alphanumerics, letterlike symbols, fullwidth forms).
 enum UnicodeScript: Hashable {
     case latin, greek, cyrillic, armenian, hebrew, arabic, devanagari, bengali, thai, georgian
     case hangul, hiragana, katakana, han

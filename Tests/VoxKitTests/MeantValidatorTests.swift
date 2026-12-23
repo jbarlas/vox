@@ -119,14 +119,14 @@ final class MeantValidatorTests: XCTestCase {
     // MARK: N8
 
     func testReplaceRefusesFlagLikeMeant() {
-        for text in ["-rf", "rm -rf", "git push -f", "-", "--force"] where MeantValidator.validate(text, as: hint) == nil {
+        for text in ["-rf", "rm -rf", "git push -f", "-", "--force"] {
             XCTAssertEqual(MeantValidator.validate(text, as: replace), .flagLike, text)
         }
         XCTAssertEqual(MeantValidator.validate("rm -rf", as: replace), .flagLike)
         XCTAssertEqual(MeantValidator.validate("-v", as: replace), .flagLike)
-        // Hint and heard are not pasted, so a flag shape is fine there.
-        XCTAssertNil(MeantValidator.validate("rm -rf", as: hint))
-        XCTAssertNil(MeantValidator.validate("-v", as: .heard))
+        // Hint and heard are not pasted; a leading hyphen is still junk there.
+        XCTAssertEqual(MeantValidator.validate("rm -rf", as: hint), .edgePunctuation(word: "-rf"))
+        XCTAssertEqual(MeantValidator.validate("-v", as: .heard), .edgePunctuation(word: "-v"))
         // A hyphen inside a word is not a flag.
         XCTAssertNil(MeantValidator.validate("x86-64 build", as: replace))
         XCTAssertNil(MeantValidator.validate("re-run", as: replace))
@@ -136,5 +136,53 @@ final class MeantValidatorTests: XCTestCase {
         // The review's example: the lone "." already fails, and "rm -rf" alone fails Replace.
         XCTAssertNotNil(MeantValidator.validate("rm -rf .", as: replace))
         XCTAssertFalse(MeantValidator.isValid("rm -rf .", as: replace))
+    }
+
+    // MARK: PR #65 review fixes
+
+    func testCombiningMarksAreBounded() {
+        let stacked = "Zeph" + String(repeating: "\u{301}", count: 200)
+        XCTAssertEqual(MeantValidator.validate(stacked, as: replace), .tooLong(limit: 40))
+        // Within the scalar cap, still at most two marks per letter.
+        // "x" has no precomposed accented forms, so the marks stay separate in NFC.
+        XCTAssertEqual(MeantValidator.validate("Zex\u{301}\u{300}\u{302}ph", as: hint), .tooManyMarks)
+        XCTAssertNil(MeantValidator.validate("Zex\u{323}\u{301}ph", as: hint), "two marks on one letter are fine")
+        XCTAssertNil(MeantValidator.validate("हिन्दी", as: hint), "Devanagari vowel signs and virama")
+        // The scalar cap is twice the character limit.
+        XCTAssertNil(MeantValidator.validate(String(repeating: "a", count: 40), as: hint))
+        XCTAssertEqual(MeantValidator.validate(String(repeating: "b", count: 121), as: .heard), .tooLong(limit: 60))
+    }
+
+    func testCompatibilityLookalikesAreRejected() {
+        for text in ["𝐙𝐞𝐩𝐡𝐲𝐫𝐢𝐧𝐞", "Ｚephyrine", "ℂℍ", "ﬁle", "x²", "Ⅻ"] {
+            XCTAssertEqual(MeantValidator.validate(text, as: replace), .compatibilityCharacter, text)
+            XCTAssertEqual(MeantValidator.validate(text, as: hint), .compatibilityCharacter, text)
+        }
+        XCTAssertNil(MeantValidator.validate("東京タワー", as: replace), "kana and Han are NFKC-stable")
+    }
+
+    func testModifierLetterApostropheIsRejected() {
+        XCTAssertEqual(MeantValidator.validate("\u{2BC}", as: hint), .disallowedCharacter("\u{2BC}"))
+        XCTAssertEqual(MeantValidator.validate("Zeph\u{2BC}rine", as: hint), .disallowedCharacter("\u{2BC}"))
+        XCTAssertEqual(MeantValidator.validate("ok\u{2C8}", as: .heard), .disallowedCharacter("\u{2C8}"))
+    }
+
+    func testEdgePunctuation() {
+        XCTAssertEqual(MeantValidator.validate("Zeph-", as: hint), .edgePunctuation(word: "Zeph-"))
+        XCTAssertEqual(MeantValidator.validate("...a", as: hint), .edgePunctuation(word: "...a"))
+        XCTAssertEqual(MeantValidator.validate("_private", as: hint), .edgePunctuation(word: "_private"))
+        XCTAssertEqual(MeantValidator.validate("snake_", as: hint), .edgePunctuation(word: "snake_"))
+        XCTAssertNil(MeantValidator.validate("Acme Inc.", as: replace), "a trailing period is an abbreviation")
+        XCTAssertNil(MeantValidator.validate("'90s", as: hint), "a leading apostrophe is fine")
+    }
+
+    func testCanonicalForm() {
+        XCTAssertEqual(MeantValidator.canonical("Zephyrine\u{2019}s"), "Zephyrine's")
+        XCTAssertEqual(
+            Array(MeantValidator.canonical("Cafe\u{301}").unicodeScalars), Array("Caf\u{E9}".unicodeScalars))
+        XCTAssertNil(MeantValidator.validate(MeantValidator.canonical("Cafe\u{301}\u{2019}s"), as: replace))
+        XCTAssertEqual(
+            WordDiff.tokens(MeantValidator.canonical("Zephyrine\u{2019}s")).map(\.key),
+            WordDiff.tokens("Zephyrine's").map(\.key))
     }
 }

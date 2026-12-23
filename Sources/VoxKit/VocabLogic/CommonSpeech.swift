@@ -30,12 +30,21 @@ public enum CommonSpeech {
     /// empty phrase is ordinary (nothing to replace), numbers are ordinary,
     /// and an inflection counts when its headword does ("switches",
     /// "don't"), since the table lists headwords only.
+    ///
+    /// A curly apostrophe reads as a straight one ("isn’t"), and a hyphenated
+    /// word is ordinary when it is ordinary joined or when every part is
+    /// ("light-switch", "follow-up"): whisper.cpp writes both forms.
     public static func isOrdinary(_ heard: String) -> Bool {
-        WordDiff.tokens(heard).allSatisfy { isOrdinaryWord($0.key) }
+        let straight = heard.replacingOccurrences(of: "\u{2019}", with: "'")
+        return WordDiff.tokens(straight).allSatisfy { token in
+            if isOrdinaryWord(token.key) { return true }
+            let parts = token.display.split(whereSeparator: { $0 == "-" || $0 == "\u{2010}" || $0 == "\u{2013}" })
+            let keys = parts.compactMap { WordDiff.tokens(String($0)).first?.key }
+            return keys.count > 1 && keys.allSatisfy(isOrdinaryWord)
+        }
     }
 
-    static func isOrdinaryWord(_ key: String) -> Bool {
-        let word = key.replacingOccurrences(of: "\u{2019}", with: "'")
+    static func isOrdinaryWord(_ word: String) -> Bool {
         if word.allSatisfy(\.isNumber) { return true }
         let bare = TermCounter.droppingPossessive(word)
         for candidate in [word, bare] {

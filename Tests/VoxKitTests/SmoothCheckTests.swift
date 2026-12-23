@@ -41,7 +41,7 @@ final class SmoothCheckTests: XCTestCase {
         for cue in ["i mean", "actually", "no wait", "wait", "sorry", "scratch that", "make it", "rather"] {
             XCTAssertTrue(phrases.contains(cue), cue)
         }
-        for cue in ["never mind", "forget it", "hold on", "let me rephrase", "maybe not", "or actually", "oh actually"] {
+        for cue in ["never mind", "forget it", "hold on", "let me rephrase", "maybe not", "or actually", "oh actually", "or rather"] {
             XCTAssertTrue(phrases.contains(cue), cue)
         }
         XCTAssertFalse(phrases.contains("or maybe"), "kept-3: 'or maybe' lists options")
@@ -59,6 +59,7 @@ final class SmoothCheckTests: XCTestCase {
             ("maybe not", "move the piano into the north study, hmm, maybe not, leave it here", "Leave it here."),
             ("or actually", "book the harbour view room upstairs, or actually the garden room", "Book the garden room."),
             ("oh actually", "invite Orla and Bram and Tove, oh actually just Orla", "Invite just Orla."),
+            ("or rather", "the workshop opens on the Tuesday morning, or rather the Wednesday", "The workshop opens the Wednesday."),
         ]
         for item in cases {
             let only = SelfCorrectionCues(phrases: [item.cue], clauseNo: false)
@@ -136,7 +137,7 @@ final class SmoothCheckTests: XCTestCase {
 
     func testCueWithinTwelveWordsAfterTheRunCovers() {
         // Run: "set the oven to two hundred" (6 words, indices 0-5); "sorry" at 5 + 12 = 17.
-        let filler12 = "one two three four five six seven eight nine ten eleven"
+        let filler12 = "one two three four five six seven eight nine ten eleven,"
         let raw = "set the oven to two hundred \(filler12) sorry"
         let output = "\(filler12) sorry"
         let result = SmoothCheck.check(raw: raw, output: output)
@@ -145,7 +146,7 @@ final class SmoothCheckTests: XCTestCase {
     }
 
     func testCueThirteenWordsAfterTheRunDoesNotCover() {
-        let filler12 = "one two three four five six seven eight nine ten eleven twelve"
+        let filler12 = "one two three four five six seven eight nine ten eleven twelve,"
         let raw = "set the oven to two hundred \(filler12) sorry"
         let output = "\(filler12) sorry"
         XCTAssertTrue(SmoothCheck.check(raw: raw, output: output).smoothSuspect)
@@ -200,5 +201,67 @@ final class SmoothCheckTests: XCTestCase {
         let raw = "meet at the old boathouse by the river, no, at the cafe"
         let off = SelfCorrectionCues(phrases: [], clauseNo: false)
         XCTAssertTrue(SmoothCheck.check(raw: raw, output: "Meet at the cafe.", cues: off).smoothSuspect)
+    }
+
+    // MARK: PR #65 review fixes
+
+    /// §5.8's "hmm no": a filler before "no" marks the clause start, with or
+    /// without a comma.
+    func testFillerBeforeNoCovers() {
+        let raw = "put the meeting on the big shared calendar hmm no on my own one"
+        let result = SmoothCheck.check(raw: raw, output: "Put the meeting on my own one.")
+        XCTAssertFalse(result.smoothSuspect, "\(result.deleted)")
+        XCTAssertEqual(result.runs.first?.cue, SelfCorrectionCues.clauseNoLabel)
+        let um = "send the invoice to the old billing address um, no the new one"
+        XCTAssertFalse(SmoothCheck.check(raw: um, output: "Send the invoice to the new one.").smoothSuspect)
+    }
+
+    /// An ordinary use of a cue word inside a dropped clause doesn't excuse it.
+    func testMidClauseCueWordsInsideTheRunDoNotCover() {
+        for raw in [
+            "I'd rather we keep the pricing page for now. Ship the beta Monday.",
+            "we actually need the pricing page for launch. Ship the beta Monday.",
+            "let's wait for legal before we publish the pricing page. Ship the beta Monday.",
+        ] {
+            let result = SmoothCheck.check(raw: raw, output: "Ship the beta Monday.")
+            XCTAssertTrue(result.smoothSuspect, raw)
+        }
+    }
+
+    func testCueWordAfterTheRunMidClauseDoesNotCover() {
+        let raw = "I'm not sure we need the pricing page yet. We would rather ship the beta."
+        XCTAssertTrue(SmoothCheck.check(raw: raw, output: "We would rather ship the beta.").smoothSuspect)
+    }
+
+    func testCueFollowedByACommaCovers() {
+        let raw = "move the standup to the big room upstairs sorry, to the small room"
+        XCTAssertFalse(SmoothCheck.check(raw: raw, output: "Move the standup to the small room.").smoothSuspect)
+    }
+
+    /// "No one", "No problem" and friends start sentences, not corrections.
+    func testSentenceStartNoIdiomsDoNotCover() {
+        let raw = "I'm not sure we need the pricing page yet. If we keep the pricing page, update it. No one reads the FAQ."
+        let output = "If we keep the pricing page, update it. No one reads the FAQ."
+        let result = SmoothCheck.check(raw: raw, output: output)
+        XCTAssertTrue(result.smoothSuspect)
+        XCTAssertEqual(result.deleted, ["I'm not sure we need the pricing page yet."])
+        for idiom in ["No problem", "No matter", "No longer", "No idea", "No way", "No more"] {
+            let text = "the courier left the parcel at the wrong house. \(idiom) at all."
+            XCTAssertTrue(SmoothCheck.check(raw: text, output: "\(idiom) at all.").smoothSuspect, idiom)
+        }
+    }
+
+    func testCorrectionNoShapes() {
+        func isNo(_ text: String, _ index: Int) -> Bool {
+            SelfCorrectionCues.isCorrectionNo(WordDiff.tokens(text), at: index)
+        }
+        XCTAssertTrue(isNo("blue, no, black", 1))
+        XCTAssertTrue(isNo("blue. No. Black", 1))
+        XCTAssertTrue(isNo("blue, no the black", 1))
+        XCTAssertTrue(isNo("blue hmm no black", 2))
+        XCTAssertTrue(isNo("No, one more thing", 0), "its own comma makes it a correction")
+        XCTAssertFalse(isNo("blue. No one", 1))
+        XCTAssertFalse(isNo("blue, no black", 1), "no comma, no filler, no correction word")
+        XCTAssertFalse(isNo("there is no the", 2), "mid-clause")
     }
 }

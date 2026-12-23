@@ -8,9 +8,13 @@ import Foundation
 /// review R2-S3): `SmoothCheckTests` runs the instant check on every case's
 /// input against its ideal output and fails if any correction is reported
 /// as a drop. Every cue is a cost, because an ordinary phrase that happens
-/// to follow a real drop excuses it, so "or maybe" (kept-3 shows it lists
-/// options) and "instead" are left out, and a bare "no" counts only at a
-/// clause boundary.
+/// to sit in or after a real drop excuses it. So:
+/// - a cue counts only at a clause boundary: it starts the text or a
+///   sentence, follows a comma or a filler ("eh never mind"), or is itself
+///   followed by a comma. "I'd rather we keep the page" and "we actually
+///   need it" are ordinary speech, not corrections;
+/// - "or maybe" (kept-3 shows it lists options) and "instead" are left out;
+/// - a bare "no" also needs a correction shape after it (`isCorrectionNo`).
 public struct SelfCorrectionCues: Sendable, Equatable {
     /// §5.8's cues.
     public static let specified: [String] = [
@@ -18,10 +22,12 @@ public struct SelfCorrectionCues: Sendable, Equatable {
     ]
 
     /// Retractions the backtracking suite uses beyond §5.8 (R2-S3). "or
-    /// actually" and "oh actually" are already matched by "actually"; they
-    /// are listed so the label names the whole phrase.
+    /// actually", "oh actually" and "or rather" are listed so they count
+    /// after a comma ("Tuesday, or rather Wednesday"), where the single
+    /// word's own boundary check wouldn't.
     public static let extended: [String] = [
         "never mind", "forget it", "hold on", "let me rephrase", "maybe not", "or actually", "oh actually",
+        "or rather",
     ]
 
     /// The label reported for a clause-initial "no".
@@ -32,17 +38,27 @@ public struct SelfCorrectionCues: Sendable, Equatable {
     /// Matched as whole words, ignoring case and punctuation, as `WordDiff`
     /// compares words.
     public var phrases: [String]
-    /// Whether "no" counts at a clause boundary: after a comma, or starting
-    /// the transcript or a sentence. whisper.cpp sets a spoken correction off
-    /// that way ("twenty minutes, no, half an hour"; "the blue one, no the
-    /// black one"). Mid-clause it never counts: "we need no pricing page" is
-    /// ordinary speech.
+    /// Whether "no" counts at a clause boundary (after a comma, a filler, or
+    /// starting the text or a sentence) when it is shaped like a correction:
+    /// whisper.cpp writes "twenty minutes, no, half an hour", "the blue one,
+    /// no the black one" and "the big calendar hmm no my own one". Mid-clause
+    /// it never counts: "we need no pricing page" is ordinary speech.
     public var clauseNo: Bool
 
     public init(phrases: [String], clauseNo: Bool) {
         self.phrases = phrases
         self.clauseNo = clauseNo
     }
+
+    /// Words that, right after a clause-initial "no", make it the correction
+    /// ("no the black one", "no not coffee", "no forget it").
+    static let correctionFollowers: Set<String> = [
+        "the", "not", "wait", "forget", "actually", "i", "make", "say", "it", "that", "sorry", "scratch",
+    ]
+    /// "No one reads the FAQ" is a sentence, not a correction.
+    static let idiomFollowers: Set<String> = [
+        "one", "problem", "matter", "longer", "idea", "way", "doubt", "thanks", "worries", "need", "more",
+    ]
 
     /// The first cue that starts at a word index in `window` of `tokens`.
     func cue(in tokens: [WordDiff.Token], startingWithin window: ClosedRange<Int>) -> String? {
@@ -54,22 +70,49 @@ public struct SelfCorrectionCues: Sendable, Equatable {
         let keyed = phrases.map { WordDiff.tokens($0).map(\.key) }
         for start in lower...upper {
             for (index, cue) in keyed.enumerated() where !cue.isEmpty && start + cue.count <= keys.count {
-                if Array(keys[start..<(start + cue.count)]) == cue { return phrases[index] }
+                guard Array(keys[start..<(start + cue.count)]) == cue else { continue }
+                if Self.startsClause(tokens, at: start) || Self.endsWithComma(tokens[start + cue.count - 1]) {
+                    return phrases[index]
+                }
             }
-            if clauseNo, keys[start] == "no", Self.startsClause(tokens, at: start) {
+            if clauseNo, Self.isCorrectionNo(tokens, at: start) {
                 return Self.clauseNoLabel
             }
         }
         return nil
     }
 
-    /// Whether the word at `index` starts the text or follows a comma or a
-    /// sentence end (closing quotes and brackets ignored).
+    /// Whether the word at `index` starts the text, follows a comma or a
+    /// sentence end (closing quotes and brackets ignored), or follows a
+    /// filler ("hmm no", "um, no").
     static func startsClause(_ tokens: [WordDiff.Token], at index: Int) -> Bool {
         guard index > 0 else { return true }
-        let previous = tokens[index - 1].display.trimmingCharacters(in: CharacterSet(charactersIn: "\"'\u{201D}\u{2019})]"))
-        guard let last = previous.last else { return false }
-        return [",", ".", "!", "?", "…"].contains(last)
+        let previous = tokens[index - 1]
+        if TextCleanup.fillerWords.contains(previous.key) { return true }
+        guard let last = trimmedClosers(previous.display).last else { return false }
+        return [",", ".", "!", "?", "…", ";", ":"].contains(last)
+    }
+
+    static func endsWithComma(_ token: WordDiff.Token) -> Bool {
+        trimmedClosers(token.display).hasSuffix(",")
+    }
+
+    /// A clause-initial "no" with a correction's shape: "no," or "no." on
+    /// its own, "no" after a filler, or "no" followed by a word that starts
+    /// the replacement. Never "no one", "no problem", "no longer"...
+    static func isCorrectionNo(_ tokens: [WordDiff.Token], at index: Int) -> Bool {
+        guard tokens[index].key == "no", startsClause(tokens, at: index) else { return false }
+        let ownPunctuation = trimmedClosers(tokens[index].display).last.map { [",", ".", "!", ";"].contains($0) } ?? false
+        if ownPunctuation { return true }
+        let next = index + 1 < tokens.count ? tokens[index + 1].key : nil
+        if let next, idiomFollowers.contains(next) { return false }
+        if index > 0, TextCleanup.fillerWords.contains(tokens[index - 1].key) { return true }
+        if let next, correctionFollowers.contains(next) { return true }
+        return false
+    }
+
+    private static func trimmedClosers(_ display: String) -> String {
+        display.trimmingCharacters(in: CharacterSet(charactersIn: "\"'\u{201D}\u{2019})]"))
     }
 }
 
@@ -80,7 +123,10 @@ public struct SelfCorrectionCues: Sendable, Equatable {
 /// (hypothesis) and looks at each run of consecutive deleted words. A run
 /// with 4 or more words that aren't fillers is a Smooth drop unless a
 /// `SelfCorrectionCues` cue starts inside it or within 12 words after it in
-/// R: that marks a correction the speaker made and Smooth resolved. Needs no
+/// R, at a clause boundary: that marks a correction the speaker made and
+/// Smooth resolved. (§5.8 says "followed by"; a cue inside the run is
+/// counted too, because the correction phrase is usually deleted along with
+/// what it retracts: "eh never mind, that's overkill".) Needs no
 /// audio, no ground truth and no model.
 public enum SmoothCheck {
     /// Deleted runs with fewer non-filler words are ignored: tidying ("so

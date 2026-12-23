@@ -58,11 +58,13 @@ public enum VerdictRules {
     static func atLeast(_ lhs: Double, _ rhs: Double) -> Bool { lhs + tolerance >= rhs }
     static func above(_ lhs: Double, _ rhs: Double) -> Bool { lhs > rhs + tolerance }
 
+    public static let rawMatchedEvidence = "Vox's transcript matched what you said"
+
     /// Without G only the instant check can say anything.
-    public static func decide(withoutGroundTruth smoothSuspect: Bool) -> Outcome {
+    public static func decide(withoutGroundTruth smoothSuspect: Bool, reason: String = "no ground truth") -> Outcome {
         smoothSuspect
             ? Outcome(verdict: .smoothSuspect, evidence: "instant check: Smooth deleted words with no self-correction cue")
-            : Outcome(verdict: .unclear, evidence: "no ground truth")
+            : Outcome(verdict: .unclear, evidence: reason)
     }
 
     /// The rules in order; the first that holds wins.
@@ -72,6 +74,13 @@ public enum VerdictRules {
         // 1. smooth
         if atMost(rates.raw, 0.05), atLeast(rates.output, rates.raw + 0.10) {
             return Outcome(verdict: .smooth, evidence: "w(R) \(f(rates.raw)) ≤ 0.05, w(O) \(f(rates.output)) ≥ w(R) + 0.10")
+        }
+        // Rules 2-5 judge the speech models. When R already matched G and
+        // Smooth didn't break it, nothing in this dictation went wrong, and
+        // another model doing worse isn't a finding (a gap in §5.8 as
+        // written, raised in the PR #65 review).
+        guard above(rates.raw, 0.05) else {
+            return Outcome(verdict: .unclear, evidence: "\(rawMatchedEvidence): w(R) \(f(rates.raw)) ≤ 0.05")
         }
         // 2. prompt_hurt
         if let v2 = rates.v2, let v3 = rates.v3, atMost(v3 + 0.10, v2) {
@@ -97,11 +106,17 @@ public enum VerdictRules {
         return Outcome(verdict: .unclear, evidence: "no rule matched")
     }
 
-    /// Convenience: WERs computed with `WordDiff` against `groundTruth`.
+    /// Convenience: WERs computed with `WordDiff` against `groundTruth`. A
+    /// missing G, or one with no words, takes the no-G path with
+    /// `smoothSuspect` rather than scoring against an empty reference.
     public static func decide(
-        groundTruth: String, raw: String, output: String,
+        groundTruth: String?, smoothSuspect: Bool = false, raw: String, output: String,
         v1: String? = nil, v2: String? = nil, v3: String? = nil, v4: String? = nil
     ) -> Outcome {
+        guard let groundTruth else { return decide(withoutGroundTruth: smoothSuspect) }
+        guard !WordDiff.tokens(groundTruth).isEmpty else {
+            return decide(withoutGroundTruth: smoothSuspect, reason: "empty ground truth")
+        }
         func wer(_ text: String?) -> Double? {
             text.map { WordDiff.score(reference: groundTruth, hypothesis: $0).wer }
         }
