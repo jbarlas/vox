@@ -204,7 +204,11 @@ public final class SessionHistory {
                 count + ((try? FileManager.default.removeItem(at: url)) != nil ? 1 : 0)
             }
         }
-        return (try? FileLock.withLock(at: paths.sessionsLockFile, body)) ?? body()
+        let removed = (try? FileLock.withLock(at: paths.sessionsLockFile, body)) ?? body()
+        // Those entries' words sidecars are orphans now: sweep them at once
+        // rather than at the next `vox record` or app sweep.
+        if removed > 0 { sweepOrphanWordsLocked() }
+        return removed
     }
 
     /// `sessions.json` files that couldn't be decoded and were set aside.
@@ -252,8 +256,17 @@ public final class SessionHistory {
     /// being appended can't lose its sidecar. Returns how many went.
     @discardableResult
     public func sweepOrphanWords() -> Int {
+        // Same order as append/clear/update (`lock`, then the file lock), so
+        // a shared instance can't deadlock against them.
+        lock.lock()
+        defer { lock.unlock() }
+        return sweepOrphanWordsLocked()
+    }
+
+    private func sweepOrphanWordsLocked() -> Int {
         let body = { () -> Int in
-            self.words.sweepOrphans(sessions: self.orphanReferenceIfSafe().map { Set($0.keys) })
+            let reference = self.corruptBackups().isEmpty ? self.startDatesLocked() : nil
+            return self.words.sweepOrphans(sessions: reference.map { Set($0.keys) })
         }
         return (try? FileLock.withLock(at: paths.sessionsLockFile, body)) ?? 0
     }
@@ -271,6 +284,11 @@ public final class SessionHistory {
     public func startDatesIfReadable() -> [UUID: Date]? {
         lock.lock()
         defer { lock.unlock() }
+        return startDatesLocked()
+    }
+
+    /// `startDatesIfReadable` for a caller already holding `lock`.
+    private func startDatesLocked() -> [UUID: Date]? {
         guard FileManager.default.fileExists(atPath: paths.sessionsFile.path) else { return [:] }
         guard let data = try? Data(contentsOf: paths.sessionsFile),
             let entries = try? VoxJSON.decoder().decode([SessionEntry].self, from: data)

@@ -55,7 +55,8 @@ public struct WordsSidecar: Codable, Sendable, Equatable {
             let start = Self.centiseconds(word.t0Ms)
             let end = max(start, Self.centiseconds(word.t1Ms))
             cs.append([start - previousEnd, end - start])
-            bytes.append(UInt8((min(max(word.p, 0), 1) * 255).rounded()))
+            // A NaN would trap the conversion: store it as unknown.
+            bytes.append(word.p.isFinite ? UInt8((min(max(word.p, 0), 1) * 255).rounded()) : Self.unknownConfidence)
             previousEnd = end
         }
         self.v = Self.currentVersion
@@ -64,7 +65,9 @@ public struct WordsSidecar: Codable, Sendable, Equatable {
         self.cs = cs
         self.p = Data(bytes).base64EncodedString()
         self.prompt = prompt?.text
-        self.promptTerms = prompt.map(\.offeredTerms)
+        // An `.exact` prompt (a re-check variant) has no term bookkeeping:
+        // nil, not a claim of zero terms.
+        self.promptTerms = prompt.flatMap { $0.offeredTerms > 0 ? $0.offeredTerms : nil }
         self.promptTruncatedAt = prompt.flatMap { $0.isTruncated ? $0.includedTerms.count : nil }
     }
 

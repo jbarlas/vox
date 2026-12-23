@@ -91,6 +91,21 @@ final class TranscriptWordIndexTests: XCTestCase {
         XCTAssertEqual(first?.wordRange, 0..<2)
     }
 
+    func testNamesNextToASlashOrDashStillMatch() {
+        // Review of #67: whisper writes "and/or" and em dashes with no spaces.
+        let slash = LLMGlossary.match("Zephyrine", in: "ask Zefferin/Tom about it")
+        XCTAssertEqual(slash?.wordRange, 1..<2, "the enclosing word")
+        XCTAssertEqual(slash?.distance, 2)
+        XCTAssertEqual(LLMGlossary.match("Zephyrine", in: "ask Zefferin—today")?.wordRange, 1..<2)
+        XCTAssertNil(LLMGlossary.match("Zephyrine", in: "ask Zephyrine/Tom"), "spelled right next to a slash")
+        let seeded = [VocabularyEntry(term: "Zephyrine", source: .corpus, weight: 0.5, score: 1)]
+        XCTAssertEqual(LLMGlossary.terms(for: "ask Zefferin/Tom about it", vocabulary: seeded, includeSeeded: true), ["Zephyrine"])
+        XCTAssertEqual(LLMGlossary.terms(for: "ask Zefferin—today", vocabulary: seeded, includeSeeded: true), ["Zephyrine"])
+        // A join across a slash still maps to both enclosing words.
+        XCTAssertEqual(LLMGlossary.match("Lightswitch", in: "the light/switch thing")?.wordRange, 1..<2)
+        XCTAssertEqual(LLMGlossary.match("Lightswitch", in: "the light switch/dimmer")?.wordRange, 1..<3)
+    }
+
     func testFoldedWordsCanBeReusedAcrossTerms() {
         let folded = LLMGlossary.FoldedWords("ask zefirine about the light switch")
         let terms = ["Zephyrine", "Lightswitch", "Grafana"].map(LLMGlossary.FoldedTerm.init)

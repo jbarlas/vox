@@ -111,6 +111,23 @@ final class WordsSidecarTests: XCTestCase {
         XCTAssertNil(sidecar.prompt)
     }
 
+    func testANaNConfidenceIsStoredAsUnknownInsteadOfTrapping() throws {
+        let sidecar = WordsSidecar(raw: "one two", words: [
+            TimedWord(wordIndex: 0, t0Ms: 0, t1Ms: 100, p: .nan),
+            TimedWord(wordIndex: 1, t0Ms: 100, t1Ms: 200, p: .infinity),
+        ], prompt: nil)
+        XCTAssertEqual(Data(base64Encoded: sidecar.p).map(Array.init), [WordsSidecar.unknownConfidence, WordsSidecar.unknownConfidence])
+        XCTAssertNotNil(sidecar.timedWords(for: "one two")?[0], "the times are still kept")
+    }
+
+    func testAnExactPromptRecordsNoTermCount() {
+        let exact = PromptBuilder.Prompt(text: "Glossary: Zephyrine.", includedTerms: [], offeredTerms: 0)
+        let sidecar = WordsSidecar(raw: raw, words: [], prompt: exact)
+        XCTAssertEqual(sidecar.prompt, "Glossary: Zephyrine.")
+        XCTAssertNil(sidecar.promptTerms, "nil, not a claim of zero terms")
+        XCTAssertNil(sidecar.promptTruncatedAt)
+    }
+
     // MARK: - Store and history lifetime
 
     private func entry(_ text: String = "Ask Zefferin about the light switch.") -> SessionEntry {
@@ -192,6 +209,39 @@ final class WordsSidecarTests: XCTestCase {
         XCTAssertNil(store.read(id: orphan))
         XCTAssertFalse(FileManager.default.fileExists(atPath: temporary.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: unrelated.path), "never deletes what it didn't write")
+    }
+
+    func testOrphanSweepWorksOnASharedInstance() throws {
+        // Same lock order as append (in-process lock, then the file lock):
+        // the instance that appends can also sweep, from several threads.
+        let history = SessionHistory(paths: paths, limit: nil)
+        let store = WordsStore(paths: paths)
+        try store.write(WordsSidecar(raw: raw, words: words, prompt: nil), id: UUID())
+        DispatchQueue.concurrentPerform(iterations: 8) { index in
+            if index % 2 == 0 {
+                try? history.append(self.entry(), words: WordsSidecar(raw: self.raw, words: self.words, prompt: nil))
+            } else {
+                history.sweepOrphanWords()
+            }
+        }
+        let ids = Set(try history.entries().map(\.id))
+        XCTAssertEqual(store.ids(), ids, "every entry kept its sidecar; the orphan went")
+    }
+
+    func testDeletingCorruptBackupsSweepsTheirSidecars() throws {
+        let store = WordsStore(paths: paths)
+        let stranded = UUID()
+        try store.write(WordsSidecar(raw: raw, words: words, prompt: nil), id: stranded)
+        try paths.createSupportDirectories()
+        try Data("not json".utf8).write(to: paths.sessionsFile)
+        let history = SessionHistory(paths: paths, limit: nil)
+        let fresh = entry()
+        try history.append(fresh, words: WordsSidecar(raw: raw, words: words, prompt: nil))  // sets the corrupt file aside
+        XCTAssertEqual(history.corruptBackups().count, 1)
+        XCTAssertEqual(history.sweepOrphanWords(), 0, "not while a backup may own it")
+        XCTAssertEqual(history.deleteCorruptBackups(), 1)
+        XCTAssertNil(store.read(id: stranded), "swept with its backup")
+        XCTAssertNotNil(store.read(id: fresh.id))
     }
 
     func testOrphanSweepDeletesNothingWhenHistoryCantBeTrusted() throws {

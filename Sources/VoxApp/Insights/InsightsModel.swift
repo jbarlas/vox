@@ -116,7 +116,7 @@ final class InsightsModel: ObservableObject {
     private let recordingStore: RecordingStore
     /// Re-transcribes a kept recording: (audio, model, config) → text, off
     /// the main actor. Replaceable so offscreen renders never load a model.
-    var retranscriber: @Sendable (URL, String, VoxConfig, WhisperEngine.CancelToken) async throws -> Retranscriber.Output
+    var retranscriber: @Sendable (URL, String, VoxConfig, Retranscriber.PromptChoice, WhisperEngine.CancelToken) async throws -> Retranscriber.Output
     /// The running re-transcription's own token: cancelling it stops that
     /// run only, even before it has reached whisper.cpp.
     private var retranscribeToken: WhisperEngine.CancelToken?
@@ -167,9 +167,9 @@ final class InsightsModel: ObservableObject {
         // never on main): a model picked here must not stay resident next to
         // the dictation model.
         let retranscriber = Retranscriber(paths: paths, engine: WhisperEngine())
-        self.retranscriber = { url, model, config, token in
+        self.retranscriber = { url, model, config, prompt, token in
             try await retranscriber.transcribe(
-                audioAt: url, model: model, config: config, prompt: .dictation, unloadAfter: true, cancel: token
+                audioAt: url, model: model, config: config, prompt: prompt, unloadAfter: true, cancel: token
             )
         }
         let config = loadConfig()
@@ -788,6 +788,7 @@ final class InsightsModel: ObservableObject {
         retranscriptions[id] = Retranscription(model: model, state: .running)
         let run = retranscriber
         let config = loadConfig()
+        let paths = paths
         let token = WhisperEngine.CancelToken()
         retranscribeToken = token
         Task {
@@ -795,7 +796,12 @@ final class InsightsModel: ObservableObject {
                 // Off the main actor: whisper runs on the engine's queue and
                 // nothing here waits on it from main.
                 let output = try await Task.detached(priority: .userInitiated) {
-                    try await run(url, model, config, token)
+                    // The prompt the dictation actually used, from its words
+                    // sidecar, so the comparison isn't skewed by a corpus
+                    // refresh since; the current config's only without one.
+                    let prompt: Retranscriber.PromptChoice = WordsStore(paths: paths).read(id: id)
+                        .map { $0.prompt.map { .exact($0) } ?? .none } ?? .dictation
+                    return try await run(url, model, config, prompt, token)
                 }.value
                 guard self.retranscriptions[id]?.model == model else { return }
                 self.retranscriptions[id] = Retranscription(

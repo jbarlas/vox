@@ -73,25 +73,37 @@ public enum LLMGlossary {
 
     /// A transcript's words with their match keys computed once, so many
     /// terms can be matched against them without re-folding every word.
+    ///
+    /// Matching runs over *parts*: each `WordDiff` word split on anything
+    /// but letters, digits, `'`, `-` and `.`, so a name next to a slash or a
+    /// dash ("Zefferin/Tom", "Zefferin—today") is still found. A match maps
+    /// back to the enclosing words for `wordRange`.
     public struct FoldedWords: Sendable {
         public let words: [WordDiff.Word]
-        /// Each word as spelled, without surrounding punctuation
-        /// ("Zephyrine," → "Zephyrine"): for the already-spelled-right check.
+        /// Each part as spelled (for the already-spelled-right check).
         let bare: [String]
         /// Letters and digits, lowercased.
         let keys: [String]
+        /// The `words` index each part belongs to.
+        let wordIndex: [Int]
 
         public init(_ words: [WordDiff.Word]) {
             self.words = words
-            self.bare = words.map { word in
-                String(word.display.unicodeScalars
-                    .drop(while: { !CharacterSet.alphanumerics.contains($0) })
-                    .reversed()
-                    .drop(while: { !CharacterSet.alphanumerics.contains($0) })
-                    .reversed()
-                    .map(Character.init))
+            var bare: [String] = []
+            var keys: [String] = []
+            var wordIndex: [Int] = []
+            for (index, word) in words.enumerated() {
+                for part in LLMGlossary.words(word.display) {
+                    let key = LLMGlossary.key(part)
+                    guard !key.isEmpty else { continue }
+                    bare.append(part)
+                    keys.append(key)
+                    wordIndex.append(index)
+                }
             }
-            self.keys = words.map { LLMGlossary.key($0.display) }
+            self.bare = bare
+            self.keys = keys
+            self.wordIndex = wordIndex
         }
 
         public init(_ transcript: String) {
@@ -151,7 +163,7 @@ public enum LLMGlossary {
                 guard abs(joined.count - target.count) <= allowed else { continue }
                 let distance = levenshtein(joined, target)
                 if distance <= allowed, distance < (best?.distance ?? .max) {
-                    best = Match(distance: distance, wordRange: start..<(end + 1))
+                    best = Match(distance: distance, wordRange: folded.wordIndex[start]..<(folded.wordIndex[end] + 1))
                 }
             }
         }
