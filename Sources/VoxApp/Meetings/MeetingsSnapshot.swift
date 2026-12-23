@@ -43,6 +43,22 @@ enum MeetingsSnapshot {
         shoot("detail-minimum", size: VoxWindow.minimumSize)
         shoot("detail-full", size: CGSize(width: VoxWindow.defaultSize.width, height: 1100))
 
+        state.meetings.update(main) {
+            $0.transcript.notes = MeetingNotes(
+                text: """
+                    Summary:
+                    - The north-side flashing is pulling away; it is the source of the leak.
+                    - Speaker 2 will quote the repair, gutters included.
+                    Action items:
+                    - Speaker 2: send the quote (Friday).
+                    - Sam: add the gutters to the quote.
+                    """,
+                mode: MeetingNotesWriter.modeName, llmModel: "phi4-mini", createdAt: Date()
+            )
+        }
+        shoot("notes-full", size: CGSize(width: VoxWindow.defaultSize.width, height: 1300))
+        state.meetings.update(main) { $0.transcript.notes = nil }
+
         state.meetings.showJobForRender(title: "Design review", progress: .transcribing(0.42))
         state.meetings.errorMessage = nil
         shoot("transcribing")

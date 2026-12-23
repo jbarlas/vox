@@ -178,6 +178,13 @@ public struct DestructiveConfirmation: Equatable, Sendable {
             confirmTitle: "Delete Meeting"
         )
     }
+
+    /// Meetings › Meeting notes › Delete.
+    public static let deleteMeetingNotes = DestructiveConfirmation(
+        title: "Delete these meeting notes?",
+        message: "The transcript is kept, and you can write new notes from it. This can't be undone.",
+        confirmTitle: "Delete Notes"
+    )
 }
 
 /// How a destructive CLI command decides to go ahead: `--yes`, or a typed

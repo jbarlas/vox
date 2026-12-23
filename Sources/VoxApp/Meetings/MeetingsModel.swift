@@ -32,6 +32,11 @@ final class MeetingsModel: ObservableObject {
     /// 0...1 while the speaker detection models download.
     @Published private(set) var modelDownload: Double?
 
+    /// The meeting whose notes are being written, and how far along.
+    @Published private(set) var notesJob: (id: UUID, progress: Double)?
+    /// A failed notes run, per meeting, shown in its notes card.
+    @Published var notesErrors: [UUID: String] = [:]
+
     @Published private(set) var playingID: UUID?
     /// Where playback is, in ms, while a meeting plays (or was last left).
     @Published private(set) var playheadMs: Int = 0
@@ -58,6 +63,7 @@ final class MeetingsModel: ObservableObject {
     }
     /// Offscreen renders only: show the macOS 14 state on any macOS.
     @Published var unsupportedForRender: VoxError?
+    private var notesTask: Task<Void, Never>?
     /// Speaker renames waiting to be written (debounced while typing).
     private var pendingSaves: [UUID: Task<Void, Never>] = [:]
 
@@ -77,6 +83,7 @@ final class MeetingsModel: ObservableObject {
     /// Quit: stop a running import and remove its folder now, so no copy
     /// of the recording outlives it; write any pending rename.
     func prepareToQuit() {
+        notesTask?.cancel()
         flushPendingSaves()
         guard let job else { return }
         cancelJob()
@@ -256,6 +263,64 @@ final class MeetingsModel: ObservableObject {
             errorMessage = "Couldn't delete the meeting: \(error.localizedDescription)"
         }
         refresh()
+    }
+
+    // MARK: Meeting notes
+
+    var notesWriter: MeetingNotesWriter { MeetingNotesWriter(config: loadConfig()) }
+
+    /// Summarizes the meeting with the configured local LLM. A failure is
+    /// shown in the notes card; the transcript is never touched.
+    func writeNotes(_ record: MeetingRecord) {
+        guard notesJob == nil else { return }
+        let writer = notesWriter
+        guard writer.isLocal else {
+            notesErrors[record.id] = [writer.notLocalError.message, writer.notLocalError.detail].compactMap { $0 }.joined(separator: ". ")
+            return
+        }
+        notesErrors[record.id] = nil
+        notesJob = (record.id, 0)
+        let id = record.id
+        let transcript = record.transcript
+        notesTask = Task { [weak self] in
+            do {
+                let notes = try await writer.write(transcript) { fraction in
+                    Task { @MainActor in
+                        if self?.notesJob?.id == id { self?.notesJob = (id, fraction) }
+                    }
+                }
+                try Task.checkCancellation()
+                await MainActor.run {
+                    self?.notesJob = nil
+                    self?.notesTask = nil
+                    self?.update(id) { $0.transcript.notes = notes }
+                }
+            } catch {
+                await MainActor.run {
+                    self?.notesJob = nil
+                    self?.notesTask = nil
+                    if error is CancellationError || (error as? URLError)?.code == .cancelled { return }
+                    let voxError = error as? VoxError
+                    self?.notesErrors[id] = voxError.map { [$0.message, $0.detail].compactMap { $0 }.joined(separator: ": ") }
+                        ?? error.localizedDescription
+                }
+            }
+        }
+    }
+
+    /// Stop: cancels the request in flight; the notes stay as they were.
+    func cancelNotes() {
+        notesTask?.cancel()
+    }
+
+    func deleteNotes(_ id: UUID) {
+        update(id) { $0.transcript.notes = nil }
+    }
+
+    func copyNotes(_ record: MeetingRecord) {
+        guard let text = record.transcript.notes?.text else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
     }
 
     // MARK: Export
