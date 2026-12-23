@@ -25,6 +25,8 @@ public struct DestructiveConfirmation: Equatable, Sendable {
         "decisions.jsonl": "your decisions on suggestions",
         "rule-stats.json": "rule stats",
         "issues": "flagged issues with their audio",
+        "gold.json": "ideal outputs saved for evaluation",
+        "gold-log.jsonl": "ideal outputs saved for evaluation",
     ]
 
     /// Clearing session history (Privacy & data › Session history).
@@ -35,7 +37,7 @@ public struct DestructiveConfirmation: Equatable, Sendable {
                 + "\(count(recordings, "kept recording")) and the word timing files that go with them, "
                 + "any history Vox set aside because it couldn't be read, "
                 + "and what Vox learned from them: vocabulary suggestions, corrections, your decisions on suggestions, "
-                + "rule stats, and flagged issues with their audio. "
+                + "rule stats, flagged issues with their audio, and ideal outputs saved for evaluation. "
                 + "Your vocabulary rules are kept, and so are your Insights stats. "
                 + "This can't be undone.",
             confirmTitle: "Clear History"
@@ -110,6 +112,16 @@ public struct DestructiveConfirmation: Equatable, Sendable {
             + "are deleted at the next cleanup. The current history is kept. This can't be undone.",
         confirmTitle: "Delete"
     )
+
+    /// Deleting every saved ideal output (Privacy & data, `vox gold remove all`).
+    public static func deleteIdeals(count n: Int) -> DestructiveConfirmation {
+        DestructiveConfirmation(
+            title: "Delete \(count(n, "ideal output"))?",
+            message: "This deletes the ideal outputs you saved for evaluation, with the transcripts copied into them. "
+                + "Session history is kept. This can't be undone.",
+            confirmTitle: "Delete"
+        )
+    }
 
     /// After excluding an app from Insights, or `vox stats forget --app`.
     public static func forgetApp(_ name: String) -> DestructiveConfirmation {

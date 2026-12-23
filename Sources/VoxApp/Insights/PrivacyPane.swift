@@ -160,6 +160,9 @@ struct PrivacyPane: View {
             if !model.historyBackups.isEmpty {
                 historyBackupRow
             }
+            if !model.ideals.isEmpty {
+                idealsRow
+            }
             HStack {
                 Button("View session data") {
                     NSWorkspace.shared.open(state.sessionsFileURL)
@@ -241,6 +244,21 @@ struct PrivacyPane: View {
             RowLabel(
                 title: "Set-aside history",
                 detail: "Vox couldn't read session history\(backupDate.map { " on \($0)" } ?? ""), so it moved the file aside and started a new one. It still holds your earlier transcripts, on this Mac only. While it is there, recordings from before are kept."
+            )
+        }
+    }
+
+    /// The gold corpus: ideal outputs saved from History.
+    private var idealsRow: some View {
+        LabeledContent {
+            Button("Delete…", role: .destructive) {
+                DestructiveAlert.confirm(.deleteIdeals(count: model.ideals.count)) { model.deleteAllIdeals() }
+            }
+            .voxButton(.destructive, size: .small)
+        } label: {
+            RowLabel(
+                title: "Ideal outputs: \(model.ideals.count)",
+                detail: "Saved from History for evaluation, each with a copy of its transcript, so they outlast the history limit. On this Mac only; Clear history deletes them too."
             )
         }
     }

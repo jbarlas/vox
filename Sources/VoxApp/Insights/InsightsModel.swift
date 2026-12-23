@@ -90,6 +90,10 @@ final class InsightsModel: ObservableObject {
     @Published private(set) var flaggedClipUsage = IssueStore.Usage()
     /// The session whose flag sheet is open.
     @Published var flagging: InsightsSessionItem?
+    /// Saved ideal outputs (`GoldStore`), by session.
+    @Published private(set) var ideals: [UUID: String] = [:]
+    /// Why the last ideal couldn't be saved, shown on the row.
+    @Published var idealError: String?
     /// `sessions.corrupt-*.json`: history files that couldn't be read and
     /// were set aside when a new history was started. They still hold
     /// transcripts, so Privacy & data lists them with a Delete button.
@@ -115,6 +119,8 @@ final class InsightsModel: ObservableObject {
     @Published private(set) var playing: UUID?
     /// Offscreen renders only: the models "Re-transcribe with…" lists.
     var previewModels: [String]?
+    /// Offscreen renders only: the row that opens with Edit as Ideal… shown.
+    var previewIdealEdit: UUID?
 
     private let store: InsightsStore
     private let paths: VoxPaths
@@ -360,9 +366,11 @@ final class InsightsModel: ObservableObject {
             let eraseFailures = PrivateDataEraser(paths: paths).persistentFailures()
             let issues = FlaggedIssue.load(paths: paths)
             let clipUsage = IssueStore(paths: paths).audioUsage()
+            let gold = GoldStore(paths: paths).cases()
             await MainActor.run {
                 if self.previewIssues == nil { self.issues = issues }
                 self.flaggedClipUsage = clipUsage
+                self.ideals = Dictionary(gold.map { ($0.id, $0.ideal) }, uniquingKeysWith: { a, _ in a })
                 self.historyBackups = backups
                 self.eraseFailures = eraseFailures
                 self.recordedSessions = Set(recordings.map(\.id))
@@ -744,6 +752,75 @@ final class InsightsModel: ObservableObject {
         updateSettings { $0.categories = normalized == InsightsCategories.defaultList ? nil : normalized }
         if let filter = categoryFilter, !(normalized ?? InsightsCategories.defaultList).contains(filter) {
             categoryFilter = nil
+        }
+    }
+
+    // MARK: Ideal outputs (gold corpus)
+
+    /// Whether the delivered text can be marked as is: an LLM mode ran
+    /// and succeeded, so the output is the mode's.
+    func canMarkIdeal(_ item: InsightsSessionItem) -> Bool {
+        guard let text = item.text, text.modeFailure == nil, text.original != nil else { return false }
+        return item.row.modeKind == .llm && item.row.success != false
+    }
+
+    /// Whether the owner can write an ideal for it (any dictation with text).
+    func canEditIdeal(_ item: InsightsSessionItem) -> Bool {
+        item.text != nil && item.row.success != false
+    }
+
+    /// The mode an ideal for `item` is for: its own LLM mode, otherwise
+    /// the default mode when that's an LLM mode, otherwise Smooth.
+    func idealMode(for item: InsightsSessionItem) -> String {
+        if item.row.modeKind == .llm, let mode = item.row.mode { return mode }
+        let config = loadConfig()
+        if config.mode(named: config.defaultMode)?.kind == .llm { return config.defaultMode }
+        return ModeDefinition.smooth.name
+    }
+
+    /// Saves `text` (or, with nil, the delivered output) as the ideal for
+    /// `item`. Reads the session fresh, off the main actor.
+    func saveIdeal(_ item: InsightsSessionItem, text: String? = nil) {
+        let paths = paths
+        let id = item.id
+        let app = item.row.app
+        let mode = idealMode(for: item)
+        idealError = nil
+        Task.detached(priority: .userInitiated) {
+            let stamp = EraseGeneration(paths: paths).capture()
+            let message: String?
+            do {
+                guard let entry = try SessionHistory(paths: paths, limit: nil).entries().first(where: { $0.id == id }),
+                    let gold = GoldCase(session: entry, ideal: text ?? entry.transcript, source: text == nil ? .marked : .edited, mode: mode, app: app)
+                else { throw VoxError.config("This dictation is no longer in session history.") }
+                switch try GoldStore(paths: paths).save(gold, begunAt: stamp) {
+                case .added, .revised, .unchanged: message = nil
+                case .notSaved: message = "Not saved: session history was cleared meanwhile."
+                }
+            } catch {
+                message = "Couldn't save the ideal: \((error as? VoxError)?.message ?? error.localizedDescription)"
+            }
+            await MainActor.run {
+                self.idealError = message
+                self.recordingsDidChange()
+            }
+        }
+    }
+
+    func removeIdeal(_ id: UUID) {
+        let paths = paths
+        Task.detached(priority: .userInitiated) {
+            _ = try? GoldStore(paths: paths).remove(id)
+            await MainActor.run { self.recordingsDidChange() }
+        }
+    }
+
+    /// Privacy & data's Delete.
+    func deleteAllIdeals() {
+        let paths = paths
+        Task.detached(priority: .userInitiated) {
+            _ = try? GoldStore(paths: paths).removeAll()
+            await MainActor.run { self.recordingsDidChange() }
         }
     }
 
