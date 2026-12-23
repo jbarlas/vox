@@ -80,3 +80,23 @@ func formatSize(megabytes: Int) -> String {
 func formatSize(bytes: Int64) -> String {
     formatSize(megabytes: Int(bytes / 1_048_576))
 }
+
+/// `--yes`, or a typed yes at a terminal, before a permanent delete
+/// (`CLIConfirmation`). Throws exit code 1, deleting nothing, otherwise.
+func confirmDestructive(_ confirmation: DestructiveConfirmation, yes: Bool) throws {
+    let interactive = isatty(FileHandle.standardInput.fileDescriptor) == 1 && isatty(FileHandle.standardError.fileDescriptor) == 1
+    switch CLIConfirmation.decide(yes: yes, interactive: interactive, ask: {
+        Stderr.write("\(confirmation.title)\n\(confirmation.message)")
+        FileHandle.standardError.write(Data(CLIConfirmation.prompt.utf8))
+        return readLine()
+    }) {
+    case .confirmed:
+        return
+    case .declined:
+        Stderr.write("Cancelled. Nothing was deleted.")
+        throw ExitCode(1)
+    case .needsYes:
+        Stderr.write("\(confirmation.message) Run again with --yes to confirm.")
+        throw ExitCode(1)
+    }
+}

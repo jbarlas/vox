@@ -19,16 +19,9 @@ struct PrivacyPane: View {
     @State private var overrideModel = ""
     @State private var overrideKeyVar = ""
     @State private var overrideError: String?
-    @State private var confirmingDeleteAll = false
-    @State private var confirmingDeleteSummaries = false
     /// Set when an app was just excluded from Insights, to offer deleting
     /// what was already recorded for it.
-    @State private var forgetCandidate: AppExclusion?
     @State private var showingCategories = false
-    @State private var confirmingClearHistory = false
-    @State private var confirmingDeleteRecordings = false
-    @State private var confirmingRecordingsOff = false
-    @State private var confirmingDeleteBackups = false
 
     private var settings: InsightsConfig { model.settings }
 
@@ -52,49 +45,6 @@ struct PrivacyPane: View {
         .onAppear(perform: loadOverrideFields)
         .sheet(isPresented: $showingCategories) {
             CategoriesSheet(model: model, isPresented: $showingCategories)
-        }
-        .confirmationDialog(
-            "Delete all Insights data?",
-            isPresented: $confirmingDeleteAll
-        ) {
-            Button("Delete Insights data", role: .destructive) { model.deleteAll() }
-        } message: {
-            Text("Removes insights.jsonl and insights-analysis.jsonl (stats, categories, topics and summaries), and any session history Vox set aside because it couldn't be read. Current session history is not touched; clear it under Session history.")
-        }
-        .confirmationDialog(
-            "Also delete existing Insights data for \(forgetCandidate?.name ?? forgetCandidate?.bundleID ?? "this app")?",
-            isPresented: Binding(get: { forgetCandidate != nil }, set: { if !$0 { forgetCandidate = nil } }),
-            presenting: forgetCandidate
-        ) { exclusion in
-            Button("Delete existing data", role: .destructive) { model.forgetApp(bundleID: exclusion.bundleID) }
-            Button("Keep it", role: .cancel) {}
-        } message: { _ in
-            Text("New dictations in this app are no longer recorded, and existing ones are never sent for analysis. Their stats, topics and summaries stay until you delete them here.")
-        }
-        .confirmationDialog("Clear session history?", isPresented: $confirmingClearHistory) {
-            Button("Clear history", role: .destructive) { state.clearHistory() }
-        } message: {
-            Text("Removes every transcript from sessions.json and from any history Vox set aside, and the audio of any kept recordings. History then shows \"Text not kept\" for those sessions; their stats stay.")
-        }
-        .confirmationDialog("Delete the set-aside session history?", isPresented: $confirmingDeleteBackups) {
-            Button("Delete", role: .destructive) { model.deleteHistoryBackups() }
-        } message: {
-            Text("Removes the history file Vox couldn't read, with the transcripts it holds. The current history is not touched. Recordings that belonged to it are then deleted at the next cleanup.")
-        }
-        .confirmationDialog("Delete all recordings?", isPresented: $confirmingDeleteRecordings) {
-            Button("Delete \(recordingCount)", role: .destructive) { model.deleteAllRecordings() }
-        } message: {
-            Text("Removes the audio of every kept dictation from this Mac. Session history, its text and Insights are not touched. This can't be undone. Recordings are kept out of Time Machine backups, but a local snapshot taken earlier can hold a copy until macOS removes it.")
-        }
-        .confirmationDialog("Stop keeping recordings?", isPresented: $confirmingRecordingsOff) {
-            Button("Turn off and delete \(recordingCount)", role: .destructive) { model.setKeepRecordings(.off) }
-        } message: {
-            Text("The audio already kept is deleted too. Session history and its text stay.")
-        }
-        .confirmationDialog("Delete all topics and summaries?", isPresented: $confirmingDeleteSummaries) {
-            Button("Delete summaries", role: .destructive) { model.deleteSummaries() }
-        } message: {
-            Text("Keeps the usage stats. Sessions still in history can be analyzed again.")
         }
     }
 
@@ -137,7 +87,9 @@ struct PrivacyPane: View {
                     }
                 }
                 Spacer(minLength: 8)
-                Button(role: .destructive) { confirmingDeleteAll = true } label: {
+                Button(role: .destructive) {
+                    DestructiveAlert.confirm(.deleteInsightsData) { model.deleteAll() }
+                } label: {
                     Label("Delete…", systemImage: "trash")
                 }
                 .help("Delete all Insights data")
@@ -200,6 +152,10 @@ struct PrivacyPane: View {
                         step: 10
                     )
                 }
+                Text("The oldest entries go when history passes this, with their recordings. Lowering it below what history holds asks first.")
+                    .font(.caption)
+                    .foregroundStyle(VoxTheme.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if !model.historyBackups.isEmpty {
                 historyBackupRow
@@ -211,7 +167,11 @@ struct PrivacyPane: View {
                 .voxLink()
                 .font(.caption)
                 Spacer()
-                Button("Clear history now…") { confirmingClearHistory = true }
+                Button("Clear history now…") {
+                    DestructiveAlert.confirm(.clearHistory(entries: state.history.count, recordings: model.recordingUsage.count)) {
+                        state.clearHistory()
+                    }
+                }
                     .voxButton(size: .small)
                     .disabled(state.history.isEmpty)
             }
@@ -267,7 +227,9 @@ struct PrivacyPane: View {
                     NSWorkspace.shared.activateFileViewerSelecting(model.historyBackups)
                 }
                 .voxLink()
-                Button("Delete…", role: .destructive) { confirmingDeleteBackups = true }
+                Button("Delete…", role: .destructive) {
+                    DestructiveAlert.confirm(.deleteHistoryBackups) { model.deleteHistoryBackups() }
+                }
                     .voxButton(.destructive, size: .small)
             }
         } label: {
@@ -359,7 +321,9 @@ struct PrivacyPane: View {
                 }
                 .controlSize(.small)
             }
-            Button("Delete all topics and summaries…") { confirmingDeleteSummaries = true }
+            Button("Delete all topics and summaries…") {
+                DestructiveAlert.confirm(.deleteSummaries) { model.deleteSummaries() }
+            }
                 .voxLink()
                 .font(.caption)
         }
@@ -423,7 +387,7 @@ struct PrivacyPane: View {
                 Text("No app rules.").foregroundStyle(VoxTheme.secondaryText)
             }
             ForEach(settings.exclusions) { exclusion in
-                ExclusionRow(exclusion: exclusion, model: model, onExcluded: { forgetCandidate = $0 })
+                ExclusionRow(exclusion: exclusion, model: model, onExcluded: confirmForget)
             }
             HStack {
                 Button("Add app…") {
@@ -498,7 +462,11 @@ struct PrivacyPane: View {
             LabeledContent {
                 HStack {
                     Text(usageLine).foregroundStyle(VoxTheme.secondaryText).monospacedDigit()
-                    Button("Delete all recordings…", role: .destructive) { confirmingDeleteRecordings = true }
+                    Button("Delete all recordings…", role: .destructive) {
+                        DestructiveAlert.confirm(.deleteRecordings(count: model.recordingUsage.count, bytes: model.recordingUsage.bytes)) {
+                            model.deleteAllRecordings()
+                        }
+                    }
                         .voxButton(.destructive, size: .small)
                         .fixedSize()
                         .disabled(model.recordingUsage.count == 0)
@@ -539,7 +507,9 @@ struct PrivacyPane: View {
             get: { model.keepRecordings },
             set: { newValue in
                 if newValue == .off, model.recordingUsage.count > 0 {
-                    confirmingRecordingsOff = true
+                    DestructiveAlert.confirm(.stopKeepingRecordings(count: model.recordingUsage.count, bytes: model.recordingUsage.bytes)) {
+                        model.setKeepRecordings(.off)
+                    }
                 } else {
                     model.setKeepRecordings(newValue)
                 }
@@ -574,7 +544,13 @@ struct PrivacyPane: View {
         if exclusion.excludeFromInsights == true, model.knownApps.contains(where: {
             $0.bundleID?.caseInsensitiveCompare(exclusion.bundleID) == .orderedSame
         }) {
-            forgetCandidate = exclusion
+            confirmForget(exclusion)
+        }
+    }
+
+    private func confirmForget(_ exclusion: AppExclusion) {
+        DestructiveAlert.confirm(.forgetApp(exclusion.name ?? exclusion.bundleID)) {
+            model.forgetApp(bundleID: exclusion.bundleID)
         }
     }
 
@@ -611,15 +587,26 @@ struct PrivacyPane: View {
     private var sessionHistoryLimitBinding: Binding<Int> {
         Binding(
             get: { state.config.output.sessionHistoryLimit ?? 50 },
-            set: { newValue in model.updateConfig { $0.output.sessionHistoryLimit = newValue } }
+            set: { newValue in setHistoryLimit(newValue) }
         )
     }
 
     private var sessionHistoryUnlimitedBinding: Binding<Bool> {
         Binding(
             get: { state.config.output.sessionHistoryLimit == nil },
-            set: { unlimited in model.updateConfig { $0.output.sessionHistoryLimit = unlimited ? nil : 50 } }
+            set: { unlimited in setHistoryLimit(unlimited ? nil : 50) }
         )
+    }
+
+    /// A limit below what history holds deletes the oldest entries at the
+    /// next dictation: confirmed first, with the count.
+    private func setHistoryLimit(_ limit: Int?) {
+        let apply: () -> Void = { _ = model.updateConfig { $0.output.sessionHistoryLimit = limit } }
+        if let limit, state.history.count > limit {
+            DestructiveAlert.confirm(.trimHistory(limit: limit, entries: state.history.count), onConfirm: apply)
+        } else {
+            apply()
+        }
     }
 }
 

@@ -178,16 +178,14 @@ extension Recordings {
 
         @OptionGroup var configOptions: ConfigOptions
 
-        @Flag(help: "Confirm the deletion.")
+        @Flag(help: "Delete without asking (required when not run from a terminal).")
         var yes = false
 
         func run() async throws {
             let store = RecordingStore(paths: configOptions.paths)
             let usage = store.usage()
-            guard yes else {
-                Stderr.write("This deletes \(usage.count) recording\(usage.count == 1 ? "" : "s") (\(ByteCountFormatter.string(fromByteCount: usage.bytes, countStyle: .file))). Run again with --yes to confirm.")
-                throw ExitCode(1)
-            }
+            let confirmation = DestructiveConfirmation.deleteRecordings(count: usage.count, bytes: Int64(usage.bytes))
+            try confirmDestructive(confirmation, yes: yes)
             let deleted = store.deleteAll()
             Stdout.write("Deleted \(deleted) recording\(deleted == 1 ? "" : "s").")
         }

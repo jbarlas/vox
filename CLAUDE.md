@@ -98,7 +98,12 @@ where the window puts the real ones; `--check-window-presence` fails if
 the lights aren't inside the sidebar panel's rounded rect
 (`SidebarChrome`) at the default or the minimum size. `VoxWindow.minimumSize` is the whole
 content, toolbar band included (`contentMinSize`); `VoxWindowView` sets
-no SwiftUI minimum, which would apply below the band. `--check-window-presence` drives the
+no SwiftUI minimum, which would apply below the band. `--check-destructive-alerts` builds each permanent-delete alert
+(`DestructiveAlert`, wording in VoxKit's `DestructiveConfirmation`), fails
+unless it is critical with Cancel as the default button and the destructive
+button not, and renders it. Clear history is never one click: it isn't in the
+popover, and the CLI's deletes need `--yes` or a typed yes at a terminal.
+`--check-window-presence` drives the
 real `VoxWindowController` (window never ordered in) through open/close
 cycles with a recording `ActivationHost` and fails on a wrong
 activation-policy call or a lost window frame; the rules themselves are

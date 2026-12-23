@@ -249,7 +249,7 @@ files but not session history.
 | `vox devices` | List microphones and which one the next recording uses |
 | `vox stats [--range today\|week\|month\|year\|all] [--since DATE] [--app ID] [--json]` | Dictation stats (same numbers as the app's Insights) |
 | `vox stats analyze [--limit N] [--reanalyze] [--recategorize] [--dry-run]` | Run the LLM category/topic/summary pass now; `--recategorize` sorts already-analysed sessions from their stored topic and summary only |
-| `vox stats forget (--all \| --before DATE \| --app ID) [--summaries-only]` | Delete Insights data (never session history) |
+| `vox stats forget (--all \| --before DATE \| --app ID) [--summaries-only] [--yes]` | Delete Insights data (never session history); asks first, or pass `--yes` |
 
 Recording options: `--mode`, `--model`, `--language`, `--output`, `--timeout`,
 `--save-audio`, `--pretty`, `--quiet`, `--verbose` (adds whisper.cpp's own

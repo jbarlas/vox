@@ -60,7 +60,15 @@ struct ConfigCommand: AsyncParsableCommand {
     }
 
     struct Set: ParsableCommand {
-        static let configuration = CommandConfiguration(abstract: "Change one config value.")
+        static let configuration = CommandConfiguration(
+            abstract: "Change one config value.",
+            discussion: """
+                Two keys delete data, without a prompt (config set is explicit, and scripts use it): \
+                output.keep_recordings off (or a shorter period) deletes the kept recordings it no longer covers \
+                at once, and output.session_history_limit below the number of entries makes the next dictation \
+                delete the oldest transcripts with their recordings. Both say what they deleted or will delete.
+                """
+        )
 
         @OptionGroup var configOptions: ConfigOptions
 
@@ -85,6 +93,11 @@ struct ConfigCommand: AsyncParsableCommand {
                     if swept.expired > 0 {
                         Stderr.write("Deleted \(swept.expired) kept recording\(swept.expired == 1 ? "" : "s").")
                     }
+                }
+                if key == "output.session_history_limit", let limit = updated.output.sessionHistoryLimit,
+                    let entries = try? SessionHistory(paths: configOptions.paths, limit: nil).entries().count, entries > limit
+                {
+                    Stderr.write("History holds \(entries) entries: the next dictation deletes the oldest \(entries - limit), with their recordings.")
                 }
                 Stdout.write(try ConfigKeys.get(key, from: updated))
             } catch {
