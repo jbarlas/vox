@@ -697,6 +697,11 @@ A request cut short by a dictation isn't filed as the model's failure; that
 ideal is tried again next run. A score counts as current only while the
 ideal, the endpoint and generation settings, the glossary, the guard and your
 vocabulary are what it was scored with; change any and it is scored again.
+A request that times out, can't connect or loses its connection, or gets a
+busy-server reply (HTTP 408, 429, 5xx) isn't held against the model: it is
+tried again in a later run, 10 and then 40 minutes on, and counts as a
+failure only after the third attempt. A model's own error (another HTTP
+error, an empty or invalid reply) counts at once.
 
 Everything stays on this Mac. A candidate whose endpoint isn't on this Mac (see
 "Which endpoints count as on this Mac") or isn't Ollama is skipped. Outputs

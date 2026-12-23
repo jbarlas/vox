@@ -473,6 +473,96 @@ final class EvalEngineTests: XCTestCase {
         XCTAssertEqual(again.ran, 1, "retried on the next run")
     }
 
+    func testATimeoutIsRetriedWithBackoffThenCountsAsAFailure() async throws {
+        let cases = try seedIdeals(1)
+        let timeout = VoxError.llm(LLMFailureMessage.timeout(endpoint: "http://127.0.0.1:9/v1", seconds: 30))
+        let clock = Box(Date(timeIntervalSince1970: 1_000_000))
+        func run(_ reply: @escaping @Sendable (ChatCompletionRequest) async throws -> String) async -> EvalBatchReport {
+            let at = clock.value
+            return await engine(config(), residency: .loaded(["small:1b"]), reply: reply)
+                .runBatch(trigger: .manual, allowSwaps: false, now: { at }, shouldContinue: { true })
+        }
+        func saved() -> EvalOutput? { EvalResultsStore(paths: paths).allOutputs().first }
+
+        var report = await run { _ in throw timeout }
+        XCTAssertEqual(report.failed, 0, "a timeout isn't the model's failure")
+        XCTAssertEqual(report.retrying, 1)
+        XCTAssertEqual(saved()?.attempts, 1)
+        XCTAssertEqual(saved()?.awaitingRetry, true)
+        let summary = EvalSummaries.summarize(
+            candidates: engine(config(), residency: .loaded(["small:1b"]), reply: Self.reply).candidates(cases: cases).candidates,
+            cases: cases, outputs: EvalResultsStore(paths: paths).allOutputs(),
+            fingerprint: engine(config(), residency: .loaded(["small:1b"]), reply: Self.reply).fingerprints()
+        )
+        XCTAssertEqual(summary.first?.failed, 0, "nor shown as one while it waits")
+        XCTAssertEqual(summary.first?.scored, 0)
+
+        // Before the backoff: not asked again.
+        clock.value += EvalRetry.delay(afterAttempt: 1) - 1
+        report = await run { _ in XCTFail("asked before the backoff"); return "" }
+        XCTAssertEqual(report.ran + report.retrying + report.failed, 0)
+
+        // After it: a lost connection, then a timeout: the third attempt is final.
+        clock.value += 1
+        report = await run { _ in throw URLError(.networkConnectionLost) }
+        XCTAssertEqual(report.retrying, 1)
+        XCTAssertEqual(saved()?.attempts, 2)
+        clock.value += EvalRetry.delay(afterAttempt: 2)
+        report = await run { _ in throw timeout }
+        XCTAssertEqual(report.failed, 1)
+        XCTAssertEqual(report.retrying, 0)
+        XCTAssertEqual(saved()?.attempts, 3)
+        XCTAssertEqual(saved()?.awaitingRetry, false)
+        clock.value += 86_400
+        report = await run { _ in XCTFail("retried past the cap"); return "" }
+        XCTAssertEqual(report.ran + report.failed, 0, "settled after \(EvalRetry.maxAttempts) attempts")
+    }
+
+    func testATransientFailureThatThenSucceedsIsScored() async throws {
+        try seedIdeals(1)
+        let at = Date(timeIntervalSince1970: 1_000_000)
+        _ = await engine(config(), residency: .loaded(["small:1b"]), reply: { _ in throw URLError(.cannotConnectToHost) })
+            .runBatch(trigger: .manual, allowSwaps: false, now: { at }, shouldContinue: { true })
+        let later = at.addingTimeInterval(EvalRetry.delay(afterAttempt: 1))
+        let report = await engine(config(), residency: .loaded(["small:1b"]), reply: Self.reply)
+            .runBatch(trigger: .manual, allowSwaps: false, now: { later }, shouldContinue: { true })
+        XCTAssertEqual(report.ran, 1)
+        let output = EvalResultsStore(paths: paths).allOutputs().first
+        XCTAssertNotNil(output?.score)
+        XCTAssertNil(output?.retryable)
+    }
+
+    func testAModelErrorIsFinalAtOnce() async throws {
+        try seedIdeals(1)
+        let at = Date(timeIntervalSince1970: 1_000_000)
+        let report = await engine(config(), residency: .loaded(["small:1b"]), reply: { _ in
+            throw VoxError.llm(LLMFailureMessage.httpStatus(400), detail: "model 'small:1b' not found")
+        }).runBatch(trigger: .manual, allowSwaps: false, now: { at }, shouldContinue: { true })
+        XCTAssertEqual(report.failed, 1)
+        XCTAssertEqual(report.retrying, 0)
+        let later = at.addingTimeInterval(86_400)
+        let again = await engine(config(), residency: .loaded(["small:1b"]), reply: Self.reply)
+            .runBatch(trigger: .manual, allowSwaps: false, now: { later }, shouldContinue: { true })
+        XCTAssertEqual(again.ran, 0, "a model's own error isn't retried")
+    }
+
+    func testWhichFailuresAreTransient() {
+        let endpoint = "http://127.0.0.1:9/v1"
+        XCTAssertTrue(EvalRetry.isTransient(VoxError.llm(LLMFailureMessage.timeout(endpoint: endpoint, seconds: 30))))
+        XCTAssertTrue(EvalRetry.isTransient(VoxError.llm(LLMFailureMessage.unreachable(endpoint: endpoint))))
+        XCTAssertTrue(EvalRetry.isTransient(URLError(.timedOut)))
+        XCTAssertTrue(EvalRetry.isTransient(URLError(.networkConnectionLost)))
+        for status in [408, 429, 500, 502, 503] {
+            XCTAssertTrue(EvalRetry.isTransient(VoxError.llm(LLMFailureMessage.httpStatus(status))), "\(status)")
+        }
+        for status in [400, 401, 404, 422] {
+            XCTAssertFalse(EvalRetry.isTransient(VoxError.llm(LLMFailureMessage.httpStatus(status))), "\(status)")
+        }
+        XCTAssertFalse(EvalRetry.isTransient(VoxError.llm(LLMFailureMessage.emptyResponse)))
+        XCTAssertFalse(EvalRetry.isTransient(VoxError.llm(LLMFailureMessage.invalidResponse)))
+        XCTAssertLessThan(EvalRetry.delay(afterAttempt: 1), EvalRetry.delay(afterAttempt: 2))
+    }
+
     func testAnEvictedAppModeModelIsRestoredWithItsOwnSettings() async throws {
         var config = config(challenger: EvalCandidate(mode: "smooth", model: "big:8b"))
         // Raw by default; Mail's mode uses mail:3b with its own keep_alive.

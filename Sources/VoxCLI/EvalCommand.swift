@@ -127,7 +127,7 @@ struct EvalCommand: AsyncParsableCommand {
                 if report.interrupted { Stderr.write("Stopped early: a dictation started, or memory got tight.") }
                 for problem in report.problems { Stderr.write("Note: \(problem)") }
                 for skipped in report.skipped { Stderr.write("Skipped \(skipped)") }
-                Stdout.write("Scored \(report.ran) output\(report.ran == 1 ? "" : "s")\(report.failed > 0 ? ", \(report.failed) failed" : "") on corpus \(report.corpusVersion). See `vox eval`.")
+                Stdout.write("Scored \(report.ran) output\(report.ran == 1 ? "" : "s")\(report.failed > 0 ? ", \(report.failed) failed" : "")\(report.retrying > 0 ? ", \(report.retrying) to retry (no answer)" : "") on corpus \(report.corpusVersion). See `vox eval`.")
             } catch {
                 voxError(from: error).printToStderr()
                 throw voxExitCode(for: error)

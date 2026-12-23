@@ -283,6 +283,9 @@ public struct EvalBatchReport: Sendable, Equatable {
     public var restored: [String] = []
     public var skipped: [String] = []
     public var problems: [String] = []
+    /// Requests that timed out or lost the connection: tried again in a
+    /// later run (`EvalRetry`), not counted in `failed`.
+    public var retrying: Int = 0
     public var corpusVersion = ""
 }
 
@@ -338,18 +341,19 @@ public struct EvalEngine: Sendable {
         }
     }
 
-    /// The ideals `candidate` has no current output for, newest first.
+    /// The ideals `candidate` has no current output for, or whose last
+    /// request failed transiently and is due again, newest first.
     public func pending(
         _ candidate: ResolvedCandidate, cases: [GoldCase], outputs: [EvalOutput], rerun: Bool = false,
-        fingerprint: (ResolvedCandidate, GoldCase) -> String
+        fingerprint: (ResolvedCandidate, GoldCase) -> String, now: Date = Date()
     ) -> [GoldCase] {
         let byID = Dictionary(outputs.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         return cases
             .filter { $0.mode == candidate.mode.name }
             .filter {
-                rerun || !EvalSummaries.isCurrent(
-                    byID[EvalOutput.id(candidateKey: candidate.key, caseID: $0.id)], for: $0, fingerprint: fingerprint(candidate, $0)
-                )
+                let output = byID[EvalOutput.id(candidateKey: candidate.key, caseID: $0.id)]
+                guard !rerun, EvalSummaries.isCurrent(output, for: $0, fingerprint: fingerprint(candidate, $0)) else { return true }
+                return EvalRetry.retryAt(output!).map { $0 <= now } ?? false
             }
             .sorted { $0.revisedAt > $1.revisedAt }
     }
@@ -383,11 +387,12 @@ public struct EvalEngine: Sendable {
         report.corpusVersion = GoldStore.version(of: cases)
         let results = EvalResultsStore(paths: paths)
         let outputs = results.allOutputs()
+        let previousOutputs = Dictionary(outputs.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let fingerprint = fingerprints()
         var (candidates, problems) = candidates(cases: cases)
         report.problems = problems
         if let only { candidates = candidates.filter { only.contains($0.key) || only.contains($0.mode.name) } }
-        candidates = candidates.filter { !pending($0, cases: cases, outputs: outputs, rerun: rerun, fingerprint: fingerprint).isEmpty }
+        candidates = candidates.filter { !pending($0, cases: cases, outputs: outputs, rerun: rerun, fingerprint: fingerprint, now: now()).isEmpty }
         guard !candidates.isEmpty else { return report }
 
         let plan = await EvalModelPlan.make(candidates: candidates, probe: probe, allowSwaps: allowSwaps, maxSwaps: maxSwaps)
@@ -459,7 +464,7 @@ public struct EvalEngine: Sendable {
             var latencies: [Int] = []
             var errors = 0
             var similarities: [Double] = []
-            for goldCase in pending(candidate, cases: cases, outputs: outputs, rerun: rerun, fingerprint: fingerprint) {
+            for goldCase in pending(candidate, cases: cases, outputs: outputs, rerun: rerun, fingerprint: fingerprint, now: now()) {
                 guard requests < maxRequests else { break }
                 guard await shouldContinue() else { report.interrupted = true; break }
                 requests += 1
@@ -494,18 +499,30 @@ public struct EvalEngine: Sendable {
                         report.interrupted = true
                         break
                     }
+                    // A timeout or a lost connection isn't the model's
+                    // failure: count the attempt and try again later. A
+                    // retry of the same inputs carries the count on.
+                    let transient = EvalRetry.isTransient(error)
+                    let previous = previousOutputs[EvalOutput.id(candidateKey: candidate.key, caseID: goldCase.id)]
+                    let earlier = previous.flatMap {
+                        $0.retryable == true && EvalSummaries.isCurrent($0, for: goldCase, fingerprint: inputs) ? $0.attempts ?? 1 : nil
+                    } ?? 0
                     output = EvalOutput(
                         candidateKey: candidate.key, caseID: goldCase.id, caseRevision: goldCase.revision,
                         output: nil, error: Self.message(for: error),
                         latencyMs: Int(Date().timeIntervalSince(clock) * 1000), score: nil, ranAt: now(), cold: cold,
-                        inputsHash: inputs
+                        inputsHash: inputs, retryable: transient ? true : nil, attempts: earlier + 1
                     )
-                    errors += 1
-                    report.failed += 1
+                    if output.awaitingRetry {
+                        report.retrying += 1
+                    } else {
+                        errors += 1
+                        report.failed += 1
+                    }
                 }
                 cold = false
                 filed.append(output)
-                progress?("[\(candidate.title)] \(goldCase.scenario): \(output.score.map { "\(Int(($0.similarity * 100).rounded()))%" } ?? "error")")
+                progress?("[\(candidate.title)] \(goldCase.scenario): \(output.score.map { "\(Int(($0.similarity * 100).rounded()))%" } ?? (output.awaitingRetry ? "no answer, will retry" : "error"))")
             }
             if !filed.isEmpty {
                 // An erase since the batch began drops these, and the run

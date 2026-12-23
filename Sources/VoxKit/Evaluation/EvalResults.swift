@@ -23,10 +23,17 @@ public struct EvalOutput: Codable, Sendable, Equatable, Identifiable {
     /// endpoint and generation settings, the glossary, the guard). A change
     /// to any of them makes the output stale. `nil` (older files) is stale.
     public var inputsHash: String?
+    /// The request failed for a reason that isn't the model's (a timeout, a
+    /// lost or refused connection, a busy server): it's tried again, up to
+    /// `EvalRetry.maxAttempts` times, before the failure counts.
+    public var retryable: Bool?
+    /// Requests made for this output with these inputs; `nil` is one.
+    public var attempts: Int?
 
     public init(
         candidateKey: String, caseID: UUID, caseRevision: Int, output: String?, error: String?, latencyMs: Int,
-        score: EvalScore?, ranAt: Date, cold: Bool? = nil, inputsHash: String? = nil
+        score: EvalScore?, ranAt: Date, cold: Bool? = nil, inputsHash: String? = nil, retryable: Bool? = nil,
+        attempts: Int? = nil
     ) {
         self.id = Self.id(candidateKey: candidateKey, caseID: caseID)
         self.candidateKey = candidateKey
@@ -39,14 +46,61 @@ public struct EvalOutput: Codable, Sendable, Equatable, Identifiable {
         self.ranAt = ranAt
         self.cold = cold
         self.inputsHash = inputsHash
+        self.retryable = retryable
+        self.attempts = attempts
+    }
+
+    /// A transient failure that will be tried again: neither a score nor a
+    /// failure yet.
+    public var awaitingRetry: Bool {
+        retryable == true && (attempts ?? 1) < EvalRetry.maxAttempts
     }
 
     public static func id(candidateKey: String, caseID: UUID) -> String { "\(candidateKey)#\(caseID.uuidString)" }
 
     // An acronym doesn't survive VoxJSON's snake_case round trip on its own.
     enum CodingKeys: String, CodingKey {
-        case id, candidateKey, caseRevision, output, error, latencyMs, score, ranAt, cold, inputsHash
+        case id, candidateKey, caseRevision, output, error, latencyMs, score, ranAt, cold, inputsHash, retryable, attempts
         case caseID = "caseId"
+    }
+}
+
+/// Retrying requests that failed for a reason that isn't the model's. A
+/// timeout or a dropped connection says nothing about the candidate, so
+/// saving it as final would count against the model forever (until its
+/// inputs change). A real model error (an HTTP 4xx, an empty or invalid
+/// reply) is final at once.
+public enum EvalRetry {
+    public static let maxAttempts = 3
+    /// The wait after the `attempt`th failed request: 10 minutes, then 40.
+    public static func delay(afterAttempt attempt: Int) -> TimeInterval {
+        600 * pow(4, Double(max(attempt, 1) - 1))
+    }
+
+    /// When `output` may be requested again, or `nil` if it's settled.
+    public static func retryAt(_ output: EvalOutput) -> Date? {
+        guard output.awaitingRetry else { return nil }
+        return output.ranAt.addingTimeInterval(delay(afterAttempt: output.attempts ?? 1))
+    }
+
+    /// Timeouts, unreachable or dropped connections, and a busy or
+    /// failing server (HTTP 408, 429, 5xx).
+    public static func isTransient(_ error: Error) -> Bool {
+        if let url = error as? URLError {
+            return [.timedOut, .networkConnectionLost, .cannotConnectToHost, .notConnectedToInternet,
+                    .cannotFindHost, .dnsLookupFailed, .secureConnectionFailed].contains(url.code)
+        }
+        guard let vox = error as? VoxError else { return false }
+        if vox.code == .timeout { return true }
+        guard vox.code == .llm else { return false }
+        if vox.message.contains(LLMFailureMessage.timeoutMarker) || vox.message.hasPrefix(LLMFailureMessage.unreachablePrefix) {
+            return true
+        }
+        if vox.message.hasPrefix(LLMFailureMessage.httpStatusPrefix),
+           let status = Int(vox.message.dropFirst(LLMFailureMessage.httpStatusPrefix.count)) {
+            return status == 408 || status == 429 || (500..<600).contains(status)
+        }
+        return false
     }
 }
 
@@ -193,7 +247,9 @@ public enum EvalSummaries {
             let modeCases = cases.filter { $0.mode == candidate.mode.name }
             let current = modeCases.compactMap { goldCase -> (GoldCase, EvalOutput)? in
                 let output = byID[EvalOutput.id(candidateKey: candidate.key, caseID: goldCase.id)]
-                return isCurrent(output, for: goldCase, fingerprint: fingerprint(candidate, goldCase)) ? (goldCase, output!) : nil
+                guard isCurrent(output, for: goldCase, fingerprint: fingerprint(candidate, goldCase)), let output,
+                      !output.awaitingRetry else { return nil }
+                return (goldCase, output)
             }
             let scores = current.compactMap(\.1.score)
             let latencies = current.filter { $0.1.error == nil && $0.1.cold != true }.map(\.1.latencyMs)
