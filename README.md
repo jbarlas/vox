@@ -706,8 +706,11 @@ error, an empty or invalid reply) counts at once.
 Everything stays on this Mac. A candidate whose endpoint isn't on this Mac (see
 "Which endpoints count as on this Mac") or isn't Ollama is skipped. Outputs
 are cached in `evals/outputs.json` (0600) and run summaries (no text) in
-`evals/runs.jsonl`; both are deleted with session history and by `vox eval
-reset`. Prompt versions live in `evals/prompts.json`.
+`evals/runs.jsonl`; both are deleted with session history, by `vox eval
+reset`, and by Delete in the Evaluation pane or in Privacy & data (which also
+deletes your blind picks). A batch still running when you delete drops what
+it would have written. Removing an ideal deletes its outputs and picks.
+Prompt versions live in `evals/prompts.json`.
 
 **Blind A/B.** Numbers miss things only you can judge. `vox eval compare`
 shows what you said and two candidates' outputs for it, in random order with

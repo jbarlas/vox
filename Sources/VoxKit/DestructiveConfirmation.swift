@@ -138,6 +138,17 @@ public struct DestructiveConfirmation: Equatable, Sendable {
         )
     }
 
+    /// Privacy & data's Delete for the evaluation engine's data derived from
+    /// your dictations: the models' outputs, the run log and your picks.
+    public static func deleteEvaluationData(outputs: Int, picks: Int) -> DestructiveConfirmation {
+        DestructiveConfirmation(
+            title: "Delete evaluation results and picks?",
+            message: "This deletes \(count(outputs, "scored output")) (the models' rewrites of your dictations), the run history "
+                + "and \(count(picks, "blind pick")). Ideal outputs and prompt versions are kept. This can't be undone.",
+            confirmTitle: "Delete"
+        )
+    }
+
     /// After excluding an app from Insights, or `vox stats forget --app`.
     public static func forgetApp(_ name: String) -> DestructiveConfirmation {
         DestructiveConfirmation(

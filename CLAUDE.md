@@ -34,7 +34,7 @@ not kept, search, keyboard focus ring, and a kept recording: play,
 re-transcribing, re-transcribed, failed; a row flagged as wrong, collapsed and
 expanded, plus the flag sheet; an ideal saved, and Edit as Ideal open); its demo session history and
 recordings (sine tones) are synthetic too. `--privacy` renders Privacy & data
-with Keep recordings on and one flagged clip.
+with Keep recordings on, one flagged clip, and a synthetic ideal, scored output and pick.
 `VOX_HOME=<scratch> VoxApp --render-evaluation <dir>` seeds synthetic
 ideals, outputs and picks into that home (`EvaluationDemo`) and renders the
 Evaluation views (the whole pane, the window pinned to Evaluation at default

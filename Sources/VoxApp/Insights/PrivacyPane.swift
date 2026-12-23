@@ -165,6 +165,9 @@ struct PrivacyPane: View {
             if !model.ideals.isEmpty || model.idealsFileUnusable {
                 idealsRow
             }
+            if model.evalOutputCount + model.evalPickCount > 0 {
+                evaluationRow
+            }
             HStack {
                 Button("View session data") {
                     NSWorkspace.shared.open(state.sessionsFileURL)
@@ -264,6 +267,24 @@ struct PrivacyPane: View {
             RowLabel(
                 title: model.idealsFileUnusable ? "Ideal outputs: can't be read" : "Ideal outputs: \(model.ideals.count)",
                 detail: "Saved from History for evaluation, each with a copy of its transcript, so they outlast the history limit. On this Mac only; Clear history deletes them too."
+            )
+        }
+    }
+
+    /// The evaluation engine's outputs (model rewrites of real dictations)
+    /// and blind picks.
+    private var evaluationRow: some View {
+        LabeledContent {
+            Button("Delete…", role: .destructive) {
+                DestructiveAlert.confirm(.deleteEvaluationData(outputs: model.evalOutputCount, picks: model.evalPickCount)) {
+                    model.deleteEvaluationData()
+                }
+            }
+            .voxButton(.destructive, size: .small)
+        } label: {
+            RowLabel(
+                title: "Evaluation results: \(model.evalOutputCount) output\(model.evalOutputCount == 1 ? "" : "s"), \(model.evalPickCount) pick\(model.evalPickCount == 1 ? "" : "s")",
+                detail: "Local models' rewrites of your ideal dictations, and your blind picks between them. On this Mac only; Clear history deletes them too."
             )
         }
     }

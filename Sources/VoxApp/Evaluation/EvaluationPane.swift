@@ -248,14 +248,17 @@ struct EvaluationPane: View {
                     DestructiveAlert.confirm(.deleteEvalResults(count: snapshot.outputs.count)) {
                         do {
                             try EvalResultsStore(paths: model.paths).removeAll()
-                            model.reload()
+                            model.resultsDeleted()
                         } catch let failure {
                             error = "Couldn't delete the results: \(failure.localizedDescription)"
                         }
                     }
                 }
                 .voxButton(.destructive, size: .small)
-                .disabled(snapshot.outputs.isEmpty)
+                // A batch still running would drop its writes anyway; this
+                // just keeps Delete from looking like it raced one.
+                .disabled(snapshot.outputs.isEmpty || scheduler.isRunning)
+                .help(scheduler.isRunning ? "Wait for the run to finish." : "")
             } label: {
                 RowLabel(
                     title: "Results: \(snapshot.outputs.count) scored output\(snapshot.outputs.count == 1 ? "" : "s")",
