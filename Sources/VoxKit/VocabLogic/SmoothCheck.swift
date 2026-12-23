@@ -60,20 +60,40 @@ public struct SelfCorrectionCues: Sendable, Equatable {
         "one", "problem", "matter", "longer", "idea", "way", "doubt", "thanks", "worries", "need", "more",
     ]
 
-    /// The first cue that starts at a word index in `window` of `tokens`.
-    func cue(in tokens: [WordDiff.Token], startingWithin window: ClosedRange<Int>) -> String? {
+    /// The cue that excuses the deleted run `run` of `tokens`, if any. A
+    /// correction always retracts something *earlier*, so (PR #65 review):
+    /// - a cue inside the run counts only when something before it was
+    ///   dropped or changed: a non-filler deleted word earlier in the run,
+    ///   or `changedBefore` (Smooth substituted, inserted or deleted a word
+    ///   within the `cueWindowWords` words before the run: "thirty seconds,
+    ///   actually make it sixty" → "60 seconds"). "Ship it Monday. Actually,
+    ///   I'm not sure we need the pricing page." with the second sentence
+    ///   dropped isn't excused: everything before the cue was kept;
+    /// - a cue after the run (within `cueWindowWords`) counts when it's a
+    ///   multi-word cue at a clause boundary, or a single word with its own
+    ///   comma ("…the release branch sorry, the"). A sentence start alone
+    ///   isn't enough: "Wait until legal replies" is content.
+    func cue(in tokens: [WordDiff.Token], run: ClosedRange<Int>, changedBefore: Bool) -> String? {
         guard !tokens.isEmpty else { return nil }
-        let lower = max(window.lowerBound, 0)
-        let upper = min(window.upperBound, tokens.count - 1)
+        let lower = max(run.lowerBound, 0)
+        let upper = min(run.upperBound + SmoothCheck.cueWindowWords, tokens.count - 1)
         guard lower <= upper else { return nil }
         let keys = tokens.map(\.key)
         let keyed = phrases.map { WordDiff.tokens($0).map(\.key) }
         for start in lower...upper {
+            let inRun = start <= run.upperBound
+            if inRun {
+                let retractsSomething =
+                    changedBefore
+                    || tokens[run.lowerBound..<start].contains { !TextCleanup.fillerWords.contains($0.key) }
+                guard retractsSomething else { continue }
+            }
             for (index, cue) in keyed.enumerated() where !cue.isEmpty && start + cue.count <= keys.count {
                 guard Array(keys[start..<(start + cue.count)]) == cue else { continue }
-                if Self.startsClause(tokens, at: start) || Self.endsWithComma(tokens[start + cue.count - 1]) {
-                    return phrases[index]
-                }
+                let ownComma = Self.endsWithComma(tokens[start + cue.count - 1])
+                let boundary = Self.startsClause(tokens, at: start)
+                let counts = inRun || cue.count > 1 ? (boundary || ownComma) : ownComma
+                if counts { return phrases[index] }
             }
             if clauseNo, Self.isCorrectionNo(tokens, at: start) {
                 return Self.clauseNoLabel
@@ -162,26 +182,38 @@ public enum SmoothCheck {
         var runs: [Run] = []
         var refIndex = 0
         var runStart: Int?
+        var runChangedBefore = false
+        // R index of the latest substituted, inserted or deleted word.
+        var lastChange: Int?
         func closeRun() {
             defer { runStart = nil }
             guard let start = runStart, refIndex > start else { return }
             let range = start...(refIndex - 1)
             let words = rawTokens[range].filter { !TextCleanup.fillerWords.contains($0.key) }
             guard words.count >= minimumRunWords else { return }
-            let cue = cues.cue(in: rawTokens, startingWithin: start...(range.upperBound + cueWindowWords))
+            let cue = cues.cue(in: rawTokens, run: range, changedBefore: runChangedBefore)
             let text = rawTokens[range].map(\.display).joined(separator: " ")
             runs.append(Run(wordRange: range, text: text, cue: cue))
         }
         for op in ops {
             switch op {
             case .delete:
-                if runStart == nil { runStart = refIndex }
+                if runStart == nil {
+                    runStart = refIndex
+                    runChangedBefore = lastChange.map { refIndex - $0 <= cueWindowWords } ?? false
+                }
+                lastChange = refIndex
                 refIndex += 1
-            case .same, .substitute:
+            case .same:
                 closeRun()
+                refIndex += 1
+            case .substitute:
+                closeRun()
+                lastChange = refIndex
                 refIndex += 1
             case .insert:
                 closeRun()
+                lastChange = refIndex
             }
         }
         closeRun()

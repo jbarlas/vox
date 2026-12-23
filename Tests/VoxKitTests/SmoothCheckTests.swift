@@ -137,18 +137,18 @@ final class SmoothCheckTests: XCTestCase {
 
     func testCueWithinTwelveWordsAfterTheRunCovers() {
         // Run: "set the oven to two hundred" (6 words, indices 0-5); "sorry" at 5 + 12 = 17.
-        let filler12 = "one two three four five six seven eight nine ten eleven,"
-        let raw = "set the oven to two hundred \(filler12) sorry"
-        let output = "\(filler12) sorry"
+        let filler12 = "one two three four five six seven eight nine ten eleven"
+        let raw = "set the oven to two hundred \(filler12) sorry, done"
+        let output = "\(filler12) sorry, done"
         let result = SmoothCheck.check(raw: raw, output: output)
         XCTAssertEqual(result.runs.count, 1)
         XCTAssertEqual(result.runs.first?.cue, "sorry")
     }
 
     func testCueThirteenWordsAfterTheRunDoesNotCover() {
-        let filler12 = "one two three four five six seven eight nine ten eleven twelve,"
-        let raw = "set the oven to two hundred \(filler12) sorry"
-        let output = "\(filler12) sorry"
+        let filler12 = "one two three four five six seven eight nine ten eleven twelve"
+        let raw = "set the oven to two hundred \(filler12) sorry, done"
+        let output = "\(filler12) sorry, done"
         XCTAssertTrue(SmoothCheck.check(raw: raw, output: output).smoothSuspect)
     }
 
@@ -263,5 +263,54 @@ final class SmoothCheckTests: XCTestCase {
         XCTAssertFalse(isNo("blue. No one", 1))
         XCTAssertFalse(isNo("blue, no black", 1), "no comma, no filler, no correction word")
         XCTAssertFalse(isNo("there is no the", 2), "mid-clause")
+    }
+
+    // MARK: PR #65 delta review: a cue must retract something earlier
+
+    /// A cue word opening real content, with nothing dropped or changed
+    /// before it, doesn't excuse the drop.
+    func testSentenceInitialCueOpeningTheDroppedContentDoesNotCover() {
+        let probes: [(raw: String, output: String)] = [
+            ("Actually, I'm not sure we need the pricing page yet. Ship the beta Monday.", "Ship the beta Monday."),
+            ("Ship the beta Monday. Sorry, I don't think we need the pricing page yet. Thanks everyone.",
+             "Ship the beta Monday. Thanks everyone."),
+            ("Ship the beta Monday. Actually I think the pricing page can wait a month. Thanks.",
+             "Ship the beta Monday. Thanks."),
+        ]
+        for probe in probes {
+            let result = SmoothCheck.check(raw: probe.raw, output: probe.output)
+            XCTAssertTrue(result.smoothSuspect, "\(probe.raw) → \(result.runs)")
+        }
+    }
+
+    /// A single-word cue after the run needs its own comma: "Wait until
+    /// legal replies" starts content, it doesn't retract.
+    func testSentenceStartSingleWordCueAfterTheRunDoesNotCover() {
+        let raw = "We should keep the pricing page for enterprise buyers. Wait until legal replies before launch."
+        let result = SmoothCheck.check(raw: raw, output: "Wait until legal replies before launch.")
+        XCTAssertTrue(result.smoothSuspect)
+        XCTAssertEqual(result.deleted, ["We should keep the pricing page for enterprise buyers."])
+        // With its own comma it is a retraction.
+        let retracted = "We should keep the pricing page for enterprise buyers. Wait, drop it before launch."
+        XCTAssertFalse(SmoothCheck.check(raw: retracted, output: "Drop it before launch.").smoothSuspect)
+    }
+
+    /// A cue at the very start of a run still counts when a word shortly
+    /// before the run was changed (numbers-2: "the ninth, wait, …"; coding-4:
+    /// "thirty seconds, actually make it sixty").
+    func testCueOpeningTheRunCountsAfterAChangedWord() {
+        let raw = "book the table for Friday the ninth, wait, Friday is the tenth, so Friday the tenth at seven"
+        let output = "Book the table for Friday the 10th at seven."
+        let result = SmoothCheck.check(raw: raw, output: output)
+        XCTAssertFalse(result.smoothSuspect, "\(result.runs)")
+        XCTAssertEqual(result.runs.first?.cue, "wait")
+        let later = "set the oven to two hundred degrees, actually make it one eighty, for the bread"
+        XCTAssertFalse(SmoothCheck.check(raw: later, output: "Set the oven to 180 degrees for the bread.").smoothSuspect)
+    }
+
+    /// A clause-start "no" opening the dropped content doesn't count either.
+    func testClauseNoOpeningTheDroppedContentDoesNotCover() {
+        let raw = "Ship the beta Monday. No, I don't think we need the pricing page yet. Thanks everyone."
+        XCTAssertTrue(SmoothCheck.check(raw: raw, output: "Ship the beta Monday. Thanks everyone.").smoothSuspect)
     }
 }
