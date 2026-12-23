@@ -206,10 +206,15 @@ struct PrivacyPane: View {
 
     private var eraseFailureSubject: String {
         let triggers = Set(model.eraseFailures.map(\.trigger))
-        switch (triggers.contains(.historyCleared), triggers.contains(.recordingsDeleted)) {
-        case (true, true): return "session history and recordings"
-        case (false, true): return "recordings"
-        default: return "session history"
+        let subjects = [
+            triggers.contains(.historyCleared) ? "session history" : nil,
+            triggers.contains(.recordingsDeleted) ? "recordings" : nil,
+            triggers.contains(.flaggedClipsDeleted) ? "flagged clips" : nil,
+        ].compactMap { $0 }
+        switch subjects.count {
+        case 0: return "session history"
+        case 1: return subjects[0]
+        default: return subjects.dropLast().joined(separator: ", ") + " and " + subjects.last!
         }
     }
 

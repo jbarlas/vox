@@ -191,7 +191,9 @@ public final class IssueStore: @unchecked Sendable {
             return Issue.Instant(smoothSuspect: check.smoothSuspect, deleted: check.deleted)
         }
 
-        // Refused before anything is written (checked again under the lock).
+        // Refused before anything is written (checked again under the lock),
+        // so a refused flag leaves no ground truth behind.
+        if (try store.load()).isReadOnly { throw IssueError.readOnly }
         let existing = store.entries()
         if !existing.contains(where: { $0.session == id }), existing.count >= Self.maxIssues {
             throw IssueError.tooMany(Self.maxIssues)

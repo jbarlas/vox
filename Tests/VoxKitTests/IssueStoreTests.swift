@@ -274,7 +274,9 @@ final class IssueStoreTests: XCTestCase {
     func testANewerIssuesFileIsReadOnly() throws {
         let id = try addSession()
         try SecureFile.writeAtomically(Data(#"{"version": 2, "entries": []}"#.utf8), to: files.issuesFile)
-        XCTAssertThrowsError(try IssueStore(paths: paths).flag(id)) { XCTAssertEqual($0 as? IssueError, .readOnly) }
+        XCTAssertThrowsError(try IssueStore(paths: paths).flag(id, said: "what I said")) { XCTAssertEqual($0 as? IssueError, .readOnly) }
+        // The refused flag left no ground truth behind.
+        XCTAssertFalse(exists(files.correctionsLog))
     }
 
     func testADiagnosisFromANewerBuildSurvivesARewrite() throws {
@@ -386,6 +388,59 @@ final class IssueExportTests: XCTestCase {
             at: fakeHome.appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs/Desktop"), withIntermediateDirectories: true)
         XCTAssertThrowsError(try exporter.check(desktop))
         XCTAssertNoThrow(try exporter.check(fakeHome.appendingPathComponent("Documents/export")))
+    }
+
+    func testExportRefusesANetworkVolumeUnlessAllowed() throws {
+        let remote = IssueExporter(paths: paths, home: fakeHome, isLocalVolume: { _ in false })
+        let destination = root.appendingPathComponent("smb/export")
+        XCTAssertThrowsError(try remote.export(to: destination)) { error in
+            guard case .network = error as? IssueExporter.Refusal else { return XCTFail("\(error)") }
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+        XCTAssertNoThrow(try remote.check(destination, allowNetwork: true))
+    }
+
+    func testExportRefusesOlderSyncClientFolders() throws {
+        for relative in ["Dropbox/x", "Dropbox (Team)/x", "OneDrive/x", "OneDrive - Example Co/x", "Google Drive/x", "Sync/x", "Resilio Sync/x"] {
+            XCTAssertThrowsError(try exporter.check(fakeHome.appendingPathComponent(relative)), relative) { error in
+                guard case .synced = error as? IssueExporter.Refusal else { return XCTFail("\(relative): \(error)") }
+            }
+            XCTAssertNoThrow(try exporter.check(fakeHome.appendingPathComponent(relative), allowSynced: true), relative)
+        }
+        for relative in ["Synced notes/x", "Dropboxes/x", "exports/x"] {
+            XCTAssertNoThrow(try exporter.check(fakeHome.appendingPathComponent(relative)), relative)
+        }
+    }
+
+    func testExportRefusesAnythingBelowASyncRootMarker() throws {
+        for marker in [".stfolder", ".dropbox", ".sync/ID"] {
+            let base = root.appendingPathComponent("elsewhere-\(UUID().uuidString)")
+            let markerURL = base.appendingPathComponent(marker)
+            try FileManager.default.createDirectory(at: markerURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data().write(to: markerURL)
+            XCTAssertThrowsError(try exporter.check(base.appendingPathComponent("deep/export")), marker) { error in
+                guard case .synced = error as? IssueExporter.Refusal else { return XCTFail("\(marker): \(error)") }
+            }
+        }
+        // A bare .sync folder (no Resilio ID) isn't a sync root.
+        let plain = root.appendingPathComponent("plain")
+        try FileManager.default.createDirectory(at: plain.appendingPathComponent(".sync"), withIntermediateDirectories: true)
+        XCTAssertNoThrow(try exporter.check(plain.appendingPathComponent("export")))
+    }
+
+    func testAnEraseDuringExportRemovesThePartialExport() throws {
+        _ = try flagOne()
+        var exporter = self.exporter
+        exporter.afterCopy = { try? SessionHistory(paths: self.paths, limit: nil).clear() }
+        let destination = root.appendingPathComponent("raced")
+        XCTAssertThrowsError(try exporter.export(to: destination)) { XCTAssertTrue($0 is IssueExporter.ErasedDuringExport, "\($0)") }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+        // Into an existing empty folder: emptied again, the folder kept.
+        _ = try flagOne()
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        exporter.afterCopy = { RecordingStore(paths: self.paths).deleteAll() }
+        XCTAssertThrowsError(try exporter.export(to: destination))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: destination.path), [])
     }
 
     func testExportRefusesANonEmptyFolder() throws {

@@ -8,8 +8,16 @@ import Foundation
 /// - inside a git work tree (`--allow-repo`);
 /// - synced: an iCloud item (`isUbiquitousItem`), under
 ///   `~/Library/Mobile Documents` or `~/Library/CloudStorage` (Dropbox,
-///   OneDrive, Google Drive…), or in Desktop or Documents while iCloud syncs
-///   them (`--allow-synced`).
+///   OneDrive, Google Drive…), in Desktop or Documents while iCloud syncs
+///   them, in an older sync client's home folder (`~/Dropbox`, `~/OneDrive…`,
+///   `~/Google Drive`, `~/Sync`, `~/Resilio Sync`), or anywhere below a sync
+///   root's marker (`.dropbox`, Syncthing's `.stfolder`, Resilio's `.sync`)
+///   (`--allow-synced`);
+/// - on a volume that isn't local: an SMB, AFP or NFS mount, an autofs home
+///   (`--allow-network`).
+///
+/// An erase (History clear, recordings delete-all) that lands while it
+/// copies deletes the half-written export and fails it.
 ///
 /// The checks look at the destination's nearest existing ancestor with
 /// symbolic links resolved, so a link can't hide where it points.
@@ -17,6 +25,7 @@ public struct IssueExporter {
     public enum Refusal: Error, Equatable, CustomStringConvertible {
         case gitWorkTree(String)
         case synced(String)
+        case network(String)
         case notEmpty(String)
         case notADirectory(String)
 
@@ -26,6 +35,8 @@ public struct IssueExporter {
                 "Not exporting into a git work tree (\(root)): the export holds your private audio and transcripts. Pass --allow-repo to do it anyway."
             case .synced(let why):
                 "Not exporting to a synced folder (\(why)): the export holds your private audio and transcripts, and syncing would upload them. Pass --allow-synced to do it anyway."
+            case .network(let path):
+                "Not exporting to a network volume (\(path)): the export holds your private audio and transcripts, and writing there sends them to another machine. Pass --allow-network to do it anyway."
             case .notEmpty(let path):
                 "\(path) already exists and isn't empty. Export into a new folder."
             case .notADirectory(let path):
@@ -52,6 +63,13 @@ public struct IssueExporter {
         public var note: String?
     }
 
+    /// An erase ran while exporting; the partial export was deleted.
+    public struct ErasedDuringExport: Error, CustomStringConvertible {
+        public var description: String {
+            "Vox data was deleted while exporting (session history cleared or recordings deleted), so the partial export was removed."
+        }
+    }
+
     public struct Summary: Equatable {
         public var issues: Int
         public var clips: Int
@@ -59,15 +77,32 @@ public struct IssueExporter {
 
     public let paths: VoxPaths
     public let home: URL
+    /// Whether a URL is on a local volume (tests stub it).
+    let isLocalVolume: (URL) -> Bool
+    /// Tests: runs after the files are copied, before the erase re-check.
+    var afterCopy: (() -> Void)?
 
     public init(paths: VoxPaths, home: URL = FileManager.default.homeDirectoryForCurrentUser) {
+        self.init(paths: paths, home: home, isLocalVolume: Self.volumeIsLocal)
+    }
+
+    init(paths: VoxPaths, home: URL, isLocalVolume: @escaping (URL) -> Bool) {
         self.paths = paths
         self.home = home
+        self.isLocalVolume = isLocalVolume
+    }
+
+    /// `volumeIsLocal`; unknown counts as local only when the key is unavailable.
+    static func volumeIsLocal(_ url: URL) -> Bool {
+        (try? url.resourceValues(forKeys: [.volumeIsLocalKey]))?.volumeIsLocal ?? true
     }
 
     /// Throws a `Refusal` if `destination` isn't allowed.
-    public func check(_ destination: URL, allowRepo: Bool = false, allowSynced: Bool = false) throws {
+    public func check(_ destination: URL, allowRepo: Bool = false, allowSynced: Bool = false, allowNetwork: Bool = false) throws {
         let resolved = Self.resolvedExistingAncestor(of: destination)
+        if !allowNetwork, !isLocalVolume(resolved.existing) {
+            throw Refusal.network(resolved.existing.path)
+        }
         if !allowRepo, let root = Self.gitWorkTreeRoot(containing: resolved.existing) {
             throw Refusal.gitWorkTree(root.path)
         }
@@ -83,9 +118,32 @@ public struct IssueExporter {
     }
 
     @discardableResult
-    public func export(to destination: URL, allowRepo: Bool = false, allowSynced: Bool = false) throws -> Summary {
-        try check(destination, allowRepo: allowRepo, allowSynced: allowSynced)
+    public func export(to destination: URL, allowRepo: Bool = false, allowSynced: Bool = false, allowNetwork: Bool = false) throws -> Summary {
+        try check(destination, allowRepo: allowRepo, allowSynced: allowSynced, allowNetwork: allowNetwork)
+        // Captured before reading anything exported.
+        let generation = EraseGeneration(paths: paths)
+        let begunAt = generation.capture()
+        let existed = FileManager.default.fileExists(atPath: destination.path)
         try SecureFile.createDirectory(at: destination)
+        do {
+            let summary = try write(to: destination)
+            afterCopy?()
+            guard generation.permitsWrite(begunAt: begunAt, scopes: [.history, .audio]) else { throw ErasedDuringExport() }
+            return summary
+        } catch {
+            // Never leave half an export (or one an erase overtook) behind.
+            if existed {
+                for name in (try? FileManager.default.contentsOfDirectory(atPath: destination.path)) ?? [] {
+                    try? FileManager.default.removeItem(at: destination.appendingPathComponent(name))
+                }
+            } else {
+                try? FileManager.default.removeItem(at: destination)
+            }
+            throw error
+        }
+    }
+
+    private func write(to destination: URL) throws -> Summary {
         let store = IssueStore(paths: paths)
         let issues = store.issues()
         var manifest = Data()
@@ -132,6 +190,24 @@ public struct IssueExporter {
         return Resolved(existing: resolved, full: rest.reduce(resolved) { $0.appendingPathComponent($1) })
     }
 
+    static let legacySyncFolders: [(String, String)] = [
+        ("Dropbox", "Dropbox"), ("OneDrive", "OneDrive"), ("Google Drive", "Google Drive"),
+        ("Sync", "Syncthing"), ("Resilio Sync", "Resilio Sync"),
+    ]
+
+    /// A sync client's marker in the folder or an ancestor.
+    static func syncRootMarker(containing url: URL) -> String? {
+        let markers = [(".dropbox", "Dropbox"), (".stfolder", "Syncthing"), (".sync/ID", "Resilio Sync")]
+        var current = url.standardizedFileURL
+        while true {
+            for (marker, name) in markers where FileManager.default.fileExists(atPath: current.appendingPathComponent(marker).path) {
+                return "\(name) (\(current.path))"
+            }
+            guard current.pathComponents.count > 1 else { return nil }
+            current = current.deletingLastPathComponent().standardizedFileURL
+        }
+    }
+
     static func gitWorkTreeRoot(containing url: URL) -> URL? {
         var current = url.standardizedFileURL
         while true {
@@ -151,6 +227,14 @@ public struct IssueExporter {
         }
         if under("Library/Mobile Documents") { return "iCloud Drive" }
         if under("Library/CloudStorage") { return "a cloud storage provider (Dropbox, OneDrive, Google Drive…)" }
+        // Older sync clients' home folders ("OneDrive - Company", "Dropbox (Team)").
+        let relative = path.hasPrefix(home.path + "/") ? String(path.dropFirst(home.path.count + 1)) : nil
+        if let first = relative?.split(separator: "/").first.map(String.init) {
+            for (prefix, name) in Self.legacySyncFolders where first == prefix || (prefix != "Sync" && first.hasPrefix(prefix + " ")) {
+                return "\(name) (~/\(first))"
+            }
+        }
+        if let root = Self.syncRootMarker(containing: resolved.existing) { return root }
         for folder in ["Desktop", "Documents"] where under(folder) {
             // iCloud's "Desktop & Documents Folders" keeps them in iCloud Drive.
             let synced = home.appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs/\(folder)").path

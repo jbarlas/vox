@@ -225,8 +225,9 @@ extension Issues {
                 Writes into a new folder, owner-only. The export holds your \
                 private audio and transcripts, so it refuses a git work tree \
                 (--allow-repo) and a synced folder: iCloud Drive, a cloud storage \
-                provider, or Desktop and Documents while iCloud syncs them \
-                (--allow-synced).
+                provider, an older Dropbox, OneDrive, Google Drive, Syncthing or \
+                Resilio folder, or Desktop and Documents while iCloud syncs them \
+                (--allow-synced), and a network volume (--allow-network).
                 """
         )
 
@@ -241,14 +242,20 @@ extension Issues {
         @Flag(help: "Allow a destination that syncs to the cloud.")
         var allowSynced = false
 
+        @Flag(help: "Allow a destination on a network volume.")
+        var allowNetwork = false
+
         func run() throws {
             let destination = URL(fileURLWithPath: (directory as NSString).expandingTildeInPath).standardizedFileURL
             do {
                 let summary = try IssueExporter(paths: configOptions.paths)
-                    .export(to: destination, allowRepo: allowRepo, allowSynced: allowSynced)
+                    .export(to: destination, allowRepo: allowRepo, allowSynced: allowSynced, allowNetwork: allowNetwork)
                 Stdout.write("Exported \(summary.issues) flagged dictation\(summary.issues == 1 ? "" : "s") and \(summary.clips) clip\(summary.clips == 1 ? "" : "s") to \(destination.path). It holds private audio and text.")
             } catch let refusal as IssueExporter.Refusal {
                 Stderr.write("vox: \(refusal)")
+                throw ExitCode(1)
+            } catch let erased as IssueExporter.ErasedDuringExport {
+                Stderr.write("vox: \(erased)")
                 throw ExitCode(1)
             }
         }

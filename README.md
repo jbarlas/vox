@@ -803,8 +803,11 @@ vox issues export ~/vox-issues                        # manifest.jsonl + audio/,
 
 `vox issues export` refuses a folder inside a git work tree (`--allow-repo`)
 and a synced one: iCloud Drive, `~/Library/CloudStorage` (Dropbox, OneDrive,
-Google Drive), or Desktop and Documents while iCloud syncs them
-(`--allow-synced`). Each manifest line is `{id, audio, said, heard, pasted,
+Google Drive), an older client's `~/Dropbox`, `~/OneDrive…`, `~/Google Drive`,
+`~/Sync` (Syncthing) or `~/Resilio Sync`, any folder below a sync root's marker,
+or Desktop and Documents while iCloud syncs them (`--allow-synced`). It also
+refuses a network volume, such as an SMB, AFP or NFS mount (`--allow-network`).
+An erase that lands mid-export removes what it wrote. Each manifest line is `{id, audio, said, heard, pasted,
 mode, model, flagged_at, smooth_suspect, note}`.
 
 Insights keeps its own files next to it: `insights.jsonl` (one row of counts

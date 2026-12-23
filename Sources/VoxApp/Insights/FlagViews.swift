@@ -59,9 +59,10 @@ struct FlagSheet: View {
                     .voxEditor()
                     .frame(height: 64)
                     .accessibilityLabel("What did you say? (optional)")
-                Text("Saved as what you meant, to measure Vox against. It never changes your vocabulary.")
+                Text("Saved as what you meant, to measure Vox against. It never changes your vocabulary, and stays with your corrections until you clear session history, even if you unflag.")
                     .font(.caption)
                     .foregroundStyle(VoxTheme.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Label(
                 hasClip
@@ -106,7 +107,7 @@ struct FlaggedIssueBox: View {
                 Spacer(minLength: 8)
                 Button("Unflag", action: unflag)
                     .voxButton(.secondary, size: .small)
-                    .help("Removes the flag and deletes its kept clip.")
+                    .help("Removes the flag and deletes its kept clip. Your answer to \"What did you say?\" stays with your corrections until you clear session history.")
             }
             if let check = flagged.checkLine {
                 Text(check)
