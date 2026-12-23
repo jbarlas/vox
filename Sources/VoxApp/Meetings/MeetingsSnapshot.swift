@@ -42,9 +42,11 @@ enum MeetingsSnapshot {
             for appearance in [NSAppearance.Name.aqua, .darkAqua] {
                 let scheme = appearance == .darkAqua ? "dark" : "light"
                 let url = output.appendingPathComponent("meetings-download-sheet\(expanded ? "-details" : "")-\(scheme).png")
-                let sheet = SpeakerDetectionDownloadSheet(
-                    folder: state.meetings.models.directory, showsDetails: expanded, download: {}, cancel: {}
-                )
+                // The owner's folder as it would read (shown, never touched),
+                // not the scratch home's /private/tmp path.
+                let folder = FileManager.default.homeDirectoryForCurrentUser
+                    .appendingPathComponent("Library/Application Support/Vox/models/diarization/speaker-diarization-coreml")
+                let sheet = SpeakerDetectionDownloadSheet(folder: folder, showsDetails: expanded, download: {}, cancel: {})
                 let probe = NSHostingView(rootView: sheet)
                 RunLoop.main.run(until: Date().addingTimeInterval(0.2))
                 InsightsSnapshot.render(sheet, size: CGSize(width: 440, height: probe.fittingSize.height), appearance: appearance, to: url)

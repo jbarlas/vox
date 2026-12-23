@@ -143,7 +143,8 @@ vox meeting models remove
   shows the size, and offers Download, which asks first in a sheet: what it's
   for, the size, and the models' CC BY 4.0 credits (title, creator, source
   and license links, and that the files are modified). Details holds the
-  pinned revision, the SHA-256 check, the models folder and the same links
+  pinned revision, the SHA-256 check, the models folder (shortened, with
+  Show in Finder) and the same links
   as buttons, so the keyboard reaches them. About Vox credits whisper.cpp,
   FluidAudio and the CC-BY-4.0 weights.
 

@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import VoxKit
 
@@ -61,11 +62,21 @@ struct SpeakerDetectionDownloadSheet: View {
             Text("""
                 From Hugging Face (\(DiarizationModels.repository), revision \
                 \(DiarizationModels.revision.prefix(7))). Vox checks every file's SHA-256 before \
-                using it and keeps the models in \((folder.path as NSString).abbreviatingWithTildeInPath).
+                using it and keeps the models in:
                 """)
                 .foregroundStyle(VoxTheme.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
+            HStack(spacing: 8) {
+                Text(Self.shortPath(folder))
+                    .foregroundStyle(VoxTheme.secondaryText)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(folder.path)
+                    .textSelection(.enabled)
+                Button("Show in Finder") { Self.showInFinder(folder) }
+                    .voxLink()
+                    .fixedSize()
+            }
             VStack(alignment: .leading, spacing: 4) {
                 link("Fluid Inference's Core ML models", DiarizationModels.repositoryURL)
                 link("pyannote speaker-diarization-community-1", DiarizationModels.upstreamURL)
@@ -85,6 +96,25 @@ struct SpeakerDetectionDownloadSheet: View {
         .help(url.absoluteString)
         .accessibilityAddTraits(.isLink)
         .accessibilityHint(url.host ?? "")
+    }
+
+    /// The folder with the home folder as `~` and everything below Vox's
+    /// support folder elided: "~/Library/Application Support/Vox/…". The
+    /// full path is the tooltip; Show in Finder opens it.
+    static func shortPath(_ folder: URL) -> String {
+        let parts = (folder.path as NSString).abbreviatingWithTildeInPath.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count > 5 else { return parts.joined(separator: "/") }
+        return (parts.prefix(4) + ["…"]).joined(separator: "/")
+    }
+
+    /// Selects the folder in Finder, or its nearest existing parent before
+    /// the download has made it.
+    static func showInFinder(_ folder: URL) {
+        var url = folder
+        while !FileManager.default.fileExists(atPath: url.path), url.pathComponents.count > 1 {
+            url.deleteLastPathComponent()
+        }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
     }
 
     /// The credits line, with the work, its converter and the license as
