@@ -14,8 +14,9 @@ public struct InsightsSessionText: Sendable, Equatable {
     public var original: String?
     /// The mode's error when it failed and `fallback` was pasted instead.
     public var modeFailure: String?
-    /// With `modeFailure`: what was pasted instead. `nil` (an entry from
-    /// before the cleanup fallback) means the original transcript.
+    /// With `modeFailure`: what was pasted instead. `nil` here means the
+    /// original transcript; `init(entry:)` infers it for an entry that has
+    /// no `fallback` (see `inferredFallback`).
     public var fallback: ModeFallback?
     /// The model whose re-transcription replaced the original transcript
     /// (Recent sessions › Replace original transcript…).
@@ -56,8 +57,24 @@ public struct InsightsSessionText: Sendable, Equatable {
         // local cleanup (or the original transcript) delivered
         // (DictationPipeline).
         let failure = entry.success == false ? (entry.errorMessage ?? "The mode failed") : nil
-        self.init(pasted: entry.transcript, original: entry.rawTranscript, modeFailure: failure, fallback: entry.fallback)
+        self.init(
+            pasted: entry.transcript, original: entry.rawTranscript, modeFailure: failure,
+            fallback: Self.inferredFallback(for: entry)
+        )
         self.retranscribedWith = entry.retranscribedWith
+    }
+
+    /// What a failed entry delivered. An entry with no `fallback` was written
+    /// before the field existed, or rewritten by an older Vox that drops it:
+    /// text that differs from the raw transcript can only be the cleanup
+    /// (the raw fallback delivers whisper's text as is), so it is inferred.
+    public static func inferredFallback(for entry: SessionEntry) -> ModeFallback? {
+        guard entry.success == false else { return nil }
+        if let fallback = entry.fallback { return fallback }
+        guard let raw = entry.rawTranscript?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return .raw
+        }
+        return entry.transcript.trimmingCharacters(in: .whitespacesAndNewlines) == raw ? .raw : .cleanup
     }
 
     /// The Pasted text | Original transcript switch only shows when there

@@ -304,7 +304,10 @@ tiny/base/small.en into it).
   transcript with words in it does `transcript` fall back to
   `rawTranscript` (`fallback == .raw`). History keeps both the failure
   (`success: false`) and `SessionEntry.fallback`; the HUD and Recent
-  sessions say "cleaned up without AI". Preserve this if you touch that
+  sessions say "cleaned up without AI". An older Vox that rewrites
+  `sessions.json` drops `fallback`, so Recent sessions infers it
+  (`InsightsSessionText.inferredFallback`: failed text that differs from
+  `rawTranscript` was the cleanup). Preserve this if you touch that
   code path — don't let a mode/LLM failure bubble up and discard a good
   transcript, and keep the fallback local (no network).
 

@@ -172,6 +172,32 @@ final class ModeFallbackTests: XCTestCase {
         XCTAssertFalse(clean.contains("fallback"), clean)
     }
 
+    /// rev-vox-59-adv: an older Vox rewriting sessions.json drops `fallback`.
+    /// A failed row whose text differs from the raw transcript was cleaned
+    /// up, so it must not say the original was delivered.
+    func testRowWrittenWithoutFallbackInfersItFromTheText() throws {
+        func decode(transcript: String, raw: String?) throws -> InsightsSessionText? {
+            var object: [String: Any] = [
+                "id": "8D3C2E3B-8C61-4E4A-9E6B-2E0F3E1A9C11", "transcript": transcript, "mode": "smooth",
+                "model": "base.en", "createdAt": 0, "success": false, "errorMessage": "Mode 'smooth' failed",
+            ]
+            if let raw { object["rawTranscript"] = raw }
+            let entry = try JSONDecoder().decode(SessionEntry.self, from: JSONSerialization.data(withJSONObject: object))
+            XCTAssertNil(entry.fallback, "written without the field")
+            return InsightsSessionText(entry: entry)
+        }
+        let cleaned = try decode(transcript: TextCleanup.clean(spoken), raw: spoken)
+        XCTAssertEqual(cleaned?.fallback, .cleanup)
+        XCTAssertEqual(cleaned?.modeFailureLabel, "mode failed · cleaned up without AI")
+        XCTAssertEqual(cleaned?.modeFailureNote, "Mode 'smooth' failed. Vox cleaned up the transcript without AI instead.")
+
+        // Pre-change rows delivered whisper's text as is.
+        let raw = try decode(transcript: spoken, raw: "  \(spoken) ")
+        XCTAssertEqual(raw?.fallback, .raw)
+        XCTAssertEqual(raw?.modeFailureNote, "Mode 'smooth' failed. Vox delivered the original transcript instead.")
+        XCTAssertEqual(try decode(transcript: spoken, raw: nil)?.fallback, .raw, "no raw text to compare: say nothing new")
+    }
+
     // MARK: - Wording
 
     func testHUDSaysCleanedUpWithoutAI() {
@@ -201,10 +227,11 @@ final class ModeFallbackTests: XCTestCase {
         XCTAssertEqual(text?.modeFailureNote, "Mode 'smooth' failed. Vox cleaned up the transcript without AI instead.")
         XCTAssertEqual(text?.showsSwitch, true, "the cleaned text differs, so the original is one tab away")
 
-        entry.fallback = nil
-        let old = InsightsSessionText(entry: entry)
-        XCTAssertEqual(old?.modeFailureLabel, "mode failed")
-        XCTAssertEqual(old?.modeFailureNote, "Mode 'smooth' failed. Vox delivered the original transcript instead.")
+        entry.fallback = .raw
+        entry.transcript = spoken
+        let raw = InsightsSessionText(entry: entry)
+        XCTAssertEqual(raw?.modeFailureLabel, "mode failed")
+        XCTAssertEqual(raw?.modeFailureNote, "Mode 'smooth' failed. Vox delivered the original transcript instead.")
 
         entry.success = true
         entry.fallback = .cleanup
