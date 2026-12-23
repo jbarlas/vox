@@ -351,6 +351,18 @@ tiny/base/small.en into it).
   dictation was (corpus terms included). `vox bench-words` (hidden, run by
   `scripts/measure-token-timestamps.sh`) measures what token timestamps cost.
 
+- **FluidAudio downloads models on its own if you let it.** Its
+  `OfflineDiarizerManager.prepareModels()` and `OfflineDiarizerModels.load`
+  fetch from Hugging Face whenever a file is missing. `FluidAudioDiarizer`
+  loads the pinned, checksummed bundles from `DiarizationModels.directory`
+  with `MLModel(contentsOf:)` instead; keep it that way, since Vox downloads
+  models only when the user asks. FluidAudio is also why the minimum is
+  macOS 14 (`VOX_DIARIZER=none` builds without it), and why speaker detection
+  is skipped on macOS 14 itself, where a Core ML bug crashes it (#878).
+  FluidAudio mirrors its debug logs to stderr unless
+  `AppLogger.mirrorsToConsole` is false. Updating its weights means a new
+  `DiarizationModels.revision` and new per-file SHA-256s, not just a URL.
+
 - **`initial_prompt` is a soft bias, not a hard constraint.** A seeded
   "Lightswitch" can still come back from whisper.cpp as "light switch",
   because the model's prior for two common words beats the prompt's nudge.

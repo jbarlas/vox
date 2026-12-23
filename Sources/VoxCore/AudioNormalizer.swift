@@ -35,6 +35,11 @@ public enum AudioNormalizer {
         else {
             throw VoxError(code: .audio, message: "Could not build a 16 kHz mono converter", detail: url.path)
         }
+        // Mix every channel into the mono result. Without this the converter
+        // keeps only the first channel, so a stereo call recording with the
+        // other side on the right lost them entirely. A mono file is
+        // unchanged.
+        converter.downmix = true
 
         let frameCapacity: AVAudioFrameCount = 16_384
         guard

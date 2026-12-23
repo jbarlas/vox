@@ -20,12 +20,26 @@ let whisperHeaderSearchPath: [SwiftSetting] = [
     .unsafeFlags(["-Xcc", "-I" + whisperInstall + "/include"])
 ]
 
+// Speaker detection for Meetings (`docs/meetings.md`): FluidAudio, which
+// requires macOS 14, Vox's minimum. `VOX_DIARIZER=none` builds without
+// it (still macOS 14; meetings then get one speaker). Its CoreML
+// weights are never bundled or fetched at build time: the user downloads
+// them (`vox meeting models download`).
+let fluidAudio = ProcessInfo.processInfo.environment["VOX_DIARIZER"] != "none"
+let diarizerPackages: [Package.Dependency] = fluidAudio
+    ? [.package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.18.8")]
+    : []
+let diarizerDependencies: [Target.Dependency] = fluidAudio
+    ? [.product(name: "FluidAudio", package: "FluidAudio")]
+    : []
+let diarizerSettings: [SwiftSetting] = fluidAudio ? [.define("VOX_FLUIDAUDIO")] : []
+
 let macOSTargets: [Target] = [
     .systemLibrary(name: "CWhisper", path: "Sources/CWhisper"),
     .target(
         name: "VoxCore",
-        dependencies: ["VoxKit", "CWhisper"],
-        swiftSettings: whisperHeaderSearchPath,
+        dependencies: ["VoxKit", "CWhisper"] + diarizerDependencies,
+        swiftSettings: whisperHeaderSearchPath + diarizerSettings,
         linkerSettings: [
             // `make whisper` (scripts/build-whisper.sh) installs a single
             // merged static archive here so this flag list never has to track
@@ -67,17 +81,19 @@ let macOSProducts: [Product] = [
 #else
 let macOSTargets: [Target] = []
 let macOSProducts: [Product] = []
+let fluidAudio = false
+let diarizerPackages: [Package.Dependency] = []
 #endif
 
 let package = Package(
     name: "Vox",
-    platforms: [.macOS(.v13)],
+    platforms: [.macOS(.v14)],
     products: [
         .library(name: "VoxKit", targets: ["VoxKit"])
     ] + macOSProducts,
     dependencies: [
         .package(url: "https://github.com/apple/swift-argument-parser", from: "1.3.0")
-    ],
+    ] + diarizerPackages,
     targets: [
         .target(name: "VoxKit"),
         .testTarget(name: "VoxKitTests", dependencies: ["VoxKit"]),

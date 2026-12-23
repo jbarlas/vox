@@ -168,7 +168,70 @@ public enum WordDiff {
         alignKeys(reference: ref.map(\.key), hypothesis: hyp.map(\.key))
     }
 
+    /// Inputs up to this many DP cells get the full alignment (every
+    /// dictation does); longer ones, a meeting's whole transcript, get
+    /// `alignKeysLinear`, whose time and memory grow linearly.
+    static let fullAlignmentCells = 1_000_000
+
     static func alignKeys(reference ref: [String], hypothesis hyp: [String]) -> [IndexedOp] {
+        if (ref.count + 1) * (hyp.count + 1) > fullAlignmentCells {
+            return alignKeysLinear(reference: ref, hypothesis: hyp)
+        }
+        return alignKeysFull(reference: ref, hypothesis: hyp)
+    }
+
+    /// Two pointers over both lists: equal words pair up as they come; at a
+    /// difference, a full alignment of the next `window` words on each side
+    /// decides the edits up to its first shared word, and the walk resumes
+    /// there. O((n + m) · window²) time, O(window²) extra memory. Between
+    /// differences more than `window` words apart it is exactly the full
+    /// alignment's result; a longer run of changes is paired within each
+    /// window.
+    static func alignKeysLinear(reference ref: [String], hypothesis hyp: [String], window: Int = 64) -> [IndexedOp] {
+        let n = ref.count
+        let m = hyp.count
+        var ops: [IndexedOp] = []
+        ops.reserveCapacity(max(n, m))
+        var i = 0
+        var j = 0
+        while i < n, j < m {
+            if ref[i] == hyp[j] {
+                ops.append(.same(reference: i, hypothesis: j))
+                i += 1
+                j += 1
+                continue
+            }
+            let local = alignKeysFull(reference: Array(ref[i..<min(n, i + window)]), hypothesis: Array(hyp[j..<min(m, j + window)]))
+            var usedRef = 0
+            var usedHyp = 0
+            for op in local {
+                switch op {
+                case .same(let r, let h):
+                    ops.append(.same(reference: i + r, hypothesis: j + h))
+                    usedRef = r + 1
+                    usedHyp = h + 1
+                case .substitute(let r, let h):
+                    ops.append(.substitute(reference: i + r, hypothesis: j + h))
+                    usedRef = r + 1
+                    usedHyp = h + 1
+                case .delete(let r):
+                    ops.append(.delete(reference: i + r))
+                    usedRef = r + 1
+                case .insert(let h):
+                    ops.append(.insert(hypothesis: j + h))
+                    usedHyp = h + 1
+                }
+                if case .same = op { break }
+            }
+            i += usedRef
+            j += usedHyp
+        }
+        while i < n { ops.append(.delete(reference: i)); i += 1 }
+        while j < m { ops.append(.insert(hypothesis: j)); j += 1 }
+        return ops
+    }
+
+    static func alignKeysFull(reference ref: [String], hypothesis hyp: [String]) -> [IndexedOp] {
         let n = ref.count
         let m = hyp.count
         // cost[i][j]: edits to turn ref[..<i] into hyp[..<j].
