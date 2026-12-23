@@ -1,52 +1,78 @@
 import Foundation
 import XCTest
 
-/// Ties the views to `VoxColorSpec`: `VoxColorSpecTests` proves the palette
-/// meets 4.5:1, and this scan of `Sources/VoxApp` fails on any text colour
-/// drawn from outside it. System colours (`.secondary`, `.tertiary`,
-/// `.red`, `.orange`, the tint, `VoxTheme.accent`) fall below 4.5:1 on
-/// glass, and so does a tested colour made translucent.
+/// Ties the views to `VoxColorSpec` with an allowlist. `VoxColorSpecTests`
+/// proves the palette meets 4.5:1; this scan of every file in
+/// `Sources/VoxApp` outside the palette file (`exempt`) fails on any colour or
+/// ShapeStyle that doesn't come from it:
 ///
-/// The scan is call-aware, not line-based: it finds each
-/// `foregroundStyle(` / `tint(` call and checks its whole argument, up to
-/// the matching parenthesis and across lines. A call can opt out with
-/// `// contrast-ok: <reason>` on any of its lines (a chart mark, a fill),
-/// so each exception is visible in review.
+/// - In a `foregroundStyle`/`foregroundColor`/`tint`/`accentColor`
+///   argument, only `VoxTheme`'s text colours, `VoxTheme.accent` (tint),
+///   `Color.primary`/`.primary`, `Color.white`/`.white` (on indigo),
+///   `palette.…`, `nil`, and opacity on primary at ≥ 70% or a named
+///   palette alpha. Any other `.member` style, `Color.`, constructor or
+///   opacity fails.
+/// - Anywhere: `Color.<x>` other than primary/white/black/clear, `Color(`,
+///   `Color.init`, `.init(white:/red:`, `NSColor`, `HierarchicalShapeStyle`,
+///   a system colour or ShapeStyle name (`.red`, `.tertiary`, `.placeholder`,
+///   `.link`, …), `foregroundColor`, `.accentColor`.
+/// - Tint-drawn text: `.buttonStyle(.link/.borderless/.borderlessButton)`,
+///   `Link(`, a markdown link in a string, a raw `.menuStyle`, a raw
+///   `TextField` (its placeholder is ~2:1).
+/// - Opacity on a view (`).opacity(` or a line starting `.opacity(`): it
+///   fades text below the tested values.
+///
+/// False positives are expected. Each needs `// contrast-ok: <reason>` on a
+/// line the finding spans, and every waiver must appear in `waivers` below,
+/// so a new exception shows up in review as a change to this file.
 final class TextColorLintTests: XCTestCase {
     private static let sources: URL = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .appendingPathComponent("Sources/VoxApp")
 
-    /// Where the palette and the styled primitives live: these may use the
-    /// raw APIs, to build the tested ones.
-    private static let primitives: Set<String> = ["VoxTheme.swift"]
+    /// The palette file builds the tested colours from raw ones, and the
+    /// offscreen render harness draws a stand-in desktop; neither is UI text.
+    static let exempt: Set<String> = ["VoxTheme.swift", "InsightsSnapshot.swift"]
 
-    private static func regex(_ pattern: String) -> NSRegularExpression {
-        try! NSRegularExpression(pattern: pattern)
-    }
-
-    /// Anything in a foreground argument that isn't a tested text colour.
-    private static let badForeground: [(String, NSRegularExpression)] = [
-        ("system colour", regex(#"(?<![A-Za-z])\.(secondary|tertiary|quaternary|red|orange|yellow|green|blue|indigo|purple|pink|mint|teal|cyan|gray|brown|tint)\b"#)),
-        ("accent fill colour as text", regex(#"accentColor|VoxTheme\.accent\b(?!Text)"#)),
-        ("constructed colour", regex(#"\bColor\(|NSColor|nsColor"#)),
-        // Opacity only on primary, and only at ≥ 70% (or the palette's
-        // tested quiet alpha); a translucent tested colour is untested.
-        ("translucent colour", regex(#"(?<!Color\.primary)(?<!\.primary)\.opacity\("#)),
-        ("primary under 70%", regex(#"primary\.opacity\(0?\.[0-6]"#)),
+    /// Every `// contrast-ok:` in Sources/VoxApp, as "File.swift: reason".
+    static let waivers: [String] = [
+        "AppModesPane.swift: drawn as a primary voxButton (white on indigo)",
+        "InsightsPane.swift: chart area fill",
+        "InsightsPane.swift: chart rule line",
+        "MainMenu.swift: a menu item kind, not a colour",
+        "RecentSessionsCard.swift: AttributedString's attribute, set to the tested colour",
+        "RecentSessionsCard.swift: dashed border, not text",
+        "RecentSessionsCard.swift: focus ring shown or hidden, not text",
+        "RecordingOverlay.swift: pulsing recording dot, not text",
+        "VoxWindowView.swift: glass tint, not text",
     ]
 
-    /// `tint(` may only be the window's indigo, primary, or cleared.
-    private static let allowedTint = regex(#"^\s*(VoxTheme\.accent|Color\.primary|nil)\s*$"#)
+    private static func regex(_ pattern: String, _ options: NSRegularExpression.Options = []) -> NSRegularExpression {
+        try! NSRegularExpression(pattern: pattern, options: options)
+    }
 
-    private static let wholeFile: [(String, NSRegularExpression)] = [
-        ("foregroundColor (use foregroundStyle with a VoxTheme colour)", regex(#"\bforegroundColor\b"#)),
-        // A borderless Menu draws its label in the window's tint (indigo,
-        // 1.7:1 on dark glass): use voxMenuCapsule() or voxMenuText().
+    /// System colour and ShapeStyle names, caught anywhere as `.name`.
+    /// `.secondary` and `.link` are left to the argument check: they are
+    /// also Vox's button kind and a button style (caught on its own).
+    static let styleNames = "tertiary|quaternary|quinary|placeholder|selection|separator|accentColor|red|orange|yellow|green|blue|indigo|purple|pink|mint|teal|cyan|gray|grey|brown"
+
+    /// What a colour argument may contain, removed before the residue check.
+    private static let allowedInArgument = regex(
+        #"VoxTheme\.(secondaryText|headerText|accentText|warningText|destructiveText|accent)\b"#
+            + #"|(?:Color)?\.primary\.opacity\(\s*(?:0?\.[7-9]\d*|1(?:\.0*)?|palette\.\w+|VoxColorSpec\.\w+|selected \? 1 : palette\.\w+)\s*\)"#
+            + #"|\bpalette\.\w+(\([^()]*\))?|(?:Color)?\.(primary|white)\b|\bnil\b"#
+    )
+
+    private static let anywhere: [(String, NSRegularExpression)] = [
+        ("colour outside the palette", regex(#"\bColor\.(?!primary\b|white\b|black\b|clear\b)\w+"#)),
+        ("constructed colour", regex(#"\bColor\s*\(|\bColor\.init\b|\.init\(\s*(white|red|hue|nsColor)\s*:|\bNSColor\b|\bUIColor\b"#)),
+        ("system ShapeStyle", regex(#"\bHierarchicalShapeStyle\b|(?<![\w)\]])\.(\#(styleNames))\b(?!\s*\()"#)),
+        ("foregroundColor", regex(#"\bforegroundColor\b"#)),
+        ("accentColor modifier", regex(#"\.accentColor\s*\("#)),
+        ("tint-drawn button or link", regex(#"\.buttonStyle\(\s*\.(link|borderless|borderlessButton)\s*\)|\bLink\s*\("#)),
         ("raw menu style (use voxMenuCapsule() or voxMenuText())", regex(#"\.menuStyle\("#)),
-        // The system placeholder is ~2:1: VoxTextField draws a tested one.
         ("raw TextField (use VoxTextField)", regex(#"(?<![A-Za-z])TextField\("#)),
-        ("system accent colour", regex(#"Color\.accentColor"#)),
+        ("opacity on a view", regex(#"\)\s*\.opacity\(|^\s*\.opacity\("#, .anchorsMatchLines)),
     ]
 
     struct Finding: CustomStringConvertible {
@@ -56,11 +82,15 @@ final class TextColorLintTests: XCTestCase {
         var description: String { "\(line): \(rule)\n    \(code)" }
     }
 
-    /// The source with comments blanked out (same length, newlines kept),
-    /// so offsets still map to lines.
-    private static func stripComments(_ source: String) -> String {
+    /// Comments and string contents blanked (same length, newlines kept),
+    /// so offsets still map to lines and a "(" in a string can't unbalance
+    /// a call. Markdown links are reported from the strings first.
+    private static func blank(_ source: String) -> (code: String, markdownLinks: [Int]) {
         var out = ""
+        var links: [Int] = []
         var inLine = false, inBlock = false, inString = false
+        var literal = ""
+        var literalStart = 0
         let chars = Array(source)
         var i = 0
         while i < chars.count {
@@ -70,32 +100,48 @@ final class TextColorLintTests: XCTestCase {
             } else if inBlock {
                 if c == "*" && next == "/" { inBlock = false; out.append("  "); i += 1 } else { out.append(c == "\n" ? "\n" : " ") }
             } else if inString {
-                if c == "\\" { out.append(c); out.append(next); i += 1 } else { if c == "\"" { inString = false }; out.append(c) }
+                if c == "\\" { out.append("  "); literal.append(c); literal.append(next); i += 1 } else if c == "\"" {
+                    inString = false
+                    out.append(c)
+                    if literal.range(of: #"\[[^\]]+\]\([^)]+\)"#, options: .regularExpression) != nil { links.append(literalStart) }
+                } else { literal.append(c); out.append(c == "\n" ? "\n" : " ") }
             } else if c == "/" && next == "/" {
                 inLine = true; out.append(" ")
             } else if c == "/" && next == "*" {
                 inBlock = true; out.append("  "); i += 1
             } else {
-                if c == "\"" { inString = true }
+                if c == "\"" { inString = true; literal = ""; literalStart = out.utf16.count }
                 out.append(c)
             }
             i += 1
         }
-        return out
+        return (out, links)
     }
 
-    /// Lint one file's source; exposed for the self-test.
-    static func lint(_ source: String) -> [Finding] {
-        let code = stripComments(source)
+    /// Lint one file's source; returns findings and the waivers it used.
+    static func lint(_ source: String) -> (findings: [Finding], waivers: [String]) {
+        let (code, markdownLinks) = blank(source)
         let originalLines = source.components(separatedBy: "\n")
         let ns = code as NSString
+        var lineStarts = [0]
+        for (index, unit) in code.utf16.enumerated() where unit == 10 { lineStarts.append(index + 1) }
         func line(at offset: Int) -> Int {
-            ns.substring(to: offset).reduce(1) { $1 == "\n" ? $0 + 1 : $0 }
+            var lo = 0, hi = lineStarts.count - 1
+            while lo < hi { let mid = (lo + hi + 1) / 2; if lineStarts[mid] <= offset { lo = mid } else { hi = mid - 1 } }
+            return lo + 1
         }
-        func optedOut(_ from: Int, _ to: Int) -> Bool {
-            (line(at: from)...line(at: to)).contains { originalLines[$0 - 1].contains("contrast-ok:") }
+        var findings: [Finding] = []
+        var used: [String] = []
+        func report(_ range: NSRange, _ rule: String) {
+            let lines = line(at: range.location)...line(at: range.location + max(0, range.length - 1))
+            if let waived = lines.lazy.map({ originalLines[$0 - 1] }).first(where: { $0.contains("contrast-ok:") }) {
+                let reason = waived.components(separatedBy: "contrast-ok:").last!.trimmingCharacters(in: .whitespaces)
+                used.append(reason)
+                if reason.isEmpty { findings.append(Finding(line: lines.lowerBound, rule: "waiver without a reason", code: waived)) }
+                return
+            }
+            findings.append(Finding(line: lines.lowerBound, rule: rule, code: originalLines[lines.lowerBound - 1].trimmingCharacters(in: .whitespaces)))
         }
-        /// The argument of the call whose "(" is at `open`, to its matching ")".
         func argument(from open: Int) -> NSRange? {
             var depth = 0
             for i in open..<ns.length {
@@ -107,57 +153,56 @@ final class TextColorLintTests: XCTestCase {
             }
             return nil
         }
-        var findings: [Finding] = []
-        func report(_ range: NSRange, _ rule: String) {
-            guard !optedOut(range.location, range.location + range.length) else { return }
-            let first = line(at: range.location)
-            findings.append(Finding(line: first, rule: rule, code: originalLines[first - 1].trimmingCharacters(in: .whitespaces)))
-        }
         let full = NSRange(location: 0, length: ns.length)
-        for match in regex(#"\bforegroundStyle\s*\("#).matches(in: code, range: full) {
+        for match in regex(#"\b(foregroundStyle|foregroundColor|tint|accentColor)\s*\("#).matches(in: code, range: full) {
             guard let arg = argument(from: match.range.location + match.range.length - 1) else { continue }
             let text = ns.substring(with: arg)
-            let span = NSRange(location: match.range.location, length: arg.location + arg.length - match.range.location)
-            for (rule, pattern) in badForeground where pattern.firstMatch(in: text, range: NSRange(location: 0, length: (text as NSString).length)) != nil {
-                report(span, "raw text colour: \(rule) (use a VoxTheme text colour)")
+            // Comparisons in a condition (`kind == .original`) aren't colours.
+            let conditions = text.replacingOccurrences(of: #"[=!]=\s*\.\w+"#, with: "", options: .regularExpression)
+            let residue = allowedInArgument.stringByReplacingMatches(in: conditions, range: NSRange(location: 0, length: (conditions as NSString).length), withTemplate: "")
+            // Left over: conditions and operators are fine; any colour,
+            // style member, constructor or opacity is not.
+            if residue.range(of: #"(?<![\w)\]])\.\w|\bColor\b|\(|opacity"#, options: .regularExpression) != nil {
+                report(NSRange(location: match.range.location, length: arg.location + arg.length - match.range.location), "colour argument outside the palette")
             }
         }
-        for match in regex(#"\.tint\s*\("#).matches(in: code, range: full) {
-            guard let arg = argument(from: match.range.location + match.range.length - 1) else { continue }
-            let text = ns.substring(with: arg)
-            if allowedTint.firstMatch(in: text, range: NSRange(location: 0, length: (text as NSString).length)) == nil {
-                report(NSRange(location: match.range.location, length: arg.location + arg.length - match.range.location), "tint other than VoxTheme.accent / Color.primary / nil")
-            }
-        }
-        for (rule, pattern) in wholeFile {
+        for (rule, pattern) in anywhere {
             for match in pattern.matches(in: code, range: full) { report(match.range, rule) }
         }
-        return findings.sorted { $0.line < $1.line }
+        for offset in markdownLinks { report(NSRange(location: offset, length: 1), "markdown link (drawn in the tint)") }
+        return (findings.sorted { $0.line < $1.line }, used)
     }
 
-    func testNoRawTextColoursInViews() throws {
+    func testNoColoursOutsideThePalette() throws {
         let files = try FileManager.default.subpathsOfDirectory(atPath: Self.sources.path)
-            .filter { $0.hasSuffix(".swift") }
+            .filter { $0.hasSuffix(".swift") }.sorted()
         XCTAssertFalse(files.isEmpty, "no sources at \(Self.sources.path)")
         var failures: [String] = []
-        for file in files.sorted() where !Self.primitives.contains((file as NSString).lastPathComponent) {
+        var waivers: [String] = []
+        for file in files where !Self.exempt.contains((file as NSString).lastPathComponent) {
             let source = try String(contentsOf: Self.sources.appendingPathComponent(file), encoding: .utf8)
-            failures += Self.lint(source).map { "\(file):\($0)" }
+            let result = Self.lint(source)
+            failures += result.findings.map { "\(file):\($0)" }
+            waivers += Set(result.waivers).sorted().map { "\((file as NSString).lastPathComponent): \($0)" }
         }
-        XCTAssert(failures.isEmpty, "\(failures.count) text colour(s) outside the tested palette:\n" + failures.joined(separator: "\n"))
+        XCTAssert(failures.isEmpty, "\(failures.count) colour use(s) outside the palette:\n" + failures.joined(separator: "\n"))
+        XCTAssertEqual(waivers.sorted(), Self.waivers.sorted(), "contrast-ok waivers changed; list them in TextColorLintTests.waivers:\n" + waivers.sorted().map { "\"\($0)\"," }.joined(separator: "\n"))
     }
 
-    /// The scan catches what the reviews found, including the ways past a
-    /// line-based regex.
-    func testRulesCatchKnownMisses() {
+    /// Every pattern the reviews found, across all rounds.
+    func testRegressionFixtures() {
         let bad = [
+            // Round 1
             ".foregroundStyle(.red)",
             ".foregroundStyle(.tertiary)",
             "Text(x).foregroundStyle(.secondary)",
+            ".foregroundStyle(.tint)",
+            "Menu { } label: { }.menuStyle(.borderlessButton)",
+            "TextField(\"Name\", text: $x)",
+            ".foregroundStyle(copied ? Color.green : VoxTheme.accent)",
+            // Round 2
             "Text(x).font(.caption).foregroundStyle(\n    .secondary)",
             ".foregroundStyle(selected ? .secondary : .primary)",
-            ".foregroundStyle(copied ? Color.green : VoxTheme.accent)",
-            ".foregroundStyle(.tint)",
             ".foregroundStyle(Color.primary.opacity(0.5))",
             ".foregroundStyle(.primary.opacity(0.4))",
             ".foregroundStyle(Color.white.opacity(0.4))",
@@ -168,11 +213,31 @@ final class TextColorLintTests: XCTestCase {
             ".foregroundStyle(flag ? Color.primary.opacity(1) : .red)",
             "Link(\"x\", destination: u).tint(.red)",
             "text.foregroundColor = .secondary",
-            "Menu { } label: { }.menuStyle(.borderlessButton)",
-            "TextField(\"Name\", text: $x)",
+            // Round 3
+            "Text(x).foregroundStyle(Color.red)",
+            "Text(x).foregroundStyle(Color.secondary)",
+            ".foregroundStyle(flag ? Color.secondary : Color.primary)",
+            "Text(x).foregroundStyle(Color.gray)",
+            "Text(x).foregroundStyle(HierarchicalShapeStyle.secondary)",
+            "Text(x).foregroundStyle(.placeholder)",
+            "Text(x).foregroundStyle(.link)",
+            "Text(x).foregroundStyle(.quinary)",
+            "Text(x).foregroundStyle(.selection)",
+            "Text(x).foregroundStyle(Color.primary.opacity(fade))",
+            "Text(x).foregroundStyle(Color.primary.opacity(1/3))",
+            "Text(x).foregroundStyle(Color.primary).opacity(0.3)",
+            "var tone: Color { .orange }",
+            "Text(x).foregroundStyle(Color.init(white: 0.5))",
+            "Text(x).foregroundStyle(.init(white: 0.5))",
+            "Button(\"Docs\") {}.buttonStyle(.link)",
+            "Button(\"Docs\") {}.buttonStyle(.borderless)",
+            "Link(\"Docs\", destination: url)",
+            "Text(\"See [the docs](https://example.com)\")",
+            "Text(x).accentColor(.red)",
+            ".foregroundStyle(\"(\" == s ? .secondary : .primary)",
         ]
         for source in bad {
-            XCTAssertFalse(Self.lint(source).isEmpty, "not caught: \(source)")
+            XCTAssertFalse(Self.lint(source).findings.isEmpty, "not caught: \(source)")
         }
         let good = [
             ".foregroundStyle(VoxTheme.secondaryText)",
@@ -185,9 +250,13 @@ final class TextColorLintTests: XCTestCase {
             ".foregroundStyle(VoxTheme.accent.opacity(0.12)) // contrast-ok: chart fill",
             "// .foregroundStyle(.red) in a comment",
             "VoxTextField(\"Name\", text: $x)",
+            "Text(\"a (b\").foregroundStyle(VoxTheme.secondaryText)",
+            "voxButton(.secondary)",
+            ".foregroundStyle(shown == .original ? VoxTheme.secondaryText : Color.primary)",
+            "Button(\"x\") {}.buttonStyle(.plain)",
         ]
         for source in good {
-            XCTAssertTrue(Self.lint(source).isEmpty, "false positive: \(source) → \(Self.lint(source))")
+            XCTAssertTrue(Self.lint(source).findings.isEmpty, "false positive: \(source) → \(Self.lint(source).findings)")
         }
     }
 }

@@ -231,7 +231,7 @@ struct LevelMeter: View {
         GeometryReader { geometry in
             ZStack(alignment: .leading) {
                 Capsule()
-                    .fill(Color.secondary.opacity(0.2))
+                    .fill(Color.primary.opacity(0.1))
                 Capsule()
                     .fill(VoxTheme.accent)
                     .frame(width: geometry.size.width * fraction)

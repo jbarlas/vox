@@ -305,8 +305,8 @@ private struct RecentSessionRow: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .textBackgroundColor)))
-                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.secondary.opacity(0.25)))
+                .background(RoundedRectangle(cornerRadius: 6).fill(VoxTheme.textWell))
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.primary.opacity(0.12)))
             if let failure = text.modeFailure {
                 Label("\(failure). Vox delivered the original transcript instead.", systemImage: "exclamationmark.triangle")
                     .font(.caption)
@@ -494,7 +494,7 @@ private struct RetranscriptionBox: View {
 
     private var box: some View {
         RoundedRectangle(cornerRadius: 6)
-            .fill(Color(nsColor: .textBackgroundColor))
+            .fill(VoxTheme.textWell)
             .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(VoxTheme.accent.opacity(0.45), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
     }
 
@@ -525,7 +525,7 @@ private struct RetranscriptionBox: View {
 
     private static func added(_ word: String) -> AttributedString {
         var text = AttributedString(word)
-        text.backgroundColor = Color.green.opacity(0.25)
+        text.backgroundColor = VoxTheme.successTint.opacity(0.25)
         return text
     }
 
@@ -649,7 +649,7 @@ private struct RowKeys: ViewModifier {
                         .strokeBorder(VoxTheme.accent.opacity(0.8), lineWidth: 2)
                         .padding(.horizontal, -8)
                         .padding(.bottom, expanded ? Self.expandedSpacingBelow : 0)
-                        .opacity(previewRing || (focused && showsRing && activeState != .inactive) ? 1 : 0)
+                        .opacity(previewRing || (focused && showsRing && activeState != .inactive) ? 1 : 0) // contrast-ok: focus ring shown or hidden, not text
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 )
@@ -720,25 +720,6 @@ struct FilterChip: View {
     }
 }
 
-/// A steady colour per default category; custom ones get the accent.
-enum InsightsCategoryColor {
-    static func color(_ category: String?) -> Color {
-        switch category {
-        case "Coding & tools"?: .blue
-        case "Email & messages"?: .teal
-        case "Planning & tasks"?: .orange
-        case "Docs & writing"?: .purple
-        case "Meetings & notes"?: .pink
-        case "Research"?: .indigo
-        case "Property & business"?: .brown
-        case "Personal"?: .green
-        case "Other"?: .gray
-        case nil: .gray.opacity(0.5)
-        default: VoxTheme.accent
-        }
-    }
-}
-
 /// Search matches, highlighted.
 enum InsightsHighlight {
     static func attributed(_ text: String, query: String) -> AttributedString {
@@ -747,7 +728,7 @@ enum InsightsHighlight {
         guard !needle.isEmpty else { return result }
         var start = result.startIndex
         while start < result.endIndex, let range = result[start...].range(of: needle, options: [.caseInsensitive, .diacriticInsensitive]) {
-            result[range].backgroundColor = Color.yellow.opacity(0.4)
+            result[range].backgroundColor = VoxTheme.highlightTint.opacity(0.4)
             start = range.upperBound
         }
         return result

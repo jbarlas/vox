@@ -415,7 +415,7 @@ private struct CategoryRow: View {
                             .lineLimit(1)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background(Capsule().fill(Color.secondary.opacity(0.15)))
+                            .background(Capsule().fill(Color.primary.opacity(0.08)))
                     }
                 }
                 .padding(.leading, 16)
@@ -518,7 +518,7 @@ struct ShareRow: View {
             Text(label).lineLimit(1).truncationMode(.tail).frame(width: 110, alignment: .leading).help(label)
             GeometryReader { geometry in
                 ZStack(alignment: .leading) {
-                    Capsule().fill(Color.secondary.opacity(0.15))
+                    Capsule().fill(Color.primary.opacity(0.08))
                     Capsule().fill(VoxTheme.accent).frame(width: geometry.size.width * min(1, max(0, fraction)))
                 }
             }

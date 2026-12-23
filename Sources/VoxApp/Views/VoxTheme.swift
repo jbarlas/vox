@@ -42,6 +42,15 @@ enum VoxTheme {
     /// Warning text and glyphs, in place of system orange.
     static let warningText = dynamic("VoxWarningText", dark: VoxColorSpec.warningTextDark, light: VoxColorSpec.warningTextLight)
 
+    /// Fills and glyph tints (never text), named so views stay on the
+    /// palette: the colour lint allows only these and the text colours.
+    static let warningTint = Color.orange
+    static let successTint = Color.green
+    static let errorTint = Color.red
+    static let highlightTint = Color.yellow
+    /// A text well's background (the system text background).
+    static let textWell = Color(nsColor: .textBackgroundColor)
+
     private static func color(_ rgb: VoxColorSpec.RGB) -> Color {
         Color(.sRGB, red: rgb.red, green: rgb.green, blue: rgb.blue)
     }
@@ -972,5 +981,26 @@ extension VoxTextField {
     /// A Vox field of a settings row's usual width.
     func fieldStyle() -> some View {
         labelsHidden().voxField().frame(width: 300)
+    }
+}
+
+/// A steady colour per default category, for dots and bars (never text);
+/// custom ones get the accent. Part of the palette file, so the colour
+/// lint allows it.
+enum InsightsCategoryColor {
+    static func color(_ category: String?) -> Color {
+        switch category {
+        case "Coding & tools"?: .blue
+        case "Email & messages"?: .teal
+        case "Planning & tasks"?: .orange
+        case "Docs & writing"?: .purple
+        case "Meetings & notes"?: .pink
+        case "Research"?: .indigo
+        case "Property & business"?: .brown
+        case "Personal"?: .green
+        case "Other"?: .gray
+        case nil: .gray.opacity(0.5)
+        default: VoxTheme.accent
+        }
     }
 }

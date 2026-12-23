@@ -72,16 +72,19 @@ it can sit on, including bounds for real glass and the control's own fill
 and icons; only links use indigo text (`accentText`). Captions use
 `secondaryText`, not the vibrant `.secondary`/`.tertiary`; headers use
 `headerText`, warnings `warningText`, errors and destructive buttons
-`destructiveText`. `TextColorLintTests` scans `Sources/VoxApp` call by call
-(each `foregroundStyle(`/`tint(` argument to its matching parenthesis,
-across lines, comments stripped) and fails on a raw text colour
-(`.secondary`, `.red`, `.tint`, `VoxTheme.accent`, `Color(…)`/`NSColor`,
-any `.opacity` but primary at ≥ 70%), a `tint` other than the accent,
-primary or nil,
-`foregroundColor`, a raw `.menuStyle` (use `voxMenuText()` /
-`voxMenuCapsule()`: a borderless menu draws its label in the indigo tint),
-or a raw `TextField` (use `VoxTextField`, which draws a readable
-placeholder). Mark a deliberate exception `// contrast-ok: <reason>`. `VoxWindowController.applyChrome` adds an
+`destructiveText`. `TextColorLintTests` is an allowlist over `Sources/VoxApp`
+(all but `VoxTheme.swift`, the palette, and the render harness): any
+colour reference fails unless it is a `VoxTheme` colour, `Color.primary`/
+`.white`/`.black`/`.clear`, or `palette.…`. In a `foregroundStyle`/
+`tint`/`accentColor` argument only the text colours, primary (opacity ≥
+70% or a palette alpha) and white pass. It also fails on system
+ShapeStyle names, `Color(`/`NSColor`, `foregroundColor`, opacity on a view,
+`.buttonStyle(.link/.borderless)`, `Link(`, markdown links, a raw
+`.menuStyle` (use `voxMenuText()` / `voxMenuCapsule()`) and a raw
+`TextField` (use `VoxTextField`). Fills and glyph tints come from
+`VoxTheme` too (`warningTint`, `successTint`, `textWell`…). A deliberate
+exception needs `// contrast-ok: <reason>` and an entry in the test's
+`waivers` list. `VoxWindowController.applyChrome` adds an
 empty unified toolbar so macOS lays the traffic lights out on the
 sidebar's glass (hidden in full screen, where the lights hide). The renders share that chrome and draw stand-in lights
 where the window puts the real ones; `--check-window-presence` fails if

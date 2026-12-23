@@ -49,7 +49,7 @@ enum MainMenu {
         let menu = NSMenu(title: EditMenuSpec.title)
         for entry in EditMenuSpec.entries {
             switch entry {
-            case .separator:
+            case .separator: // contrast-ok: a menu item kind, not a colour
                 menu.addItem(.separator())
             case .item(let title, let action, let key, let modifiers):
                 // nil target: sent down the responder chain to the focused field.

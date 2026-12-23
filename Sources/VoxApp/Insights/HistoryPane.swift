@@ -42,7 +42,7 @@ struct HistoryPane: View {
                             .controlSize(.small)
                     }
                     .padding(12)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.orange.opacity(0.1)))
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(VoxTheme.warningTint.opacity(0.1)))
                 }
                 RecentSessionsCard(
                     model: model, width: contentWidth, shown: shown,

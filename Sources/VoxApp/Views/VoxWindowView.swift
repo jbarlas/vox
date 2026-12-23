@@ -259,8 +259,8 @@ struct ConfigErrorBanner: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.orange.opacity(contrast.voxIncreased ? 0.2 : 0.12)))
-        .voxEdge(RoundedRectangle(cornerRadius: 12, style: .continuous), contrast.voxIncreased ? Color.orange : nil)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(VoxTheme.warningTint.opacity(contrast.voxIncreased ? 0.2 : 0.12)))
+        .voxEdge(RoundedRectangle(cornerRadius: 12, style: .continuous), contrast.voxIncreased ? VoxTheme.warningTint : nil)
         .padding(.horizontal, 24)
         .padding(.top, 12)
     }
