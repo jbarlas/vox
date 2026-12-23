@@ -14,9 +14,9 @@ public struct InsightsSessionText: Sendable, Equatable {
     public var original: String?
     /// The mode's error when it failed and `fallback` was pasted instead.
     public var modeFailure: String?
-    /// With `modeFailure`: what was pasted instead. `nil` here means the
-    /// original transcript; `init(entry:)` infers it for an entry that has
-    /// no `fallback` (see `inferredFallback`).
+    /// With `modeFailure`: what was pasted instead. `nil` means it isn't
+    /// known (see `inferredFallback`), and the row then says only that the
+    /// mode failed.
     public var fallback: ModeFallback?
     /// The model whose re-transcription replaced the original transcript
     /// (Recent sessions › Replace original transcript…).
@@ -45,9 +45,11 @@ public struct InsightsSessionText: Sendable, Equatable {
     /// The sentence under the expanded text when the mode failed.
     public var modeFailureNote: String? {
         guard let modeFailure else { return nil }
-        return fallback == .cleanup
-            ? "\(modeFailure). Vox cleaned up the transcript without AI instead."
-            : "\(modeFailure). Vox delivered the original transcript instead."
+        switch fallback {
+        case .cleanup: return "\(modeFailure). Vox cleaned up the transcript without AI instead."
+        case .raw: return "\(modeFailure). Vox delivered the original transcript instead."
+        case nil: return "\(modeFailure)."
+        }
     }
 
     /// Nil when the entry has no text: whisper failed, or nothing was said.
@@ -64,17 +66,26 @@ public struct InsightsSessionText: Sendable, Equatable {
         self.retranscribedWith = entry.retranscribedWith
     }
 
-    /// What a failed entry delivered. An entry with no `fallback` was written
-    /// before the field existed, or rewritten by an older Vox that drops it:
-    /// text that differs from the raw transcript can only be the cleanup
-    /// (the raw fallback delivers whisper's text as is), so it is inferred.
+    /// What a failed entry delivered, or nil when that can't be told. The
+    /// stored `fallback` is the answer when present. An entry without it was
+    /// written before the field existed, or rewritten by an older Vox that
+    /// drops it; then only clear evidence counts:
+    /// - re-transcribed (`retranscribedWith`/`retranscribedAt`): the raw
+    ///   transcript is no longer what the fallback was made from, so nil;
+    /// - the text is the raw transcript as is: `.raw`;
+    /// - the text is exactly `TextCleanup` of the raw transcript: `.cleanup`;
+    /// - anything else (no raw text, or text that is neither): nil.
     public static func inferredFallback(for entry: SessionEntry) -> ModeFallback? {
         guard entry.success == false else { return nil }
         if let fallback = entry.fallback { return fallback }
+        guard entry.retranscribedWith == nil, entry.retranscribedAt == nil else { return nil }
         guard let raw = entry.rawTranscript?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
-            return .raw
+            return nil
         }
-        return entry.transcript.trimmingCharacters(in: .whitespacesAndNewlines) == raw ? .raw : .cleanup
+        let pasted = entry.transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+        if pasted == raw { return .raw }
+        if pasted == TextCleanup.clean(raw).trimmingCharacters(in: .whitespacesAndNewlines) { return .cleanup }
+        return nil
     }
 
     /// The Pasted text | Original transcript switch only shows when there

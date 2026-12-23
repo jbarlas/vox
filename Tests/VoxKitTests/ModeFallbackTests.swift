@@ -195,7 +195,42 @@ final class ModeFallbackTests: XCTestCase {
         let raw = try decode(transcript: spoken, raw: "  \(spoken) ")
         XCTAssertEqual(raw?.fallback, .raw)
         XCTAssertEqual(raw?.modeFailureNote, "Mode 'smooth' failed. Vox delivered the original transcript instead.")
-        XCTAssertEqual(try decode(transcript: spoken, raw: nil)?.fallback, .raw, "no raw text to compare: say nothing new")
+        let noRaw = try decode(transcript: spoken, raw: nil)
+        XCTAssertNil(noRaw?.fallback, "no raw text to compare: don't guess")
+        XCTAssertEqual(noRaw?.modeFailureLabel, "mode failed")
+        XCTAssertEqual(noRaw?.modeFailureNote, "Mode 'smooth' failed.")
+        XCTAssertNil(
+            try decode(transcript: "Something else entirely.", raw: spoken)?.fallback,
+            "text that is neither the raw transcript nor its cleanup: don't guess"
+        )
+    }
+
+    /// rev-vox-59: a failed row whose raw transcript was later replaced by a
+    /// re-transcription differs from it for that reason, not because it was
+    /// cleaned up. Without a stored fallback, say only that the mode failed.
+    func testRetranscribedRowWithoutFallbackGetsTheNeutralLabel() {
+        var entry = SessionEntry(
+            transcript: spoken, rawTranscript: "so check the deploy logs please", mode: "smooth", model: "base.en",
+            success: false, errorCode: .llm, errorMessage: "Mode 'smooth' failed"
+        )
+        entry.retranscribedWith = "large-v3-turbo"
+        entry.retranscribedAt = Date(timeIntervalSince1970: 1_800_000_000)
+        var text = InsightsSessionText(entry: entry)
+        XCTAssertNil(text?.fallback)
+        XCTAssertEqual(text?.modeFailureLabel, "mode failed")
+        XCTAssertEqual(text?.modeFailureNote, "Mode 'smooth' failed.")
+
+        // Even when the re-transcribed text happens to match: the marker wins.
+        entry.rawTranscript = spoken
+        XCTAssertNil(InsightsSessionText(entry: entry)?.fallback)
+
+        // A stored fallback is still the answer after a re-transcription.
+        entry.fallback = .cleanup
+        entry.transcript = TextCleanup.clean(spoken)
+        entry.rawTranscript = "so check the deploy logs please"
+        text = InsightsSessionText(entry: entry)
+        XCTAssertEqual(text?.fallback, .cleanup)
+        XCTAssertEqual(text?.modeFailureLabel, "mode failed · cleaned up without AI")
     }
 
     // MARK: - Wording
