@@ -117,6 +117,8 @@ final class AppState: ObservableObject {
     private let recordingKeeper: RecordingKeeper
     /// Everything the Insights views show. Created once in `init`.
     private(set) var insights: InsightsModel!
+    /// Vox window › Meetings.
+    private(set) var meetings: MeetingsModel!
 
     /// `tracksApps: false` (offscreen renders) leaves `lastExternalApp` nil
     /// rather than showing whatever app is in front on this Mac.
@@ -157,6 +159,11 @@ final class AppState: ObservableObject {
             isDictating: { [weak self] in self?.status.isBusy ?? false }
         )
         insights.configUnreadable = usingFallbackConfig
+        meetings = MeetingsModel(
+            paths: paths,
+            loadConfig: { [weak self] in self?.config ?? VoxConfig() },
+            isDictating: { [weak self] in self?.status.isBusy ?? false }
+        )
         // `tracksApps: false` is an offscreen render: no background analysis.
         insights.launch(backgroundAnalysis: tracksApps)
         sendFallback.state = self
@@ -484,7 +491,8 @@ final class AppState: ObservableObject {
     }
 
     func prepareToTerminate(whenReady: @escaping () -> Void) -> Bool {
-        dictationLifecycle.requestTermination(whenReady: whenReady)
+        meetings.prepareToQuit()
+        return dictationLifecycle.requestTermination(whenReady: whenReady)
     }
 
     @discardableResult

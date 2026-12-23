@@ -78,6 +78,13 @@ enum InsightsSnapshot {
         if arguments.contains("--check-window-presence") {
             exit(checkWindowPresence(paths: paths) ? 0 : 1)
         }
+        if let at = arguments.firstIndex(of: "--check-meetings-import"), arguments.count > at + 1 {
+            exit(MeetingsSnapshot.checkImport(paths: paths, file: URL(fileURLWithPath: arguments[at + 1])) ? 0 : 1)
+        }
+        if arguments.contains("--meetings") {
+            MeetingsSnapshot.render(paths: paths, to: output)
+            exit(0)
+        }
         if arguments.contains("--window") {
             renderWindow(paths: paths, to: output)
             exit(0)

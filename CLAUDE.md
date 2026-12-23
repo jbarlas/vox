@@ -38,6 +38,10 @@ with Keep recordings on and one flagged clip.
 `VOX_HOME=<scratch> VoxApp --render-evaluation <dir>` seeds synthetic
 ideals, outputs and picks into that home (`EvaluationDemo`) and renders the
 Evaluation views (blind compare: a pair, revealed, caught up).
+`--meetings` renders Meetings from synthetic meetings (a sine tone as the
+recording), and `--check-meetings-import FILE` drives the real
+`MeetingsModel` import offscreen (needs a whisper model in that scratch
+`VOX_HOME`; see `docs/meetings.md`).
 `VOX_HOME=<scratch> VoxApp --render-app-modes <dir>` renders the window's
 Apps pane (per-app profiles) and the menu bar's Mode menu from synthetic rules. Only run a render
 after `swift build` succeeds: an older VoxApp binary doesn't know a new flag

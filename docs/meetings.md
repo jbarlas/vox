@@ -103,6 +103,54 @@ vox meeting models remove
   2 too; only a flag the parser itself rejects (an unknown option, a
   non-number) exits 64, ArgumentParser's usage code.
 
+## The app: Vox window › Meetings
+
+- **Import:** drop a recording anywhere on the pane, or use **Import…**.
+  **Speakers: Auto** sets the speaker count for the next import.
+- **Storage:** Vox copies the file into `$VOX_HOME/meetings/<id>/` (folder 0700,
+  files 0600) next to `meeting.json`, a `MeetingRecord` holding the
+  `SpeakerTranscript`. A symlink is followed, so the copy is the audio. The
+  copy runs off the main thread, with the progress card and Stop already
+  showing. The imported original is never touched.
+  - A recording AVAudioPlayer can't open (a container only ffmpeg reads, like
+    MKV) also gets a playable `playback.m4a`, made by ffmpeg from the same
+    file, for Play and click-to-seek. Finder still shows the original.
+  - An import interrupted by a quit is stopped and its folder removed. One
+    interrupted by a crash leaves a folder with no `meeting.json`, which the
+    next launch removes. A folder with a record, even an unreadable one, is
+    never removed.
+- **Progress:** a card shows the progress bar and Stop. Transcription has its
+  own `WhisperEngine`, as Insights' re-transcription does. It refuses to start
+  while you dictate, and it frees the model when it finishes.
+  - Dictation still works while a meeting transcribes, by design: the
+    dictation path is untouched. While both run there are two whisper
+    contexts in memory (about 2 × 1.6 GB with large-v3-turbo), and they share
+    the GPU, so dictation is slower until the meeting finishes.
+- **Speakers:** each one has a name field and a share of the talk time.
+  A rename shows at once and is written half a second after you stop typing
+  (or on quit). Names are used in every export.
+- **Transcript:** one row per segment. Click a row to play from its start;
+  the row playing is highlighted. **Play/Pause** sits in the header.
+- **Export:** Copy Transcript (labeled text), Save as Text (.txt)…,
+  Save as JSON (.json)…, and Show Recording in Finder.
+- **Delete:** removes the meeting's folder (transcript, names, notes and Vox's
+  copy of the audio), behind the same Cancel-default alert as every delete.
+- **Speaker detection models:** on macOS 14 a card says speaker detection
+  needs macOS 15, and offers neither the download nor a speaker count (the
+  same `MeetingDiarizers.unsupportedHere` check the backend makes).
+  Otherwise, while they're missing, a card explains it,
+  shows the size, and offers Download, which asks first and gives the source,
+  size and license. About Vox credits whisper.cpp, FluidAudio and the
+  CC-BY-4.0 weights.
+
+Offscreen checks (scratch `VOX_HOME` only):
+- `VoxApp --render-insights-snapshots DIR --meetings` renders the pane from
+  synthetic meetings in each state, light and dark (`render-insights-snapshots.sh`
+  runs it).
+- `VoxApp --render-insights-snapshots DIR --check-meetings-import FILE` drives
+  the real `MeetingsModel` through import, transcription, rename, both exports
+  and delete. It needs the configured whisper model in that `VOX_HOME`.
+
 ## Speaker transcript format (version 1)
 
 ### `txt`: labeled text

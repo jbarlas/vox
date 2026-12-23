@@ -157,6 +157,16 @@ public struct DestructiveConfirmation: Equatable, Sendable {
             confirmTitle: "Delete"
         )
     }
+
+    /// Meetings › Delete.
+    public static func deleteMeeting(_ title: String) -> DestructiveConfirmation {
+        DestructiveConfirmation(
+            title: "Delete \u{201C}\(title)\u{201D}?",
+            message: "This deletes the meeting's transcript, speaker names and notes, and Vox's copy of its recording. "
+                + "The file you imported is not touched. This can't be undone.",
+            confirmTitle: "Delete Meeting"
+        )
+    }
 }
 
 /// How a destructive CLI command decides to go ahead: `--yes`, or a typed

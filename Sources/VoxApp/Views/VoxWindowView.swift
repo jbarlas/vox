@@ -72,6 +72,7 @@ struct VoxWindowView: View {
     private static func sectionPane(for section: VoxSection, state: AppState, show: @escaping (VoxSection) -> Void) -> some View {
         switch section {
         case .history: HistoryPane(model: state.insights)
+        case .meetings: MeetingsPane(model: state.meetings)
         case .insights: InsightsPane(model: state.insights, showHistory: { show(.history) })
         case .vocabulary: VocabularyPane(state: state)
         case .modes: ModesPane(state: state)
