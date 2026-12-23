@@ -644,6 +644,55 @@ also deletes a `gold.json` this Vox can't read). Forgetting an app's Insights
 data drops the app from its ideals. They are only ever sent to a model on this
 Mac.
 
+### The evaluation engine
+
+`vox eval` scores each LLM mode's **candidates** against your ideals. A
+candidate is a mode, a model and a prompt version; the mode as configured
+today is always one. It never changes which model or prompt a mode uses: it
+reports and recommends.
+
+```bash
+vox eval                                  # scores per candidate + recommendation
+vox eval prompt add smooth-v8 --mode smooth --file prompt.txt --label "Lighter edit"
+vox eval candidate add --mode smooth --prompt smooth-v8
+vox eval candidate add --mode smooth --model qwen3:4b
+vox eval run                              # now, on models Ollama already has loaded
+vox config set evaluation.schedule while_away   # (default) | manual | off
+```
+
+Each output gets a **similarity** to its ideal (1 − word error rate, with
+numbers normalized, so "4:30" matches "four thirty"), kept apart from **rule
+errors**, which are never blended into one score:
+
+- the output guard failed (too short or too long, or the mode answered
+  instead of editing);
+- it dropped a run of the ideal's words;
+- it kept a phrase you took back (a correction left unresolved);
+- it lost or respelled a number, name, path or URL;
+- it misspelled a vocabulary term.
+
+Leftover fillers are counted but aren't errors. A recommendation needs at
+least 5 ideals for the mode. It also needs a challenger that is 2 points more
+similar with no more errors per 10 ideals.
+
+**When it runs.** The Vox app runs candidates only in deep idle: the screen
+locked or 20 minutes without input, on power, plus every Insights condition
+(no dictation in the last 2 minutes, no memory pressure, ≥2 GB free, not hot,
+Low Power Mode off). A batch checks before every request and stops the moment
+you come back or start dictating.
+
+- A candidate on a model Ollama doesn't have loaded may push your dictation
+  model out. So it runs only in deep idle, and at most 2 such models load per
+  batch.
+- Afterwards the engine unloads that model and loads the dictation model back.
+- `vox eval run` never does that swap; it skips such candidates and says why.
+
+Everything stays on this Mac. A candidate whose endpoint isn't on this Mac (see
+"Which endpoints count as on this Mac") or isn't Ollama is skipped. Outputs
+are cached in `evals/outputs.json` (0600) and run summaries (no text) in
+`evals/runs.jsonl`; both are deleted with session history and by `vox eval
+reset`. Prompt versions live in `evals/prompts.json`.
+
 ```bash
 vox modes add bullets --prompt "Rewrite the given transcript as terse bullet points. Output only the bullets, no tags or commentary."
 vox modes test bullets "so we should probably ship the fix today and tell support"

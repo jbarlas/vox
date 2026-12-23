@@ -39,6 +39,7 @@ final class DestructiveConfirmationTests: XCTestCase {
             .deleteRecordings(count: 2, bytes: 10), .stopKeepingRecordings(count: 2, bytes: 10),
             .deleteInsightsData, .deleteSummaries, .deleteHistoryBackups, .forgetApp("Slack"), .forgetBefore("2026-01-01"),
             .deleteIdeals(count: 3),
+            .deleteEvalResults(count: 3),
         ]
         for c in all {
             XCTAssertTrue(c.message.contains("can't be undone"), c.title)

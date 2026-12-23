@@ -1,0 +1,483 @@
+import XCTest
+
+@testable import VoxKit
+
+// Synthetic transcripts only. Nothing here reaches Ollama: the probe,
+// model control and chat client are fakes, and every endpoint is :9.
+
+final class EvalScoringTests: XCTestCase {
+    func testIdenticalOutputScoresFullAndClean() {
+        let ideal = "Ship the build on Thursday at 4:30."
+        let score = EvalScoring.score(raw: "um ship the build on thursday at four thirty", output: ideal, ideal: ideal)
+        XCTAssertEqual(score.similarity, 1)
+        XCTAssertEqual(score.errorCount, 0)
+        XCTAssertEqual(score.fillersLeft, 0)
+    }
+
+    func testNormalizedNumbersStillMatch() {
+        let score = EvalScoring.score(
+            raw: "meet at four thirty", output: "Meet at four thirty.", ideal: "Meet at 4:30.", outputGuard: nil
+        )
+        XCTAssertEqual(score.similarity, 1, accuracy: 0.001)
+        XCTAssertEqual(score.lostEntities, [])
+    }
+
+    func testDroppedClauseIsLostContent() {
+        let ideal = "Push the fix tonight, then email the release notes to the whole team."
+        let score = EvalScoring.score(
+            raw: "push the fix tonight then email the release notes to the whole team",
+            output: "Push the fix tonight.", ideal: ideal, outputGuard: nil
+        )
+        XCTAssertEqual(score.lostContent.count, 1)
+        XCTAssertTrue(score.lostContent[0].contains("release notes"))
+        XCTAssertLessThan(score.similarity, 0.5)
+    }
+
+    // The comma-less "sorry" repair: the speaker took "Tuesday" back.
+    func testKeptRetractionIsCaught() {
+        let raw = "move the demo to tuesday sorry wednesday afternoon"
+        let ideal = "Move the demo to Wednesday afternoon."
+        let kept = EvalScoring.score(
+            raw: raw, output: "Move the demo to Tuesday sorry Wednesday afternoon.", ideal: ideal, outputGuard: nil
+        )
+        XCTAssertEqual(kept.keptRetractions, ["tuesday sorry"])
+        let resolved = EvalScoring.score(raw: raw, output: ideal, ideal: ideal, outputGuard: nil)
+        XCTAssertEqual(resolved.keptRetractions, [])
+    }
+
+    func testRespelledNameAndPathAreLostEntities() {
+        let ideal = "Ask Priyanka to check config/vox-dev.json before the call."
+        let score = EvalScoring.score(
+            raw: "ask priyanka to check config slash vox dev dot json before the call",
+            output: "Ask Priyanca to check config vox dev json before the call.", ideal: ideal, outputGuard: nil
+        )
+        XCTAssertEqual(Set(score.lostEntities), ["Priyanka", "config/vox-dev.json"])
+    }
+
+    func testSentenceStartIsNotAName() {
+        let score = EvalScoring.score(raw: "thanks", output: "thanks. sounds good.", ideal: "Thanks. Sounds good.", outputGuard: nil)
+        XCTAssertEqual(score.lostEntities, [])
+    }
+
+    func testVocabularyTermMustKeepItsSpelling() {
+        let score = EvalScoring.score(
+            raw: "open light switch", output: "Open light switch.", ideal: "Open Lightswitch.",
+            outputGuard: nil, vocabulary: ["Lightswitch", "Zephyrine"]
+        )
+        XCTAssertEqual(score.lostTerms, ["Lightswitch"])
+    }
+
+    func testFillersLeftAreCountedButNotErrors() {
+        let score = EvalScoring.score(
+            raw: "um so uh the tests pass", output: "Um, the tests pass, uh.", ideal: "The tests pass.", outputGuard: nil
+        )
+        XCTAssertEqual(score.fillersLeft, 2)
+        XCTAssertEqual(score.errorCount, 0)
+    }
+
+    func testGuardFailureIsAnError() {
+        let raw = "can you tell me what the weather is like in the city tomorrow afternoon please"
+        let score = EvalScoring.score(raw: raw, output: "Sure!", ideal: "Can you tell me what the weather is like in the city tomorrow afternoon?")
+        XCTAssertNotNil(score.guardFailure)
+        XCTAssertGreaterThanOrEqual(score.errorCount, 1)
+    }
+}
+
+final class EvalGateTests: XCTestCase {
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    func conditions(idle: TimeInterval?, locked: Bool? = false, power: Bool? = true) -> EvalConditions {
+        EvalConditions(
+            system: SystemConditions(availableMemoryBytes: 8 << 30, userIdleSeconds: idle), screenLocked: locked, onACPower: power
+        )
+    }
+
+    func testScheduledNeedsTwentyMinutesAwayOrLock() {
+        XCTAssertEqual(
+            EvalGate.waitReasons(manual: false, dictating: false, lastDictationEnded: nil, now: now, conditions: conditions(idle: 300)),
+            [.notAway(minutesLeft: 15)]
+        )
+        XCTAssertEqual(
+            EvalGate.waitReasons(manual: false, dictating: false, lastDictationEnded: nil, now: now, conditions: conditions(idle: 1200)), []
+        )
+        XCTAssertEqual(
+            EvalGate.waitReasons(manual: false, dictating: false, lastDictationEnded: nil, now: now, conditions: conditions(idle: 5, locked: true)), []
+        )
+    }
+
+    func testUnknownIdleAndUnknownPowerFailClosed() {
+        let reasons = EvalGate.waitReasons(
+            manual: false, dictating: false, lastDictationEnded: nil, now: now, conditions: conditions(idle: nil, locked: nil, power: nil)
+        )
+        XCTAssertTrue(reasons.contains(.onBattery))
+        XCTAssertTrue(reasons.contains(.notAway(minutesLeft: 20)))
+    }
+
+    func testReusesInsightsGates() {
+        var hot = conditions(idle: 3600)
+        hot.system.thermal = .serious
+        hot.system.lowPowerMode = true
+        let reasons = EvalGate.waitReasons(
+            manual: false, dictating: true, lastDictationEnded: now.addingTimeInterval(-30), now: now, conditions: hot
+        )
+        XCTAssertTrue(reasons.contains(.analysis(.dictating)))
+        XCTAssertTrue(reasons.contains(.analysis(.thermal)))
+        XCTAssertTrue(reasons.contains(.analysis(.lowPowerMode)))
+        var quiet = conditions(idle: 3600)
+        quiet.system.availableMemoryBytes = 1 << 30
+        XCTAssertEqual(
+            EvalGate.waitReasons(manual: false, dictating: false, lastDictationEnded: now.addingTimeInterval(-30), now: now, conditions: quiet),
+            [.analysis(.lowMemory), .analysis(.recentDictation(secondsLeft: 90))]
+        )
+    }
+
+    func testManualSkipsSoftConditionsButNotDictation() {
+        XCTAssertEqual(
+            EvalGate.waitReasons(manual: true, dictating: false, lastDictationEnded: nil, now: now, conditions: conditions(idle: 1, power: false)), []
+        )
+        XCTAssertEqual(
+            EvalGate.waitReasons(manual: true, dictating: true, lastDictationEnded: nil, now: now, conditions: conditions(idle: 1)),
+            [.analysis(.dictating)]
+        )
+    }
+
+    func testActivityStopsAScheduledBatch() {
+        XCTAssertTrue(EvalGate.mayContinue(manual: false, dictating: false, conditions: conditions(idle: 1300)))
+        XCTAssertFalse(EvalGate.mayContinue(manual: false, dictating: false, conditions: conditions(idle: 2)))
+        XCTAssertFalse(EvalGate.mayContinue(manual: true, dictating: true, conditions: conditions(idle: 2)))
+        XCTAssertTrue(EvalGate.mayContinue(manual: true, dictating: false, conditions: conditions(idle: 2)))
+    }
+}
+
+final class EvalEngineTests: XCTestCase {
+    struct FakeProbe: OllamaLoadedModelsProbe {
+        let answer: OllamaResidency
+        func residency(baseURL: String) async -> OllamaResidency { answer }
+    }
+
+    final class Box<T>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _value: T
+        init(_ value: T) { _value = value }
+        var value: T {
+            get { lock.lock(); defer { lock.unlock() }; return _value }
+            set { lock.lock(); _value = newValue; lock.unlock() }
+        }
+    }
+
+    final class FakeControl: EvalModelControl, @unchecked Sendable {
+        let calls = Box<[String]>([])
+        func load(_ llm: LLMConfig, model: String) async -> Bool { calls.value.append("load \(model)"); return true }
+        func unload(_ llm: LLMConfig, model: String) async { calls.value.append("unload \(model)") }
+    }
+
+    struct FakeClient: ChatCompletionClient {
+        let reply: @Sendable (ChatCompletionRequest) async throws -> String
+        func complete(_ request: ChatCompletionRequest) async throws -> String { try await reply(request) }
+    }
+
+    var directory: URL!
+    var paths: VoxPaths!
+
+    override func setUpWithError() throws {
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent("vox-eval-\(UUID().uuidString)")
+        paths = VoxPaths(supportDirectory: directory)
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    /// Smooth on an unreachable Ollama-port endpoint, plus one challenger.
+    func config(challenger: EvalCandidate? = nil) -> VoxConfig {
+        var config = VoxConfig()
+        config.llm.baseURL = "http://127.0.0.1:9/v1"
+        config.llm.onDeviceEndpoints = ["http://127.0.0.1:9"]
+        config.llm.model = "small:1b"
+        config.defaultMode = "smooth"
+        if let challenger { config.evaluation = EvaluationConfig(candidates: [challenger]) }
+        return config
+    }
+
+    @discardableResult
+    func seedIdeals(_ count: Int, mode: String = "smooth") throws -> [GoldCase] {
+        let store = GoldStore(paths: paths)
+        var cases: [GoldCase] = []
+        for index in 0..<count {
+            let goldCase = GoldCase(
+                id: UUID(), createdAt: Date(), revisedAt: Date().addingTimeInterval(Double(index)), revision: 1,
+                raw: "um send the report number \(index) to the team", ideal: "Send report \(index) to the team.",
+                source: .marked, mode: mode, app: nil, modelAtCapture: "small:1b", dictatedAt: nil
+            )
+            try store.save(goldCase, begunAt: EraseGeneration(paths: paths).capture())
+            cases.append(goldCase)
+        }
+        return cases
+    }
+
+    func engine(_ config: VoxConfig, residency: OllamaResidency, control: FakeControl = FakeControl(), reply: @escaping @Sendable (ChatCompletionRequest) async throws -> String) -> EvalEngine {
+        EvalEngine(
+            paths: paths, config: config, probe: FakeProbe(answer: residency), control: control,
+            clientFactory: { _ in FakeClient(reply: reply) }
+        )
+    }
+
+    /// The ideal back for "small", a worse answer for anything else.
+    static func reply(_ request: ChatCompletionRequest) -> String {
+        let number = request.userText.components(separatedBy: " ").first { Int($0) != nil } ?? "?"
+        return request.model.hasPrefix("small") ? "Send report \(number) to the team." : "Send the report."
+    }
+
+    func testLiveCandidateRunsOnResidentModelAndScores() async throws {
+        try seedIdeals(3)
+        let control = FakeControl()
+        let report = await engine(config(), residency: .loaded(["small:1b"]), control: control, reply: Self.reply)
+            .runBatch(trigger: .manual, allowSwaps: false, shouldContinue: { true })
+        XCTAssertEqual(report.ran, 3)
+        XCTAssertEqual(report.swaps, 0)
+        XCTAssertEqual(control.calls.value, [], "a resident model is never loaded or unloaded")
+        let outputs = EvalResultsStore(paths: paths).allOutputs()
+        XCTAssertEqual(outputs.count, 3)
+        XCTAssertTrue(outputs.allSatisfy { $0.score?.similarity == 1 })
+        XCTAssertEqual(EvalResultsStore(paths: paths).runHistory().count, 1)
+    }
+
+    func testManualRunNeverSwapsOutTheDictationModel() async throws {
+        try seedIdeals(2)
+        let control = FakeControl()
+        let report = await engine(
+            config(challenger: EvalCandidate(mode: "smooth", model: "big:8b")), residency: .loaded(["small:1b"]),
+            control: control, reply: Self.reply
+        ).runBatch(trigger: .manual, allowSwaps: false, shouldContinue: { true })
+        XCTAssertEqual(report.ran, 2, "only the live, resident candidate ran")
+        XCTAssertEqual(report.skipped.count, 1)
+        XCTAssertTrue(report.skipped[0].contains("runs when you're away"))
+        XCTAssertEqual(control.calls.value, [])
+    }
+
+    func testDeepIdleSwapRestoresTheDictationModel() async throws {
+        try seedIdeals(2)
+        let control = FakeControl()
+        let report = await engine(
+            config(challenger: EvalCandidate(mode: "smooth", model: "big:8b")), residency: .loaded(["small:1b"]),
+            control: control, reply: Self.reply
+        ).runBatch(trigger: .scheduled, allowSwaps: true, shouldContinue: { true })
+        XCTAssertEqual(report.ran, 4)
+        XCTAssertEqual(report.swaps, 1)
+        XCTAssertEqual(control.calls.value, ["load big:8b", "unload big:8b", "load small:1b"])
+        XCTAssertEqual(report.restored, "small:1b")
+        let outputs = EvalResultsStore(paths: paths).allOutputs().filter { $0.candidateKey.contains("big:8b") }
+        XCTAssertEqual(outputs.filter { $0.cold == true }.count, 1, "the first request after a load is marked cold")
+    }
+
+    func testOwnerReturningStopsTheBatchAndStillRestores() async throws {
+        try seedIdeals(4)
+        let control = FakeControl()
+        let budget = Box(3)
+        let report = await engine(
+            config(challenger: EvalCandidate(mode: "smooth", model: "big:8b")), residency: .loaded(["small:1b"]),
+            control: control, reply: Self.reply
+        ).runBatch(trigger: .scheduled, allowSwaps: true, shouldContinue: {
+            budget.value -= 1
+            return budget.value >= 0
+        })
+        XCTAssertTrue(report.interrupted)
+        XCTAssertEqual(report.ran, 3)
+        XCTAssertEqual(control.calls.value, [], "it stopped before the swap, so nothing was loaded")
+        XCTAssertEqual(EvalResultsStore(paths: paths).runHistory().last?.interrupted, true)
+    }
+
+    func testSwapCapLimitsModelLoads() async throws {
+        try seedIdeals(1)
+        var config = config()
+        config.evaluation = EvaluationConfig(candidates: [
+            EvalCandidate(mode: "smooth", model: "a:1b"), EvalCandidate(mode: "smooth", model: "b:1b"),
+            EvalCandidate(mode: "smooth", model: "c:1b"),
+        ])
+        var engine = engine(config, residency: .loaded(["small:1b"]), reply: Self.reply)
+        engine.maxSwaps = 2
+        let report = await engine.runBatch(trigger: .scheduled, allowSwaps: true, shouldContinue: { true })
+        XCTAssertEqual(report.swaps, 2)
+        XCTAssertEqual(report.skipped.count, 1)
+        XCTAssertTrue(report.skipped[0].contains("limit of 2"))
+    }
+
+    func testAModelLoadedIntoAnEmptyOllamaIsUnloadedAfter() async throws {
+        try seedIdeals(1)
+        let control = FakeControl()
+        _ = await engine(
+            config(challenger: EvalCandidate(mode: "smooth", model: "big:8b")), residency: .loaded([]), control: control,
+            reply: Self.reply
+        ).runBatch(trigger: .manual, allowSwaps: false, shouldContinue: { true })
+        XCTAssertEqual(control.calls.value, ["unload big:8b"], "the dictation model stays; the challenger goes")
+    }
+
+    func testOffDeviceAndNonOllamaEndpointsAreSkipped() async throws {
+        try seedIdeals(1)
+        var remote = config()
+        remote.llm.onDeviceEndpoints = nil
+        remote.llm.baseURL = "http://127.0.0.1:4000/v1"
+        let proxied = await engine(remote, residency: .loaded([]), reply: Self.reply)
+            .runBatch(trigger: .manual, allowSwaps: false, shouldContinue: { true })
+        XCTAssertEqual(proxied.ran, 0)
+        XCTAssertTrue(proxied.skipped[0].contains("only uses models on this Mac"))
+
+        let notOllama = await engine(config(), residency: .notOllama, reply: Self.reply)
+            .runBatch(trigger: .manual, allowSwaps: false, shouldContinue: { true })
+        XCTAssertEqual(notOllama.ran, 0)
+        XCTAssertTrue(notOllama.skipped[0].contains("isn't Ollama"))
+    }
+
+    func testScoredOutputsGoStaleWhenAnIdealIsRevised() async throws {
+        let cases = try seedIdeals(2)
+        let engine = engine(config(), residency: .loaded(["small:1b"]), reply: Self.reply)
+        _ = await engine.runBatch(trigger: .manual, allowSwaps: false, shouldContinue: { true })
+        let again = await engine.runBatch(trigger: .manual, allowSwaps: false, shouldContinue: { true })
+        XCTAssertEqual(again.ran, 0, "nothing stale, nothing to run")
+
+        var revised = cases[0]
+        revised.ideal = "Send report 0 to the whole team."
+        try GoldStore(paths: paths).save(revised, begunAt: EraseGeneration(paths: paths).capture())
+        let third = await engine.runBatch(trigger: .manual, allowSwaps: false, shouldContinue: { true })
+        XCTAssertEqual(third.ran, 1)
+    }
+
+    func testFailedRequestIsFiledAsAnError() async throws {
+        try seedIdeals(1)
+        let report = await engine(config(), residency: .loaded([]), reply: { _ in throw VoxError.llm("boom") })
+            .runBatch(trigger: .manual, allowSwaps: false, shouldContinue: { true })
+        XCTAssertEqual(report.failed, 1)
+        let output = try XCTUnwrap(EvalResultsStore(paths: paths).allOutputs().first)
+        XCTAssertNil(output.score)
+        XCTAssertEqual(output.error, "boom")
+    }
+
+    func testClearHistoryErasesResultsAndDropsAnInFlightBatch() async throws {
+        try seedIdeals(1)
+        let paths = self.paths!
+        let report = await engine(config(), residency: .loaded([]), reply: { request in
+            // History is cleared while the request is out.
+            _ = try PrivateDataEraser(paths: paths).erase(.historyCleared)
+            return "Send report 0 to the team."
+        }).runBatch(trigger: .manual, allowSwaps: false, shouldContinue: { true })
+        XCTAssertEqual(report.ran, 1)
+        XCTAssertEqual(EvalResultsStore(paths: paths).allOutputs(), [], "a batch that began before the erase files nothing")
+
+        try seedIdeals(1)
+        _ = await engine(config(), residency: .loaded([]), reply: Self.reply)
+            .runBatch(trigger: .manual, allowSwaps: false, shouldContinue: { true })
+        XCTAssertFalse(EvalResultsStore(paths: paths).allOutputs().isEmpty)
+        _ = try PrivateDataEraser(paths: paths).erase(.historyCleared)
+        XCTAssertEqual(EvalResultsStore(paths: paths).allOutputs(), [])
+        XCTAssertEqual(EvalResultsStore(paths: paths).runHistory(), [])
+    }
+
+    func testOutputsFileIsPrivate() async throws {
+        try seedIdeals(1)
+        _ = await engine(config(), residency: .loaded([]), reply: Self.reply)
+            .runBatch(trigger: .manual, allowSwaps: false, shouldContinue: { true })
+        let attributes = try FileManager.default.attributesOfItem(atPath: paths.privateData.evalOutputsFile.path)
+        XCTAssertEqual((attributes[.posixPermissions] as? NSNumber)?.intValue, 0o600)
+    }
+}
+
+final class EvalCandidatesTests: XCTestCase {
+    var directory: URL!
+    var paths: VoxPaths!
+
+    override func setUpWithError() throws {
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent("vox-evalc-\(UUID().uuidString)")
+        paths = VoxPaths(supportDirectory: directory)
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    func testPromptVersionsBecomeCandidatesWithTheirOwnKey() throws {
+        let variant = PromptVariant(id: "smooth-v8", mode: "smooth", label: "Shorter prompt", prompt: "Edit the transcript lightly.")
+        try PromptStore(paths: paths).save(variant)
+        var config = VoxConfig()
+        config.evaluation = EvaluationConfig(candidates: [
+            EvalCandidate(mode: "smooth", prompt: "smooth-v8"),
+            EvalCandidate(mode: "smooth"),  // the live one again: deduplicated
+            EvalCandidate(mode: "nope"),
+            EvalCandidate(mode: "smooth", prompt: "missing"),
+        ])
+        let (candidates, problems) = EvalCandidates.resolve(
+            config: config, prompts: PromptStore(paths: paths).variants(), modesWithIdeals: ["smooth"]
+        )
+        XCTAssertEqual(candidates.count, 2)
+        XCTAssertTrue(candidates[0].isLive)
+        XCTAssertEqual(candidates[1].promptLabel, "Shorter prompt")
+        XCTAssertEqual(candidates[1].mode.prompt, "Edit the transcript lightly.")
+        XCTAssertFalse(candidates[1].isLive)
+        XCTAssertNotEqual(candidates[0].key, candidates[1].key)
+        XCTAssertEqual(problems.count, 2)
+    }
+
+    func testPromptHashCoversExamples() {
+        let a = PromptVariant.hash(prompt: "p", examples: [ModeExample(input: "a", output: "A")])
+        let b = PromptVariant.hash(prompt: "p", examples: [ModeExample(input: "a", output: "A.")])
+        XCTAssertNotEqual(a, b)
+        XCTAssertEqual(a, PromptVariant.hash(prompt: "p", examples: [ModeExample(input: "a", output: "A")]))
+    }
+
+    func testInvalidPromptIDRefused() {
+        XCTAssertThrowsError(try PromptStore(paths: paths).save(PromptVariant(id: "../x", mode: "smooth", label: "x", prompt: "p")))
+    }
+
+    func testScheduleConfigKey() throws {
+        var config = VoxConfig()
+        XCTAssertEqual(try ConfigKeys.get("evaluation.schedule", from: config), "while_away")
+        try ConfigKeys.set("evaluation.schedule", to: "manual", in: &config)
+        XCTAssertEqual(config.evaluation?.schedule, .manual)
+        XCTAssertThrowsError(try ConfigKeys.set("evaluation.schedule", to: "hourly", in: &config))
+    }
+}
+
+final class EvalRecommenderTests: XCTestCase {
+    func candidate(_ model: String, prompt: String = "Current prompt", live: Bool) -> ResolvedCandidate {
+        var config = VoxConfig()
+        config.llm.model = model
+        var resolved = EvalCandidates.live(config.mode(named: "smooth")!, config: config)
+        resolved.promptLabel = prompt
+        resolved.promptHash = prompt
+        resolved.isLive = live
+        return resolved
+    }
+
+    func summary(_ candidate: ResolvedCandidate, similarity: Double, errors: Int, scored: Int = 10, cases: Int = 10) -> EvalSummary {
+        EvalSummary(
+            candidate: candidate, cases: cases, scored: scored, failed: 0, errors: errors, meanSimilarity: similarity,
+            p50LatencyMs: 900, coldLatencyMs: nil, lastRun: nil, scenarios: []
+        )
+    }
+
+    func testNeedsFiveIdeals() {
+        let recs = EvalRecommender.recommend([summary(candidate("a", live: true), similarity: 0.9, errors: 0, scored: 3, cases: 3)])
+        XCTAssertEqual(recs.first?.kind, .needsData)
+        XCTAssertTrue(recs.first!.message.contains("2 more ideals"))
+    }
+
+    func testRecommendsAModelOnlyWhenClearlyBetterAndNotWorseOnErrors() {
+        let live = summary(candidate("a", live: true), similarity: 0.90, errors: 2)
+        let better = summary(candidate("b", live: false), similarity: 0.95, errors: 1)
+        let fluentButSloppy = summary(candidate("c", live: false), similarity: 0.97, errors: 5)
+        let recs = EvalRecommender.recommend([live, better, fluentButSloppy])
+        XCTAssertEqual(recs.first?.kind, .switchModel)
+        XCTAssertEqual(recs.first?.best?.model, "b")
+    }
+
+    func testPromptChangeOnTheSameModelIsAReprompt() {
+        let live = summary(candidate("a", live: true), similarity: 0.90, errors: 2)
+        let reprompt = summary(candidate("a", prompt: "v8", live: false), similarity: 0.94, errors: 2)
+        XCTAssertEqual(EvalRecommender.recommend([live, reprompt]).first?.kind, .reprompt)
+    }
+
+    func testWithinMarginKeepsTheLiveOne() {
+        let live = summary(candidate("a", live: true), similarity: 0.90, errors: 1)
+        let close = summary(candidate("b", live: false), similarity: 0.91, errors: 1)
+        XCTAssertEqual(EvalRecommender.recommend([live, close]).first?.kind, .keep)
+    }
+}

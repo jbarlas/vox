@@ -48,6 +48,8 @@ public struct VoxConfig: Codable, Sendable, Equatable {
     /// The menu bar app's live preview (`LivePreview.swift`). `nil` is off;
     /// the CLI never reads it.
     public var livePreview: LivePreviewConfig?
+    /// The evaluation engine's schedule and candidates (`EvaluationConfig`).
+    public var evaluation: EvaluationConfig?
 
     public init(
         schemaVersion: Int = VoxConfig.currentSchemaVersion,
@@ -108,6 +110,7 @@ public struct VoxConfig: Codable, Sendable, Equatable {
         appProfiles = AppOutputRule.decodeLeniently(from: container, forKey: .appProfiles)
         sendSeededVocabToRemoteLlm = try container.decodeIfPresent(Bool.self, forKey: .sendSeededVocabToRemoteLlm)
         livePreview = try container.decodeIfPresent(LivePreviewConfig.self, forKey: .livePreview)
+        evaluation = try? container.decodeIfPresent(EvaluationConfig.self, forKey: .evaluation)
         let offered = try container.decodeIfPresent([String].self, forKey: .offeredBuiltInModes)
             ?? ModeDefinition.originalBuiltInNames
         for builtIn in ModeDefinition.builtIns
