@@ -140,7 +140,7 @@ final class AppProfilesTests: XCTestCase {
         try write("""
         {"default_mode": "smooth", "app_profiles": [
           {"bundle_id": "com.example.A", "output": "clipboard", "send_with_return": true},
-          {"bundle_id": "com.example.B", "output": "somethingNew"},
+          {"bundle_id": "com.example.B", "output": "somethingNew", "restore_clipboard": "maybe"},
           {"app_name": "broken"}
         ]}
         """)
@@ -151,8 +151,52 @@ final class AppProfilesTests: XCTestCase {
         let a = try XCTUnwrap(profiles.first { $0["bundle_id"] as? String == "com.example.A" })
         XCTAssertEqual(a["output"] as? String, "none")
         XCTAssertEqual(a["send_with_return"] as? Bool, true, "a newer build's field survives an older build's save")
+        // B's values this build can't read are kept, not erased.
+        let b = try XCTUnwrap(profiles.first { $0["bundle_id"] as? String == "com.example.B" })
+        XCTAssertEqual(b["output"] as? String, "somethingNew", "an unknown output value survives a save")
+        XCTAssertEqual(b["restore_clipboard"] as? String, "maybe")
         // The entry with no bundle id is kept unchanged.
         XCTAssertTrue(profiles.contains { $0["app_name"] as? String == "broken" && $0["bundle_id"] == nil })
+    }
+
+    func testUnknownOutputIsKeptEvenAfterChangingAnotherField() throws {
+        try write("""
+        {"default_mode": "smooth", "app_profiles": [{"bundle_id": "com.example.B", "output": "somethingNew"}]}
+        """)
+        var config = try store.load()
+        XCTAssertNil(config.appOutputRule(for: "com.example.B")?.output, "reads as same as default")
+        try config.setAppOutput(bundleId: "com.example.B", appName: "B", output: nil, restoreClipboard: false)
+        try store.save(config)
+        let b = try XCTUnwrap((raw()["app_profiles"] as? [[String: Any]])?.first)
+        XCTAssertEqual(b["output"] as? String, "somethingNew")
+        XCTAssertEqual(b["restore_clipboard"] as? Bool, false)
+    }
+
+    func testAClearedReadableValueStaysCleared() throws {
+        try write("""
+        {"default_mode": "smooth", "app_profiles": [{"bundle_id": "com.example.B", "output": "clipboard", "restore_clipboard": true}]}
+        """)
+        var config = try store.load()
+        try config.setAppOutput(bundleId: "com.example.B", appName: "B", output: nil, restoreClipboard: nil)
+        try store.save(config)
+        let b = (try raw()["app_profiles"] as? [[String: Any]])?.first
+        XCTAssertNil(b?["output"])
+        XCTAssertNil(b?["restore_clipboard"])
+    }
+
+    func testResetKeepsPrivacyRule() throws {
+        var config = config()
+        try config.setAppMode(bundleId: "com.example.Vault", appName: "Vault", mode: "raw")
+        try config.setAppOutput(bundleId: "com.example.Vault", appName: "Vault", output: .copy, restoreClipboard: nil)
+        try config.setAppPrivacy(bundleId: "com.example.Vault", appName: "Vault", excludeFromInsights: true, skipSessionHistory: true)
+        // What the Apps pane's reset does.
+        config.removeAppProfile(bundleId: "com.example.Vault")
+        let profile = try XCTUnwrap(config.appProfile(for: "com.example.Vault"))
+        XCTAssertTrue(profile.excludeFromInsights)
+        XCTAssertTrue(profile.skipSessionHistory)
+        XCTAssertNil(config.appOutputRule(for: "com.example.Vault"))
+        XCTAssertFalse(config.insightsSettings.keepsSessionHistory(for: "com.example.Vault"))
+        XCTAssertTrue(config.appProfileList.contains { $0.bundleId == "com.example.Vault" }, "the row stays for its privacy switches")
     }
 
     func testSaveDoesNotResurrectARemovedEntry() throws {

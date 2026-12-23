@@ -260,21 +260,20 @@ struct AppModesPane: View {
                 .font(.caption)
                 .fixedSize(horizontal: false, vertical: true)
                 Spacer()
-                Button("Reset to default") {
+                // Privacy is never turned off as a side effect: with a
+                // privacy rule the reset covers mode and output only, and the
+                // row stays for Keep in History / Count in Insights.
+                let keepsPrivacy = profile.excludeFromInsights || profile.skipSessionHistory
+                Button(keepsPrivacy ? "Reset mode and output" : "Reset to default") {
                     apply { config in
                         config.removeAppProfile(bundleId: profile.bundleId)
-                        if profile.excludeFromInsights || profile.skipSessionHistory {
-                            try config.setAppPrivacy(
-                                bundleId: profile.bundleId, appName: profile.appName,
-                                excludeFromInsights: false, skipSessionHistory: false
-                            )
-                        }
-                        config.removeAppProfile(bundleId: profile.bundleId)
                     }
-                    expanded = nil
+                    if !keepsPrivacy { expanded = nil }
                 }
                 .voxButton(.secondary, size: .small)
-                .help("Remove \(name) from the list: it follows Any other app again")
+                .help(keepsPrivacy
+                    ? "Mode and output follow Any other app again. Keep in History and Count in Insights stay as they are."
+                    : "Remove \(name) from the list: it follows Any other app again")
             }
         }
         .padding(12)

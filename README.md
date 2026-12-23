@@ -632,7 +632,9 @@ the app's settings:
 - **Keep in History** and **Count in Insights**: the same per-app rules as
   Privacy & data, which links here.
 
-**Reset to default** takes the app off the list. **Add app** lists the
+**Reset to default** takes the app off the list. For an app with a privacy
+rule it reads **Reset mode and output**: those go back to Default and the
+privacy rule stays (turn it off with its own switches). **Add app** lists the
 apps you dictate in that have no settings yet, most-dictated first (from the
 Insights log, last 30 days), then the apps open now, then **Choose another
 app…**. A new app starts with everything on Default. Renaming a mode carries its rules along; deleting a mode

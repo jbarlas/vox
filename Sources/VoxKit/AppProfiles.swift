@@ -87,6 +87,18 @@ public struct AppOutputRule: Codable, Sendable, Equatable, Identifiable {
     /// by on-disk entries this build couldn't read (kept unchanged unless the
     /// app now has an entry). Works on decoded JSON, so it's independent of
     /// the encoder.
+    /// Whether this build understands `value` in the known field `field`.
+    static func canRead(_ value: Any, as field: String) -> Bool {
+        switch field {
+        case "output": return (value as? String).flatMap(AppOutput.init(rawValue:)) != nil
+        case "restore_clipboard":
+            // JSONSerialization gives NSNumber for both bools and numbers.
+            guard let number = value as? NSNumber else { return false }
+            return CFGetTypeID(number) == CFBooleanGetTypeID()
+        default: return true
+        }
+    }
+
     public static func carryOver(old: Any?, new: Any?) -> Any? {
         guard let oldList = old as? [Any] else { return new }
         var newList = (new as? [Any]) ?? []
@@ -100,8 +112,13 @@ public struct AppOutputRule: Codable, Sendable, Equatable, Identifiable {
         }
         for index in newList.indices {
             guard var dict = newList[index] as? [String: Any], let app = key(dict), let previous = oldByApp[app] else { continue }
-            for (field, value) in previous where !knownJSONKeys.contains(field) && dict[field] == nil {
-                dict[field] = value
+            for (field, value) in previous where dict[field] == nil {
+                // A field this build doesn't know, or a known field holding a
+                // value it can't read (a newer build's `output`): kept. A
+                // value this build read and the user cleared stays cleared.
+                if !knownJSONKeys.contains(field) || !Self.canRead(value, as: field) {
+                    dict[field] = value
+                }
             }
             newList[index] = dict
         }
