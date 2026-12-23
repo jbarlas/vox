@@ -64,10 +64,45 @@ public struct PickStore: Sendable {
 
     public func picks() -> [ComparePick] { store.entries() }
 
-    /// Dropped (false) when history was cleared since `begunAt`.
+    public enum AddOutcome: Equatable, Sendable {
+        case saved
+        /// That matchup (this ideal revision, these two candidates) was
+        /// already judged, say in another window or terminal: one vote only.
+        case alreadyJudged
+        /// The ideal shown was removed or revised meanwhile (or history was
+        /// cleared while the pair was on screen).
+        case idealChanged
+        /// History was cleared since `begunAt`.
+        case droppedAfterErase
+    }
+
+    /// Saves `pick` under the store lock, after checking there that its
+    /// matchup isn't judged yet and that the ideal shown still exists at the
+    /// revision shown. The eraser deletes gold before picks, so a pick
+    /// checked before a clear deletes the ideal is deleted with the picks.
     @discardableResult
-    public func add(_ pick: ComparePick, begunAt: EraseStamp) throws -> Bool {
-        try store.update(begunAt: begunAt) { $0.append(pick) }.didWrite
+    public func add(_ pick: ComparePick, begunAt: EraseStamp) throws -> AddOutcome {
+        let gold = GoldStore(paths: paths)
+        let key = ComparePairing.judgedKey(pick.caseID, pick.caseRevision, pick.leftKey, pick.rightKey)
+        let outcome = try store.update(begunAt: begunAt) { entries -> AddOutcome in
+            guard gold.cases().contains(where: { $0.id == pick.caseID && $0.revision == pick.caseRevision }) else {
+                return .idealChanged
+            }
+            guard !entries.contains(where: { ComparePairing.judgedKey($0.caseID, $0.caseRevision, $0.leftKey, $0.rightKey) == key }) else {
+                return .alreadyJudged
+            }
+            entries.append(pick)
+            return .saved
+        }
+        return outcome.value ?? .droppedAfterErase
+    }
+
+    /// Drops the picks for removed ideals (`nil`: every pick).
+    public func removePicks(forCases caseIDs: Set<UUID>?) {
+        guard FileManager.default.fileExists(atPath: paths.privateData.picksFile.path) else { return }
+        _ = try? store.update(begunAt: EraseGeneration(paths: paths).capture()) { entries in
+            if let caseIDs { entries.removeAll { caseIDs.contains($0.caseID) } } else { entries.removeAll() }
+        }
     }
 
     public func removeAll() throws {
@@ -83,7 +118,7 @@ public enum ComparePairing {
     /// `random`. Nil when nothing is left to compare.
     public static func next<R: RandomNumberGenerator>(
         cases: [GoldCase], outputs: [EvalOutput], candidates: [ResolvedCandidate], picks: [ComparePick],
-        skipping: Set<String> = [], using random: inout R
+        skipping: Set<String> = [], fingerprint: (ResolvedCandidate, GoldCase) -> String, using random: inout R
     ) -> ComparePair? {
         let byID = Dictionary(outputs.map { ($0.id, $0) }, uniquingKeysWith: { a, b in a.ranAt > b.ranAt ? a : b })
         var pairCounts: [String: Int] = [:]
@@ -99,7 +134,8 @@ public enum ComparePairing {
             let modeCandidates = candidates.filter { $0.mode.name == goldCase.mode }
             let current = modeCandidates.compactMap { candidate -> EvalOutput? in
                 guard let output = byID[EvalOutput.id(candidateKey: candidate.key, caseID: goldCase.id)],
-                    EvalSummaries.isCurrent(output, for: goldCase), let text = output.output, !text.isEmpty
+                    EvalSummaries.isCurrent(output, for: goldCase, fingerprint: fingerprint(candidate, goldCase)),
+                    let text = output.output, !text.isEmpty
                 else { return nil }
                 return output
             }
@@ -108,7 +144,7 @@ public enum ComparePairing {
                 for j in (i + 1)..<current.count {
                     let a = current[i]
                     let b = current[j]
-                    guard BacktrackingSuite.normalize(a.output!) != BacktrackingSuite.normalize(b.output!) else { continue }
+                    guard !sameForJudging(a.output!, b.output!) else { continue }
                     let key = judgedKey(goldCase.id, goldCase.revision, a.candidateKey, b.candidateKey)
                     guard !judged.contains(key), !skipping.contains(key) else { continue }
                     let score = (pairCounts[pairKey(a.candidateKey, b.candidateKey)] ?? 0, caseCounts[goldCase.id] ?? 0)
@@ -124,10 +160,39 @@ public enum ComparePairing {
     }
 
     public static func next(
-        cases: [GoldCase], outputs: [EvalOutput], candidates: [ResolvedCandidate], picks: [ComparePick], skipping: Set<String> = []
+        cases: [GoldCase], outputs: [EvalOutput], candidates: [ResolvedCandidate], picks: [ComparePick], skipping: Set<String> = [],
+        fingerprint: (ResolvedCandidate, GoldCase) -> String
     ) -> ComparePair? {
         var random = SystemRandomNumberGenerator()
-        return next(cases: cases, outputs: outputs, candidates: candidates, picks: picks, skipping: skipping, using: &random)
+        return next(
+            cases: cases, outputs: outputs, candidates: candidates, picks: picks, skipping: skipping, fingerprint: fingerprint,
+            using: &random
+        )
+    }
+
+    /// Nothing to judge between `a` and `b`: they differ only in case,
+    /// spacing or punctuation. A sign is not punctuation: "-5" and "5" (or
+    /// "+5") give different instructions, so they stay apart.
+    public static func sameForJudging(_ a: String, _ b: String) -> Bool {
+        BacktrackingSuite.normalize(markingSigns(a)) == BacktrackingSuite.normalize(markingSigns(b))
+    }
+
+    static func markingSigns(_ text: String) -> String {
+        var result = ""
+        var previous: Character?
+        let characters = Array(text)
+        for (index, character) in characters.enumerated() {
+            let next = index + 1 < characters.count ? characters[index + 1] : nil
+            let startsNumber = next.map { $0.isNumber || $0 == "." } ?? false
+            let standsAlone = previous.map { !($0.isLetter || $0.isNumber) } ?? true
+            if (character == "-" || character == "−" || character == "+"), startsNumber, standsAlone {
+                result += character == "+" ? " plus " : " minus "
+            } else {
+                result.append(character)
+            }
+            previous = character
+        }
+        return result
     }
 
     /// Order-free.

@@ -309,10 +309,11 @@ struct EvalCommand: AsyncParsableCommand {
             while made < count {
                 let stamp = EraseGeneration(paths: paths).capture()
                 let cases = GoldStore(paths: paths).cases()
-                let candidates = EvalEngine(paths: paths, config: config).candidates(cases: cases).candidates
+                let engine = EvalEngine(paths: paths, config: config)
+                let candidates = engine.candidates(cases: cases).candidates
                 guard let pair = ComparePairing.next(
                     cases: cases, outputs: EvalResultsStore(paths: paths).allOutputs(), candidates: candidates,
-                    picks: store.picks(), skipping: skipped
+                    picks: store.picks(), skipping: skipped, fingerprint: engine.fingerprints()
                 ) else {
                     Stderr.write(made == 0
                         ? "Nothing to compare: it needs two candidates with different outputs for the same ideal (vox eval run)."
@@ -344,14 +345,27 @@ struct EvalCommand: AsyncParsableCommand {
                     caseID: pair.goldCase.id, caseRevision: pair.goldCase.revision,
                     leftKey: pair.left.candidateKey, rightKey: pair.right.candidateKey, verdict: verdict
                 )
-                guard (try? store.add(pick, begunAt: stamp)) == true else {
+                switch (try? store.add(pick, begunAt: stamp)) ?? .droppedAfterErase {
+                case .saved: break
+                case .alreadyJudged:
+                    Stderr.write("That pair was already judged (in another window?); your pick wasn't counted twice.")
+                    continue
+                case .idealChanged:
+                    Stderr.write("That ideal was changed or removed meanwhile; the pick wasn't saved.")
+                    continue
+                case .droppedAfterErase:
                     Stderr.write("History was cleared; that pick wasn't saved.")
                     return
                 }
                 made += 1
                 let title = { (key: String) in candidates.first { $0.key == key }?.title ?? key }
                 Stdout.write("A was \(title(pair.left.candidateKey)); B was \(title(pair.right.candidateKey)).")
-                if verdict == .bothBad { Stdout.write("If the ideal itself needs work: vox gold add \(pair.goldCase.id.uuidString) --text \"…\"") }
+                if verdict == .bothBad {
+                    // --mode keeps the ideal under the mode just judged.
+                    Stdout.write(
+                        "If the ideal itself needs work: vox gold add \(pair.goldCase.id.uuidString) --mode \(shellQuoted(pair.goldCase.mode)) --text \"…\""
+                    )
+                }
             }
         }
     }
@@ -375,4 +389,11 @@ struct EvalCommand: AsyncParsableCommand {
             }
         }
     }
+}
+
+/// `text` as one shell word.
+func shellQuoted(_ text: String) -> String {
+    let safe = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_.:/"))
+    if !text.isEmpty, text.unicodeScalars.allSatisfy(safe.contains) { return text }
+    return "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'"
 }

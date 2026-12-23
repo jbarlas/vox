@@ -38,9 +38,12 @@ final class BlindCompareTests: XCTestCase {
     func output(_ candidate: ResolvedCandidate, _ goldCase: GoldCase, _ text: String) -> EvalOutput {
         EvalOutput(
             candidateKey: candidate.key, caseID: goldCase.id, caseRevision: goldCase.revision, output: text, error: nil,
-            latencyMs: 1, score: nil, ranAt: Date()
+            latencyMs: 1, score: nil, ranAt: Date(), inputsHash: "f"
         )
     }
+
+    /// Every output here was scored with today's inputs.
+    let fp: (ResolvedCandidate, GoldCase) -> String = { _, _ in "f" }
 
     func testPairsOnlyDifferingCurrentOutputs() {
         let c = candidates()
@@ -52,7 +55,7 @@ final class BlindCompareTests: XCTestCase {
             output(c[0], differs, "Say thing 2."), output(c[1], differs, "Say 2."),
         ]
         var random = Fixed(value: 0)
-        let pair = ComparePairing.next(cases: [same, differs], outputs: outputs, candidates: c, picks: [], using: &random)
+        let pair = ComparePairing.next(cases: [same, differs], outputs: outputs, candidates: c, picks: [], fingerprint: fp, using: &random)
         XCTAssertEqual(pair?.goldCase.id, differs.id)
     }
 
@@ -60,7 +63,7 @@ final class BlindCompareTests: XCTestCase {
         let c = candidates()
         let revised = goldCase(1, revision: 2)
         let outputs = [output(c[0], goldCase(1), "A."), output(c[1], goldCase(1), "B.")]  // revision 1
-        XCTAssertNil(ComparePairing.next(cases: [revised], outputs: outputs, candidates: c, picks: []))
+        XCTAssertNil(ComparePairing.next(cases: [revised], outputs: outputs, candidates: c, picks: [], fingerprint: fp))
     }
 
     func testJudgedAndSkippedPairsDontRepeatAndSidesShuffle() {
@@ -69,16 +72,16 @@ final class BlindCompareTests: XCTestCase {
         let outputs = [output(c[0], one, "A."), output(c[1], one, "B.")]
         var low = Fixed(value: 0)
         var high = Fixed(value: .max)
-        let a = ComparePairing.next(cases: [one], outputs: outputs, candidates: c, picks: [], using: &low)!
-        let b = ComparePairing.next(cases: [one], outputs: outputs, candidates: c, picks: [], using: &high)!
+        let a = ComparePairing.next(cases: [one], outputs: outputs, candidates: c, picks: [], fingerprint: fp, using: &low)!
+        let b = ComparePairing.next(cases: [one], outputs: outputs, candidates: c, picks: [], fingerprint: fp, using: &high)!
         XCTAssertNotEqual(a.left.candidateKey, b.left.candidateKey, "the generator decides the side")
         let pick = ComparePick(caseID: one.id, caseRevision: 1, leftKey: a.left.candidateKey, rightKey: a.right.candidateKey, verdict: .left)
-        XCTAssertNil(ComparePairing.next(cases: [one], outputs: outputs, candidates: c, picks: [pick]))
+        XCTAssertNil(ComparePairing.next(cases: [one], outputs: outputs, candidates: c, picks: [pick], fingerprint: fp))
         let skip = ComparePairing.judgedKey(one.id, 1, c[1].key, c[0].key)
-        XCTAssertNil(ComparePairing.next(cases: [one], outputs: outputs, candidates: c, picks: [], skipping: [skip]))
+        XCTAssertNil(ComparePairing.next(cases: [one], outputs: outputs, candidates: c, picks: [], skipping: [skip], fingerprint: fp))
         XCTAssertNotNil(ComparePairing.next(cases: [goldCase(1, revision: 2)], outputs: outputs.map {
             var o = $0; o.caseRevision = 2; return o
-        }, candidates: c, picks: [pick]), "a revised ideal can be judged again")
+        }, candidates: c, picks: [pick], fingerprint: fp), "a revised ideal can be judged again")
     }
 
     func testBradleyTerryRanksTheWinnerAndIntervalsWidenWithFewPicks() {
@@ -118,16 +121,80 @@ final class BlindCompareTests: XCTestCase {
         XCTAssertTrue(CompareRanking.wilson(successes: 0, trials: 0) == (0, 1))
     }
 
+    func savedCase() throws -> GoldCase {
+        let stamp = EraseGeneration(paths: paths).capture()
+        guard case .added(let saved) = try GoldStore(paths: paths).save(goldCase(1), begunAt: stamp) else {
+            throw XCTSkip("not saved")
+        }
+        return saved
+    }
+
     func testPicksArePrivateAndErasedWithHistory() throws {
         let store = PickStore(paths: paths)
+        let one = try savedCase()
         let stamp = EraseGeneration(paths: paths).capture()
-        try store.add(ComparePick(caseID: UUID(), caseRevision: 1, leftKey: "a", rightKey: "b", verdict: .left), begunAt: stamp)
+        XCTAssertEqual(try store.add(ComparePick(caseID: one.id, caseRevision: 1, leftKey: "a", rightKey: "b", verdict: .left), begunAt: stamp), .saved)
         XCTAssertEqual(store.picks().count, 1)
         let mode = try FileManager.default.attributesOfItem(atPath: paths.privateData.picksFile.path)[.posixPermissions] as? NSNumber
         XCTAssertEqual(mode?.intValue, 0o600)
         _ = try PrivateDataEraser(paths: paths).erase(.historyCleared)
         XCTAssertEqual(store.picks(), [])
-        XCTAssertFalse(try store.add(ComparePick(caseID: UUID(), caseRevision: 1, leftKey: "a", rightKey: "b", verdict: .left), begunAt: stamp),
-                       "a pick shown before the clear isn't saved after it")
+        XCTAssertEqual(
+            try store.add(ComparePick(caseID: one.id, caseRevision: 1, leftKey: "a", rightKey: "c", verdict: .left), begunAt: stamp),
+            .droppedAfterErase, "a pick shown before the clear isn't saved after it"
+        )
+    }
+
+    // MARK: Review fixes
+
+    func testOneVotePerMatchup() throws {
+        let store = PickStore(paths: paths)
+        let one = try savedCase()
+        let stamp = EraseGeneration(paths: paths).capture()
+        XCTAssertEqual(try store.add(ComparePick(caseID: one.id, caseRevision: 1, leftKey: "a", rightKey: "b", verdict: .left), begunAt: stamp), .saved)
+        // The same pair, sides swapped, answered in a second terminal.
+        XCTAssertEqual(try store.add(ComparePick(caseID: one.id, caseRevision: 1, leftKey: "b", rightKey: "a", verdict: .left), begunAt: stamp), .alreadyJudged)
+        XCTAssertEqual(store.picks().count, 1)
+    }
+
+    func testAPickForAnIdealThatChangedIsRefused() throws {
+        let store = PickStore(paths: paths)
+        let one = try savedCase()
+        let stamp = EraseGeneration(paths: paths).capture()
+        XCTAssertEqual(try store.add(ComparePick(caseID: UUID(), caseRevision: 1, leftKey: "a", rightKey: "b", verdict: .left), begunAt: stamp), .idealChanged)
+        var revised = one
+        revised.ideal = "Say thing one."
+        try GoldStore(paths: paths).save(revised, begunAt: stamp)
+        XCTAssertEqual(try store.add(ComparePick(caseID: one.id, caseRevision: 1, leftKey: "a", rightKey: "b", verdict: .left), begunAt: stamp), .idealChanged)
+        XCTAssertEqual(try store.add(ComparePick(caseID: one.id, caseRevision: 2, leftKey: "a", rightKey: "b", verdict: .left), begunAt: stamp), .saved)
+    }
+
+    func testRemovingAnIdealRemovesItsPicks() throws {
+        let store = PickStore(paths: paths)
+        let one = try savedCase()
+        let stamp = EraseGeneration(paths: paths).capture()
+        try store.add(ComparePick(caseID: one.id, caseRevision: 1, leftKey: "a", rightKey: "b", verdict: .left), begunAt: stamp)
+        try GoldStore(paths: paths).remove(one.id)
+        XCTAssertEqual(store.picks(), [])
+    }
+
+    func testASignIsNotPunctuation() {
+        XCTAssertFalse(ComparePairing.sameForJudging("Set the offset to -5.", "Set the offset to 5."))
+        XCTAssertFalse(ComparePairing.sameForJudging("Raise it by +2 dB.", "Raise it by 2 dB."))
+        XCTAssertFalse(ComparePairing.sameForJudging("It's −3 outside.", "It's 3 outside."))
+        // Still the same: case, spacing, punctuation, and a hyphen in a range or a word.
+        XCTAssertTrue(ComparePairing.sameForJudging("Pages 3-5,  please.", "pages 3-5 please"))
+        XCTAssertTrue(ComparePairing.sameForJudging("A well-known fix.", "a well-known fix"))
+        let c = candidates()
+        let one = goldCase(1)
+        let outputs = [output(c[0], one, "Set the offset to -5."), output(c[1], one, "Set the offset to 5.")]
+        XCTAssertNotNil(ComparePairing.next(cases: [one], outputs: outputs, candidates: c, picks: [], fingerprint: fp))
+    }
+
+    func testOutputsScoredWithOtherInputsAreNotShown() {
+        let c = candidates()
+        let one = goldCase(1)
+        let outputs = [output(c[0], one, "A."), output(c[1], one, "B.")]
+        XCTAssertNil(ComparePairing.next(cases: [one], outputs: outputs, candidates: c, picks: [], fingerprint: { _, _ in "changed" }))
     }
 }

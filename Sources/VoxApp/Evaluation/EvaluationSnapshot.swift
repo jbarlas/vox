@@ -96,6 +96,7 @@ enum EvaluationDemo {
         }
         let candidates = EvalCandidates.resolve(config: config, prompts: PromptStore(paths: paths).variants(), modesWithIdeals: ["smooth"]).candidates
         let saved = gold.cases()
+        let fingerprint = EvalEngine(paths: paths, config: config).fingerprints()
         var outputs: [EvalOutput] = []
         for (c, candidate) in candidates.enumerated() {
             for (index, goldCase) in saved.enumerated() {
@@ -106,7 +107,7 @@ enum EvaluationDemo {
                 outputs.append(EvalOutput(
                     candidateKey: candidate.key, caseID: goldCase.id, caseRevision: goldCase.revision, output: text, error: nil,
                     latencyMs: [820, 1430, 900][c] + index * 37, score: score, ranAt: start.addingTimeInterval(Double(5 * 86400 + index * 60)),
-                    cold: index == 0
+                    cold: index == 0, inputsHash: fingerprint(candidate, goldCase)
                 ))
             }
         }
@@ -119,7 +120,7 @@ enum EvaluationDemo {
                     mode: "smooth", model: candidate.model, promptLabel: candidate.promptLabel, corpusVersion: GoldStore.version(of: saved),
                     cases: 3 + day, errors: [1, 4, 2][c], meanSimilarity: [0.91, 0.78, 0.86][c] + Double(day) * 0.01,
                     p50LatencyMs: [820, 1430, 900][c]
-                ))
+                ), begunAt: EraseStamp())
             }
         }
         let picks = PickStore(paths: paths)

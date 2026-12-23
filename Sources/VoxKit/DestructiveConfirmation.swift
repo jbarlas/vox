@@ -122,7 +122,8 @@ public struct DestructiveConfirmation: Equatable, Sendable {
         DestructiveConfirmation(
             title: n.map { "Delete \(count($0, "ideal output"))?" } ?? "Delete all ideal outputs?",
             message: "This deletes the ideal outputs you saved for evaluation, with the transcripts copied into them, "
-                + "and the models' outputs scored against them. Session history is kept. This can't be undone.",
+                + "the models' outputs scored against them and your blind picks between those outputs. "
+                + "Session history is kept. This can't be undone.",
             confirmTitle: "Delete"
         )
     }
