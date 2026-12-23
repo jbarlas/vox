@@ -709,6 +709,17 @@ are cached in `evals/outputs.json` (0600) and run summaries (no text) in
 `evals/runs.jsonl`; both are deleted with session history and by `vox eval
 reset`. Prompt versions live in `evals/prompts.json`.
 
+**Blind A/B.** Numbers miss things only you can judge. `vox eval compare`
+shows what you said and two candidates' outputs for it, in random order with
+no names. You pick A, B, a tie, or both wrong, then it says which was which.
+The Evaluation pane in the Vox window has the same card; press A, B, T, X or S.
+
+Only outputs already scored are shown, and pairs whose text is the same after
+normalizing are skipped. Picks rank candidates with Bradley–Terry; `vox eval`
+shows each candidate's win rate with a 95% interval, so three picks don't read
+as a verdict. Picks hold ids only (`evals/picks.json`, 0600) and are deleted
+with session history; `vox eval reset` keeps them.
+
 ```bash
 vox modes add bullets --prompt "Rewrite the given transcript as terse bullet points. Output only the bullets, no tags or commentary."
 vox modes test bullets "so we should probably ship the fix today and tell support"

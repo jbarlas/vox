@@ -11,6 +11,7 @@ MainActor.assumeIsolated {
     if AppModesSnapshot.runIfRequested() { return }
     if SendToSnapshot.runIfRequested() { return }
     if PillSnapshot.runIfRequested() { return }
+    if EvaluationSnapshot.runIfRequested() { return }
     // Menu bar only: `.accessory` keeps Vox out of the Dock and the app
     // switcher; opening the Vox window makes it `.regular` until it closes.
     let application = NSApplication.shared

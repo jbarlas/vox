@@ -747,7 +747,7 @@ enum InsightsSnapshot {
         return ok
     }
 
-    private static func waitUntil(timeout: TimeInterval, _ done: () -> Bool) {
+    static func waitUntil(timeout: TimeInterval, _ done: () -> Bool) {
         let deadline = Date().addingTimeInterval(timeout)
         while !done() && Date() < deadline {
             RunLoop.main.run(until: Date().addingTimeInterval(0.05))

@@ -35,6 +35,9 @@ re-transcribing, re-transcribed, failed; a row flagged as wrong, collapsed and
 expanded, plus the flag sheet; an ideal saved, and Edit as Ideal open); its demo session history and
 recordings (sine tones) are synthetic too. `--privacy` renders Privacy & data
 with Keep recordings on and one flagged clip.
+`VOX_HOME=<scratch> VoxApp --render-evaluation <dir>` seeds synthetic
+ideals, outputs and picks into that home (`EvaluationDemo`) and renders the
+Evaluation views (blind compare: a pair, revealed, caught up).
 `VOX_HOME=<scratch> VoxApp --render-app-modes <dir>` renders the window's
 Apps pane (per-app profiles) and the menu bar's Mode menu from synthetic rules. Only run a render
 after `swift build` succeeds: an older VoxApp binary doesn't know a new flag

@@ -23,7 +23,7 @@ public struct EraseIncompleteError: Error, CustomStringConvertible, Equatable {
 ///
 /// | Trigger | Erases | Keeps |
 /// |---|---|---|
-/// | `.historyCleared` | `vocab/suggestions.json`, `vocab/corrections.jsonl`, `vocab/decisions.jsonl`, `vocab/rule-stats.json`, all of `issues/`, `evals/gold.json`, `evals/gold-log.jsonl`, `evals/outputs.json`, `evals/runs.jsonl` | `vocab/rules.json` (owner decision) |
+/// | `.historyCleared` | `vocab/suggestions.json`, `vocab/corrections.jsonl`, `vocab/decisions.jsonl`, `vocab/rule-stats.json`, all of `issues/`, `evals/gold.json`, `evals/gold-log.jsonl`, `evals/outputs.json`, `evals/runs.jsonl`, `evals/picks.json` | `vocab/rules.json` (owner decision) |
 /// | `.recordingsDeleted`, `.flaggedClipsDeleted` | `issues/audio/` | |
 /// | `.evalResultsDeleted` | `evals/outputs.json`, `evals/runs.jsonl` | `evals/gold.json`, `evals/prompts.json` |
 ///
@@ -171,6 +171,7 @@ public struct PrivateDataEraser: Sendable {
                 Target(kind: .file(files.goldLog), lock: files.goldLogLockFile),
                 Target(kind: .file(files.evalOutputsFile), lock: files.evalOutputsLockFile),
                 Target(kind: .file(files.evalRunsLog), lock: files.evalRunsLockFile),
+                Target(kind: .file(files.picksFile), lock: files.picksLockFile),
             ]
         case .recordingsDeleted, .flaggedClipsDeleted:
             return [Target(kind: .contents(of: files.issuesAudioDirectory), lock: files.issuesLockFile)]
