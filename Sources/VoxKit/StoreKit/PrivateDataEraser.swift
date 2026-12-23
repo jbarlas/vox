@@ -90,7 +90,9 @@ public struct PrivateDataEraser: Sendable {
         /// The erase generations were advanced for this erase.
         public var bumped = false
         /// Items still to delete, relative to the support directory; `nil`
-        /// means every target (the erase never ran: a crash).
+        /// means every target (the erase never ran: a crash). That full
+        /// erase also deletes anything saved between the clear and the
+        /// recovery; a crash-only window, and the safe direction to err in.
         public var remaining: [String]?
         /// Failed attempts so far.
         public var attempts = 0

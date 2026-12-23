@@ -852,6 +852,8 @@ final class StoreKitHardeningTests: StoreKitTestCase {
         try write("x", to: paths.sessionsFile.appendingPathComponent("block"))
         XCTAssertThrowsError(try history.clear())
         XCTAssertTrue(eraser.pendingMarkers().isEmpty)
+        // The marker went without taking erase.lock inside sessions.lock.
+        XCTAssertTrue(violations.isEmpty, "\(violations)")
         RecordingStore(paths: paths).sweep(retention: .forever, sessions: [:], now: Date().addingTimeInterval(86_400))
         XCTAssertTrue(exists(files.suggestionsFile))
     }

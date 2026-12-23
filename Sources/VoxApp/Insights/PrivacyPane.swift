@@ -218,8 +218,6 @@ struct PrivacyPane: View {
         }
     }
 
-    /// A `sessions.json` that couldn't be read was set aside and a new
-    /// history started: say so, and offer to delete it.
     /// An erase of data derived from history or recordings that kept
     /// failing (a file Vox can't remove, a permission changed by hand).
     /// Vox stopped retrying so it doesn't keep deleting; new data is saved
@@ -231,7 +229,7 @@ struct PrivacyPane: View {
                 systemImage: "exclamationmark.triangle"
             )
             .font(.callout)
-            .foregroundStyle(.orange)
+            .foregroundStyle(VoxTheme.warningText)
             .fixedSize(horizontal: false, vertical: true)
             HStack {
                 Button("Show in Finder") {
@@ -260,6 +258,8 @@ struct PrivacyPane: View {
         return items.isEmpty ? "the erase marker (Vox couldn't record that the deletion finished)" : items.joined(separator: ", ")
     }
 
+    /// A `sessions.json` that couldn't be read was set aside and a new
+    /// history started: say so, and offer to delete it.
     private var historyBackupRow: some View {
         LabeledContent {
             HStack {

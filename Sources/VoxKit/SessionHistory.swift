@@ -205,8 +205,10 @@ public final class SessionHistory {
             do {
                 try writeLocked([])
             } catch {
-                // History is intact: its derived data must not be erased later.
-                if let marker { eraser.discard(marker) }
+                // History is intact: its derived data must not be erased
+                // later. Removed directly, without `erase.lock`: no lock
+                // nests inside `sessions.lock` (markPending takes none either).
+                if let marker { try? FileManager.default.removeItem(at: marker.url) }
                 throw error
             }
             for backup in corruptBackups() { try? FileManager.default.removeItem(at: backup) }
