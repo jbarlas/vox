@@ -479,10 +479,9 @@ skipped; hidden folders such as `.obsidian` and `.git` are not scanned.
 LLM mode's request also carries a short glossary: only terms the dictation
 sounds like (a near-spelling, or the term split into words), at most 12 seeded
 terms and 400 characters, hand-added terms first. Seeded terms come from your
-private notes, so by default they are sent only to an LLM endpoint on this Mac
-(localhost). If that endpoint is a proxy that forwards to a hosted model (e.g.
-LiteLLM routing to a cloud provider), the terms it receives go there too. If a
-mode uses a remote endpoint, it gets your hand-added terms but not the seeded ones, unless
+private notes, so by default they are sent only to a model running on this Mac
+(see below). If a mode uses a remote endpoint or a local proxy, it gets your
+hand-added terms but not the seeded ones, unless
 you turn on "Also send seeded terms to that endpoint" in Settings →
 Vocabulary (or `vox config set vocab.send_seeded_to_remote_llm true`). Files
 over 5 MB are skipped when seeding, and `vocab/corpus.json` is readable only
@@ -553,8 +552,10 @@ vox modes eval --mode smooth --prompt-file my-prompt.txt --ids <session-id>
 This re-runs the mode on each dictation's raw transcript and writes a
 side-by-side HTML and JSON report. It includes per-model p50/p95 latency, the
 word ratio, and guard flags. The report goes under
-`~/Library/Application Support/Vox/evals/`. It only runs against a localhost
-endpoint, because requests and reports contain your real transcripts.
+`~/Library/Application Support/Vox/evals/`. It only runs against a model on
+this Mac (see "Which endpoints count as on this Mac" below), because requests
+and reports contain your real transcripts. The synthetic suite may use any
+endpoint.
 
 To check self-correction handling without your history, run the built-in
 synthetic backtracking suite:
@@ -887,6 +888,16 @@ entry already removed from history is skipped. Settings live under
   Accessibility grants. It protects against ad-hoc rebuilds losing
   permissions, not against malware already running as you. A Developer ID or
   a separate keychain would raise the bar.
+- **Which endpoints count as on this Mac.** A loopback URL isn't enough: a
+  LiteLLM proxy on `127.0.0.1:4000` is loopback and can forward to a cloud
+  provider. Vox treats an endpoint as keeping your text on this Mac only
+  when it's Ollama (port 11434) or LM Studio (port 1234) on a loopback host,
+  or a loopback endpoint you list yourself:
+  `vox config set llm.on_device_endpoints http://127.0.0.1:8080/v1` (comma
+  separated; `none` clears it). Every other loopback port is treated like a
+  remote host: seeded vocabulary isn't sent to it, Privacy & data and
+  `vox stats` say where Insights text goes, Insights won't follow a mode to
+  it, and `vox modes eval` refuses to run your dictations against it.
 - **`config.json` is trusted.** Anything that can write it can point
   `llm.base_url` (or a mode's endpoint) somewhere else and receive your
   transcripts. Vox rejects cleartext `http://` to non-loopback hosts unless

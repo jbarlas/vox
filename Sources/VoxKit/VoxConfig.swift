@@ -562,6 +562,10 @@ public struct LLMConfig: Codable, Sendable, Equatable {
     public var minTranscriptWords: Int?
 
     public var minimumTranscriptWords: Int { minTranscriptWords ?? DictationGate.defaultMinimumLLMWords }
+    /// Loopback endpoints (base URLs or `host:port`) the user says run models
+    /// only on this Mac and never forward, beyond the ones Vox recognizes
+    /// (Ollama, LM Studio). See `EndpointLocality`. `nil` means none.
+    public var onDeviceEndpoints: [String]?
 
     public init(
         baseURL: String = "http://127.0.0.1:4000/v1",
@@ -574,7 +578,8 @@ public struct LLMConfig: Codable, Sendable, Equatable {
         keepAlive: String? = nil,
         warmOnHotkey: Bool? = nil,
         outputTokenFactor: Double? = nil,
-        disableThinking: Bool? = nil
+        disableThinking: Bool? = nil,
+        onDeviceEndpoints: [String]? = nil
     ) {
         self.baseURL = baseURL
         self.model = model
@@ -587,6 +592,7 @@ public struct LLMConfig: Codable, Sendable, Equatable {
         self.warmOnHotkey = warmOnHotkey
         self.outputTokenFactor = outputTokenFactor
         self.disableThinking = disableThinking
+        self.onDeviceEndpoints = onDeviceEndpoints
     }
 
     public static let `default` = LLMConfig()
@@ -613,6 +619,7 @@ public struct LLMConfig: Codable, Sendable, Equatable {
         case outputTokenFactor
         case disableThinking
         case minTranscriptWords
+        case onDeviceEndpoints
     }
 
     /// The endpoint settings a single mode actually runs with, after its own

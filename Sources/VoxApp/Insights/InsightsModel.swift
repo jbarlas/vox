@@ -465,7 +465,7 @@ final class InsightsModel: ObservableObject {
     var isEmpty: Bool { rows.isEmpty }
 
     /// Where analysis text goes, for the privacy copy.
-    var analysisIsRemote: Bool { !analysisLLM.isLoopbackEndpoint }
+    var analysisIsRemote: Bool { !analysisLLM.keepsDataOnDevice }
 
     // MARK: Settings
 

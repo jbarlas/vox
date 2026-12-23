@@ -60,6 +60,7 @@ public enum ConfigKeys {
         "llm.output_token_factor",
         "llm.disable_thinking",
         "llm.min_transcript_words",
+        "llm.on_device_endpoints",
     ]
 
     public static func get(_ key: String, from config: VoxConfig) throws -> String {
@@ -123,6 +124,9 @@ public enum ConfigKeys {
         case "llm.output_token_factor": return config.llm.outputTokenFactor.map { String($0) } ?? "off"
         case "llm.disable_thinking": return String(config.llm.disableThinking ?? false)
         case "llm.min_transcript_words": return String(config.llm.minimumTranscriptWords)
+        case "llm.on_device_endpoints":
+            let list = config.llm.onDeviceEndpoints ?? []
+            return list.isEmpty ? "none" : list.joined(separator: ", ")
         default: throw unknownKey(key)
         }
     }
@@ -352,6 +356,19 @@ public enum ConfigKeys {
             config.llm.disableThinking = try bool(value, key)
         case "llm.min_transcript_words":
             config.llm.minTranscriptWords = isUnset(value) ? nil : try integer(value, key, in: 0...50)
+        case "llm.on_device_endpoints":
+            if isUnset(value) {
+                config.llm.onDeviceEndpoints = nil
+            } else {
+                let entries = value.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                for entry in entries where EndpointLocality.loopbackPort(ofEndpoint: entry) == nil {
+                    throw VoxError.config(
+                        "Invalid llm.on_device_endpoints entry '\(entry)'",
+                        detail: "Only a loopback endpoint (localhost, 127.x.x.x, ::1) with a port can be on this Mac."
+                    )
+                }
+                config.llm.onDeviceEndpoints = entries.isEmpty ? nil : entries
+            }
         default:
             throw unknownKey(key)
         }

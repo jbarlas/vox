@@ -149,7 +149,7 @@ extension Stats {
                     $0.status == .analyzed && $0.categorySource != .user
                         && $0.category.flatMap { InsightsCategories.match($0, in: list) } == nil
                 }.count
-                let destination = llm.isLoopbackEndpoint ? "" : " (topics and summaries are sent to \(llm.endpointHost))"
+                let destination = llm.keepsDataOnDevice ? "" : " (topics and summaries are sent to \(llm.destinationDescription))"
                 if dryRun || count == 0 {
                     Stdout.write("\(count) session(s) to re-categorise with \(llm.model) @ \(llm.baseURL)\(destination)")
                     return
@@ -177,7 +177,7 @@ extension Stats {
                 ids = nil
             }
             let count = ids?.count ?? analyzer.pendingIDs(limit: limit).count
-            let destination = llm.isLoopbackEndpoint ? "" : " (transcript text is sent to \(llm.endpointHost))"
+            let destination = llm.keepsDataOnDevice ? "" : " (transcript text is sent to \(llm.destinationDescription))"
             if dryRun || count == 0 {
                 Stdout.write("\(count) session(s) to analyze with \(llm.model) @ \(llm.baseURL)\(destination)")
                 return
