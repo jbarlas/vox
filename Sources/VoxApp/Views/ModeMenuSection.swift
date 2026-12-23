@@ -1,7 +1,7 @@
 import SwiftUI
 import VoxKit
 
-/// The menu bar's Mode menu.
+/// The menu bar's Mode menu: one capsule chip that opens it.
 ///
 /// It shows the mode the next dictation will use in the last app you were
 /// in (`app`). Picking a different one applies to the next dictation only,
@@ -20,29 +20,63 @@ struct ModeMenuSection: View {
 
     var body: some View {
         let resolution = resolve(picked: pickedMode)
-        VStack(alignment: .leading, spacing: 4) {
-            Picker(app?.name.map { "Mode in \($0)" } ?? "Mode", selection: pickBinding) {
-                ForEach(config.modes, id: \.name) { mode in
-                    Text(mode.name).tag(mode.name)
+        HStack(spacing: 2) {
+            // The longest label that fits beside Paste/Copy: "Slack · email ·
+            // next only", then "email · next only", then "email".
+            ViewThatFits(in: .horizontal) {
+                ForEach(chipTexts(resolution), id: \.self) { text in
+                    chip(text, resolution: resolution)
                 }
             }
-            HStack(spacing: 6) {
-                Text(caption(resolution)).font(.caption).foregroundStyle(VoxTheme.secondaryText)
-                if resolution.reason == .picked {
-                    Button("Reset") { pickedMode = nil }
-                        .voxLink().font(.caption)
-                }
+            if resolution.reason == .picked {
+                Button { pickedMode = nil } label: { Image(systemName: "xmark") }
+                    .buttonStyle(VoxIconButtonStyle())
+                    .help("Use \(appModeName)'s mode again")
+                    .accessibilityLabel("Use \(appModeName)'s mode again")
             }
+        }
+    }
+
+    func chipTexts(_ resolution: ModeResolution) -> [String] {
+        ModeChipLabel.candidates(appName: app?.name, mode: resolution.mode, picked: resolution.reason == .picked)
+    }
+
+    private func chip(_ text: String, resolution: ModeResolution) -> some View {
+        Menu {
+            // Why this mode ("Slack's mode", "Next dictation in Slack only,
+            // within 10 min"): visible when the menu opens, not only as the
+            // chip's tooltip, which a keyboard user can't reach.
+            Text(caption(resolution))
+            Section(menuHeader) {
+                Picker("Mode", selection: pickBinding) {
+                    ForEach(config.modes, id: \.name) { mode in
+                        Text(mode.name).tag(mode.name)
+                    }
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            }
+            Divider()
             if let app, app.bundleID != nil {
-                Toggle(isOn: alwaysBinding(app: app, mode: resolution.mode)) {
-                    Text("Always use \(resolution.mode) in \(app.name ?? "this app")")
-                }
-                .toggleStyle(.checkbox)
-                .help("Makes this the mode for \(app.name ?? "this app") whenever you dictate there")
+                Toggle("Always use \(resolution.mode) in \(app.name ?? "this app")", isOn: alwaysBinding(app: app, mode: resolution.mode))
             }
             Button("Edit app modes…", action: openAppModes)
-                .voxLink().font(.caption)
+        } label: {
+            Text(text).lineLimit(1)
         }
+        .voxMenuCapsule()
+        .help(caption(resolution))
+        .accessibilityLabel(accessibilityText(resolution))
+    }
+
+    private var appModeName: String { app?.name ?? "the default" }
+
+    private var menuHeader: String {
+        app?.name.map { "Mode for the next dictation in \($0)" } ?? "Mode for the next dictation"
+    }
+
+    private func accessibilityText(_ resolution: ModeResolution) -> String {
+        "\(menuHeader): \(resolution.mode)" + (resolution.reason == .picked ? ", next dictation only" : "")
     }
 
     private func resolve(picked: String?) -> ModeResolution {

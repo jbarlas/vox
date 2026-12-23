@@ -217,6 +217,14 @@ final class AppState: ObservableObject {
     /// this Mac has granted the render process (it inherits the terminal's
     /// Accessibility grant, so the warning would otherwise never draw).
     private var permissionsPinnedForRender = false
+    /// The popover's full state for a render: a last app, a last
+    /// dictation (synthetic) and, optionally, a one-time mode pick.
+    func pinPopoverStateForRender(app: AppRef, transcript: String, pickedMode: String?) {
+        lastExternalApp = app
+        lastTranscript = transcript
+        modePick = pickedMode.map { ModePick(mode: $0, appBundleId: app.bundleID) }
+    }
+
     func pinMissingPermissionsForRender() {
         permissionsPinnedForRender = true
         accessibilityGranted = false

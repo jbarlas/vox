@@ -895,6 +895,8 @@ struct PillPicker<Value: Hashable>: View {
     let label: String
     let items: [(value: Value, title: String)]
     @Binding var selection: Value
+    /// Tighter pills, for a row that shares the popover's width.
+    var compact = false
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
 
@@ -907,11 +909,11 @@ struct PillPicker<Value: Hashable>: View {
                     selection = item.value
                 } label: {
                     Text(item.title)
-                        .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                        .font(.system(size: compact ? 11.5 : 12, weight: selected ? .semibold : .regular))
                         // Primary text, selected or not: the raised pill marks
                         // the selection (indigo text was hard to read on glass).
                         .foregroundStyle(Color.primary.opacity(selected ? 1 : palette.quietTextAlpha))
-                        .padding(.horizontal, 11)
+                        .padding(.horizontal, compact ? 8 : 11)
                         .padding(.vertical, 4)
                         .background(selectedBackground(selected, palette: palette))
                         .contentShape(Capsule(style: .circular))
