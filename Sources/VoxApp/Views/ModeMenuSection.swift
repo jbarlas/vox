@@ -43,6 +43,10 @@ struct ModeMenuSection: View {
 
     private func chip(_ text: String, resolution: ModeResolution) -> some View {
         Menu {
+            // Why this mode ("Slack's mode", "Next dictation in Slack only,
+            // within 10 min"): visible when the menu opens, not only as the
+            // chip's tooltip, which a keyboard user can't reach.
+            Text(caption(resolution))
             Section(menuHeader) {
                 Picker("Mode", selection: pickBinding) {
                     ForEach(config.modes, id: \.name) { mode in

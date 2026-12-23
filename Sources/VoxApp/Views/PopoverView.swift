@@ -82,6 +82,7 @@ struct PopoverView: View {
                 }
                 .buttonStyle(.plain)
                 .keyboardShortcut("o")
+                .accessibilityLabel("Open Vox")
                 Spacer(minLength: 4)
                 // Where a hidden pill comes back from.
                 Button { state.setPillShown(!state.config.feedback.showsPill) } label: {
