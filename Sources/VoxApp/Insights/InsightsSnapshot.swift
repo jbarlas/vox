@@ -374,7 +374,13 @@ enum InsightsSnapshot {
                 window.close()
                 closedOnce = true
             }
-            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+            // The controller defers its close handling a main-queue turn.
+            // A fixed run-loop wait isn't always enough (it wasn't on GitHub's
+            // runners: the handler fired during the next step), so wait for a
+            // marker queued behind it; the main queue is FIFO.
+            var drained = false
+            DispatchQueue.main.async { drained = true }
+            waitUntil(timeout: 10) { drained }
         }
 
         controller?.open(section: .privacy)

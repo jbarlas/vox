@@ -30,8 +30,24 @@ if [[ ! -f "$SOURCE_DIR/CMakeLists.txt" ]]; then
   git -C "$ROOT" submodule update --init --depth 1 vendor/whisper.cpp
 fi
 
+# Pin the compiler and SDK to the active developer directory (Xcode, or the
+# Command Line Tools if that's what xcode-select points at). Left to itself,
+# CMake can pair Xcode's clang/ld with the Command Line Tools' default SDK;
+# when the CLT ship a newer SDK than Xcode's linker understands, configure
+# fails with "ld: tapi error: malformed file ... unknown architecture".
+# `xcrun --sdk macosx` resolves the SDK that belongs to that toolchain.
+SDK_PATH="$(xcrun --sdk macosx --show-sdk-path)"
+CC_PATH="$(xcrun --sdk macosx -f clang)"
+CXX_PATH="$(xcrun --sdk macosx -f clang++)"
+echo "==> Using SDK $SDK_PATH"
+
 echo "==> Configuring whisper.cpp"
+# A stale cache would keep the compiler/SDK it was first configured with.
+rm -f "$BUILD_DIR/CMakeCache.txt"
 cmake -S "$SOURCE_DIR" -B "$BUILD_DIR" \
+  -DCMAKE_OSX_SYSROOT="$SDK_PATH" \
+  -DCMAKE_C_COMPILER="$CC_PATH" \
+  -DCMAKE_CXX_COMPILER="$CXX_PATH" \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_INSTALL_PREFIX="$INSTALL_DIR" \
   -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 \

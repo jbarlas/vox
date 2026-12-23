@@ -1,0 +1,121 @@
+# Build, test and render-check Vox on every PR (GitHub tests the PR merged
+# with the current main, via the merge ref), on every push to main, and on
+# demand. No secrets: everything runs on synthetic data in a throwaway
+# VOX_HOME, and nothing is downloaded but the toolchain's own packages and
+# the pinned whisper.cpp submodule.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # One run per PR (or per ref); a new push to a PR cancels the run it
+  # supersedes. Runs on main are allowed to finish.
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build-test:
+    # Stable required-check name: "ci / build-test".
+    name: build-test
+    # VoxApp uses the macOS 26 SDK (Liquid Glass, `glassEffect`), so it needs
+    # Xcode 26 (Swift 6.2+), selected below. The macos-15 image ships it, and
+    # its pool is far larger: macos-26 jobs repeatedly sat unassigned until
+    # GitHub cancelled them ("not acquired by Runner ... capacity"). The
+    # renders use the macOS 13-15 fallback look anyway (VOX_NO_GLASS=1).
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      # Never touch a real Vox home; the render script makes its own too.
+      VOX_HOME: ${{ github.workspace }}/.ci-vox-home
+    steps:
+      - uses: actions/checkout@v5
+        # The whisper.cpp submodule is checked out only on a cache miss.
+
+      - name: Select Xcode 26
+        run: |
+          xcode="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)"
+          if [ -z "$xcode" ]; then
+            echo "::error::No Xcode 26 on this runner image; VoxApp needs the macOS 26 SDK."
+            ls -d /Applications/Xcode*.app
+            exit 1
+          fi
+          sudo xcode-select -s "$xcode/Contents/Developer"
+          xcodebuild -version
+          swift --version
+          echo "SDK: $(xcrun --sdk macosx --show-sdk-path)"
+          cmake --version | head -1
+          echo "XCODE_ID=$(xcodebuild -version | tr -s '\n ' '-')" >> "$GITHUB_ENV"
+
+      - name: Resolve the whisper.cpp revision
+        id: whisper
+        run: echo "rev=$(git ls-tree HEAD vendor/whisper.cpp | awk '{print $3}')" >> "$GITHUB_OUTPUT"
+
+      - name: Restore whisper.cpp build
+        id: whisper-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: vendor/whisper.cpp/install
+          # The submodule revision, the build script and the toolchain fully
+          # determine the archive.
+          key: whisper-${{ runner.os }}-${{ env.XCODE_ID }}-${{ steps.whisper.outputs.rev }}-${{ hashFiles('scripts/build-whisper.sh') }}
+
+      - name: Build whisper.cpp
+        if: steps.whisper-cache.outputs.cache-hit != 'true'
+        run: |
+          git submodule update --init --depth 1 vendor/whisper.cpp
+          ./scripts/build-whisper.sh
+
+      - name: Save whisper.cpp build
+        # Saved right away (not in a post step, which only runs when the
+        # whole job passes), so a red build still keeps the archive.
+        if: steps.whisper-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: vendor/whisper.cpp/install
+          key: ${{ steps.whisper-cache.outputs.cache-primary-key }}
+
+      - name: Restore SwiftPM build
+        uses: actions/cache/restore@v4
+        with:
+          path: .build
+          key: spm-${{ runner.os }}-${{ env.XCODE_ID }}-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
+          restore-keys: |
+            spm-${{ runner.os }}-${{ env.XCODE_ID }}-${{ hashFiles('Package.resolved') }}-
+
+      - name: swift build
+        run: swift build
+
+      - name: swift test
+        run: swift test
+
+      - name: Render snapshots and run layout/window checks
+        # Offscreen renders of synthetic data. --check-hover-layout and
+        # --check-window-presence exit non-zero on a regression. GitHub's
+        # macOS runners run in a logged-in GUI session, so AppKit and the
+        # window server are available without showing a window.
+        run: scripts/render-insights-snapshots.sh "$RUNNER_TEMP/snapshots"
+
+      - name: Upload snapshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: insights-snapshots
+          path: ${{ runner.temp }}/snapshots
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Save SwiftPM build
+        # Only main saves, so PRs restore main's latest build and PR runs
+        # don't crowd main's entries out of the cache quota.
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v4
+        with:
+          path: .build
+          key: spm-${{ runner.os }}-${{ env.XCODE_ID }}-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
