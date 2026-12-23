@@ -297,10 +297,16 @@ tiny/base/small.en into it).
 
 - **A mode (LLM) failure never throws past `DictationPipeline.run()`.**
   Whisper has already succeeded by the time a mode runs; a mode failure
-  degrades to `RecordResult.transcript = rawTranscript` with
-  `RecordResult.modeError` set, rather than losing the already-successful
-  transcription. Preserve this if you touch that code path — don't let a
-  mode/LLM failure bubble up and discard a good transcript.
+  degrades (`ModeRunner.runOrFallBack`) to the deterministic local cleanup
+  of the transcript (`TextCleanup`, `RecordResult.fallback == .cleanup`)
+  with `RecordResult.modeError` set, rather than losing the
+  already-successful transcription. Only if cleanup throws or empties a
+  transcript with words in it does `transcript` fall back to
+  `rawTranscript` (`fallback == .raw`). History keeps both the failure
+  (`success: false`) and `SessionEntry.fallback`; the HUD and Recent
+  sessions say "cleaned up without AI". Preserve this if you touch that
+  code path — don't let a mode/LLM failure bubble up and discard a good
+  transcript, and keep the fallback local (no network).
 
 - **Seeding from a folder only scans `.md`/`.txt`. Anything wider needs
   its own gate, not just a bigger extension set.** `CMakeLists.txt` matches

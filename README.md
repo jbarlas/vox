@@ -178,7 +178,7 @@ it would go) and follows the whole dictation: a live waveform while recording,
 "Transcribing…", "Waiting for LLM…" with the mode, model and elapsed time for
 LLM modes, then a brief "Copied"/"Pasted" check — or, if the LLM step failed,
 what went wrong (unreachable, timed out, empty reply, HTTP error) plus a note
-that the raw transcript was delivered instead. A recording under 0.4 s with
+that the transcript was cleaned up without AI and delivered instead. A recording under 0.4 s with
 no sound above the silence threshold (a misclick) is discarded without
 transcribing and the HUD just says "Too short";
 a transcript with no letters or digits (whisper's "." for silence) pastes
@@ -258,8 +258,8 @@ history on this Mac, grouped by day. Each row leads with the text that was
 pasted or copied, then the time, app, mode and category. Hover a row for
 **Copy**; click it to expand the full text. When a mode changed the text, a
 **Pasted text | Original transcript** switch shows what Vox heard before the mode,
-each with its own Copy. If the mode failed, the row says so and that the
-original was delivered. Search covers both texts as well as summaries, apps and
+each with its own Copy. If the mode failed, the row says "mode failed · cleaned
+up without AI": Vox delivered the `cleanup` version of the transcript instead. Search covers both texts as well as summaries, apps and
 categories; a match only in the original shows an excerpt of it, and the row
 opens on that tab.
 Sessions whose text isn't in session history (an app set to "Don't keep in
@@ -406,9 +406,12 @@ digits; `transcript` is empty and nothing is copied or pasted), or
 Session history records the same field for `noSpeech` and `tooFewWords`.
 
 A mode failure is the one exception to the table: whisper.cpp has already
-succeeded by then, so `result.transcript` falls back to `raw_transcript`, the
-envelope stays `ok: true` with exit 0, and `result.mode_error` describes what
-did not run. Scripts that require the mode's output should check
+succeeded by then, so `result.transcript` falls back to the local `cleanup` of
+the transcript (no network) and `result.fallback` is `"cleanup"` (`"raw"`, with
+`raw_transcript` as is, only if cleanup couldn't produce text). The envelope
+stays `ok: true` with exit 0, and `result.mode_error` describes what did not
+run (timeout, HTTP error, unreachable or missing model, a reply the output
+guard rejected). Scripts that require the mode's output should check
 `result.mode_error` rather than the exit code alone.
 
 ## Configuration
@@ -572,7 +575,7 @@ ships with four.
 Every LLM mode has an output guard. If the reply is under 40% or over 120% of
 the raw transcript's word count (`smooth` allows down to 25%, since it deletes
 abandoned clauses), or reads like an answer ("Sure, here's…"), Vox delivers the
-raw transcript instead and the HUD says "LLM output looked wrong". Dictations
+transcript cleaned up without AI instead and the HUD says "LLM output looked wrong". Dictations
 under 8 words skip the ratio check. A custom mode meant to rewrite (translate,
 summarize) can turn it off with `vox modes add <name> --no-output-guard …`
 (`"output_guard": {"enabled": false}` in `config.json`), or set its own bounds

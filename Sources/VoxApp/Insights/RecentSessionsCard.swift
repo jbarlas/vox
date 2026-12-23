@@ -339,8 +339,8 @@ private struct RecentSessionRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(RoundedRectangle(cornerRadius: 6).fill(VoxTheme.textWell))
                 .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.primary.opacity(0.12)))
-            if let failure = text.modeFailure {
-                Label("\(failure). Vox delivered the original transcript instead.", systemImage: "exclamationmark.triangle")
+            if let note = text.modeFailureNote {
+                Label(note, systemImage: "exclamationmark.triangle")
                     .font(.caption)
                     .foregroundStyle(VoxTheme.warningText)
             } else if !text.showsSwitch {
@@ -592,10 +592,11 @@ private struct SessionMeta: View {
             } else if let note = analysisNote {
                 Text("· " + note)
             }
-            if item.text?.modeFailure != nil {
+            if let label = item.text?.modeFailureLabel {
                 Text("·")
-                Label("mode failed", systemImage: "exclamationmark.triangle")
+                Label(label, systemImage: "exclamationmark.triangle")
                     .foregroundStyle(VoxTheme.warningText)
+                    .help(item.text?.modeFailure ?? "")
             }
         }
         .font(.caption)

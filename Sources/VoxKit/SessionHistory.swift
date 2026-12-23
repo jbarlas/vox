@@ -37,6 +37,10 @@ public struct SessionEntry: Codable, Sendable, Equatable, Identifiable {
     /// Why the dictation skipped work (see `DictationSkipReason`); `nil`
     /// when everything ran, and on entries from before it was recorded.
     public var skipReason: DictationSkipReason? = nil
+    /// Set when the mode failed (`success == false` with text): what was
+    /// delivered instead — the local cleanup, or the raw transcript. `nil`
+    /// on an entry from before the cleanup fallback means raw.
+    public var fallback: ModeFallback? = nil
 
     public init(
         id: UUID = UUID(),
@@ -101,6 +105,7 @@ public struct SessionEntry: Codable, Sendable, Equatable, Identifiable {
             createdAt: result.finishedAt
         )
         skipReason = result.skipReason
+        fallback = result.fallback
     }
 
     /// A dictation that never produced a `RecordResult` at all.

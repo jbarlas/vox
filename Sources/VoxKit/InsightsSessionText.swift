@@ -5,15 +5,18 @@ import Foundation
 /// or copied, and whisper's original transcript when it differs.
 public struct InsightsSessionText: Sendable, Equatable {
     /// `SessionEntry.transcript`: the mode's output, exactly what was pasted
-    /// or copied (whisper's own text for raw mode, or when the mode failed).
+    /// or copied (whisper's own text for raw mode; when the mode failed, its
+    /// local cleanup, or whisper's text as is).
     public var pasted: String
     /// `SessionEntry.rawTranscript`, only when it says something different
     /// from `pasted`. Nil for raw mode, a failed mode (the original was
     /// pasted), or entries logged before the raw text was kept.
     public var original: String?
-    /// The mode's error when it failed and the original transcript was
-    /// pasted instead.
+    /// The mode's error when it failed and `fallback` was pasted instead.
     public var modeFailure: String?
+    /// With `modeFailure`: what was pasted instead. `nil` (an entry from
+    /// before the cleanup fallback) means the original transcript.
+    public var fallback: ModeFallback?
     /// The model whose re-transcription replaced the original transcript
     /// (Recent sessions › Replace original transcript…).
     public var retranscribedWith: String?
@@ -23,21 +26,37 @@ public struct InsightsSessionText: Sendable, Equatable {
         case original
     }
 
-    public init(pasted: String, original: String? = nil, modeFailure: String? = nil) {
+    public init(pasted: String, original: String? = nil, modeFailure: String? = nil, fallback: ModeFallback? = nil) {
         self.pasted = pasted
         let trimmed = original?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let differs = !trimmed.isEmpty && trimmed != pasted.trimmingCharacters(in: .whitespacesAndNewlines)
         self.original = differs ? original : nil
         self.modeFailure = modeFailure
+        self.fallback = modeFailure == nil ? nil : fallback
+    }
+
+    /// The short marker in a row's meta line when the mode failed.
+    public var modeFailureLabel: String? {
+        guard modeFailure != nil else { return nil }
+        return fallback == .cleanup ? "mode failed · cleaned up without AI" : "mode failed"
+    }
+
+    /// The sentence under the expanded text when the mode failed.
+    public var modeFailureNote: String? {
+        guard let modeFailure else { return nil }
+        return fallback == .cleanup
+            ? "\(modeFailure). Vox cleaned up the transcript without AI instead."
+            : "\(modeFailure). Vox delivered the original transcript instead."
     }
 
     /// Nil when the entry has no text: whisper failed, or nothing was said.
     public init?(entry: SessionEntry) {
         guard !entry.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         // A mode failure keeps the dictation: success is false with the
-        // original transcript delivered (DictationPipeline).
+        // local cleanup (or the original transcript) delivered
+        // (DictationPipeline).
         let failure = entry.success == false ? (entry.errorMessage ?? "The mode failed") : nil
-        self.init(pasted: entry.transcript, original: entry.rawTranscript, modeFailure: failure)
+        self.init(pasted: entry.transcript, original: entry.rawTranscript, modeFailure: failure, fallback: entry.fallback)
         self.retranscribedWith = entry.retranscribedWith
     }
 

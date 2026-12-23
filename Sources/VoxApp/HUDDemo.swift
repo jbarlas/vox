@@ -48,6 +48,7 @@ enum HUDDemo {
                         mode: "prompt",
                         usedLLM: true,
                         modeError: error,
+                        fallback: error == nil ? nil : .cleanup,
                         modeElapsed: error == llmTimeout ? 60 : Date().timeIntervalSince(refineStart)
                     )))
                     await pause(error == nil ? 2.2 : 5)
@@ -119,7 +120,7 @@ enum HUDSnapshots {
                     overlay.send(.recordingStarted(at: Date()))
                     overlay.send(.transcriptionStarted)
                     overlay.send(.llmRequestStarted(mode: "prompt", model: nil, at: Date()))
-                    overlay.send(.delivered(Delivery(destination: .clipboard, transcriptIsEmpty: false, mode: "prompt", usedLLM: true, modeError: error, modeElapsed: elapsed)))
+                    overlay.send(.delivered(Delivery(destination: .clipboard, transcriptIsEmpty: false, mode: "prompt", usedLLM: true, modeError: error, fallback: .cleanup, modeElapsed: elapsed)))
                     await pause(0.6)
                     capture("\(name)-\(suffix)")
                 }

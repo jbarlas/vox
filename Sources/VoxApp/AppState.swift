@@ -699,15 +699,18 @@ final class AppState: ObservableObject {
                 // speech) didn't refine anything.
                 usedLLM: result.modeKind == .llm && result.llmModel != nil,
                 modeError: result.modeError,
+                fallback: result.fallback,
                 modeElapsed: Double(result.timings.modeMs) / 1000,
                 skipReason: result.skipReason
             )))
             if let modeError = result.modeError {
                 // Whisper still succeeded and its output was already
-                // delivered above (as `result.transcript`, filled in from the
-                // raw transcript) — surface the mode failure without
+                // delivered above (as `result.transcript`: the local cleanup,
+                // or the raw transcript) — surface the mode failure without
                 // pretending the LLM step actually ran.
-                status = .failed("\(modeError.message) — copied the raw transcript instead")
+                let delivered = result.fallback == .cleanup
+                    ? "cleaned up without AI instead" : "delivered the raw transcript instead"
+                status = .failed("\(modeError.message) — \(delivered)")
                 feedback.playError()
             } else if result.skipReason == .tooShort {
                 // A misclick: the HUD's "Too short" is the whole indication.
@@ -755,7 +758,7 @@ final class AppState: ObservableObject {
             Delivery(
                 destination: .none, transcriptIsEmpty: isEmpty, mode: result.mode,
                 usedLLM: result.modeKind == .llm && result.llmModel != nil,
-                modeError: result.modeError, modeElapsed: Double(result.timings.modeMs) / 1000,
+                modeError: result.modeError, fallback: result.fallback, modeElapsed: Double(result.timings.modeMs) / 1000,
                 sentTo: sentTo, notSent: notSent, skipReason: result.skipReason
             )
         }
@@ -775,7 +778,10 @@ final class AppState: ObservableObject {
             return
         }
         let sender = terminalSender
-        let modeError = result.modeError?.message
+        // What the terminal got instead of the mode's output, for the status.
+        let modeError = result.modeError.map { error in
+            "\(error.message) — " + (result.fallback == .cleanup ? "cleaned up without AI and sent" : "sent the raw transcript instead")
+        }
         Task { @MainActor in
             let outcome = await Task.detached(priority: .userInitiated) { sender.send(text, to: target) }.value
             self.applySendOutcome(outcome, text: text, target: target, modeError: modeError, delivery: delivery)
@@ -789,7 +795,7 @@ final class AppState: ObservableObject {
         case .sent:
             hud(.delivered(delivery(target.title, nil)))
             if let modeError {
-                status = .failed("\(modeError) — sent the raw transcript instead")
+                status = .failed(modeError)
                 feedback.playError()
             } else {
                 status = .idle
