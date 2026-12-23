@@ -18,7 +18,7 @@ struct EvalCommand: AsyncParsableCommand {
             Ollama already has loaded, so it never unloads the one you dictate with. Everything stays \
             on this Mac: a candidate on another endpoint is skipped.
             """,
-        subcommands: [Status.self, Run.self, CandidateCommand.self, PromptCommand.self, Reset.self],
+        subcommands: [Status.self, Run.self, Compare.self, CandidateCommand.self, PromptCommand.self, Reset.self],
         defaultSubcommand: Status.self
     )
 
@@ -64,6 +64,19 @@ struct EvalCommand: AsyncParsableCommand {
                 Stdout.write("")
                 for recommendation in EvalRecommender.recommend(summaries) {
                     Stdout.write(recommendation.message)
+                }
+                let picks = PickStore(paths: paths).picks()
+                if !picks.isEmpty {
+                    let titles = Dictionary(candidates.map { ($0.key, "\($0.mode.name) · \($0.title)") }, uniquingKeysWith: { a, _ in a })
+                    Stdout.write("")
+                    Stdout.write("Your blind picks (\(picks.count)): win rate, 95% interval")
+                    for standing in CompareRanking.standings(picks, keys: candidates.map(\.key)) where standing.picks > 0 {
+                        Stdout.write(
+                            "  " + (titles[standing.key] ?? standing.key).padding(toLength: 44, withPad: " ", startingAt: 0)
+                                + String(format: "%3.0f%%  (%2.0f–%3.0f%%)  %d–%d–%d", standing.winRate * 100, standing.low * 100,
+                                    standing.high * 100, standing.wins, standing.losses, standing.ties)
+                        )
+                    }
                 }
             } catch {
                 voxError(from: error).printToStderr()
@@ -271,6 +284,92 @@ struct EvalCommand: AsyncParsableCommand {
         }
     }
 
+    struct Compare: ParsableCommand {
+        static let configuration = CommandConfiguration(
+            abstract: "Blind A/B: pick the better of two outputs for one of your dictations.",
+            discussion: """
+                Shows what you said and two candidates' outputs in random order, without saying \
+                which is which; after each pick it says. Picks rank candidates by your own judgment \
+                (vox eval). Needs a terminal. Only outputs already scored are shown, so nothing is sent anywhere.
+                """
+        )
+        @OptionGroup var configOptions: ConfigOptions
+        @Option(help: "Stop after this many picks.") var count = 10
+
+        func run() throws {
+            guard isatty(FileHandle.standardInput.fileDescriptor) == 1 else {
+                Stderr.write("vox eval compare needs a terminal.")
+                throw ExitCode(1)
+            }
+            let paths = configOptions.paths
+            let config = try configOptions.loadConfig()
+            let store = PickStore(paths: paths)
+            var skipped = Set<String>()
+            var made = 0
+            while made < count {
+                let stamp = EraseGeneration(paths: paths).capture()
+                let cases = GoldStore(paths: paths).cases()
+                let engine = EvalEngine(paths: paths, config: config)
+                let candidates = engine.candidates(cases: cases).candidates
+                guard let pair = ComparePairing.next(
+                    cases: cases, outputs: EvalResultsStore(paths: paths).allOutputs(), candidates: candidates,
+                    picks: store.picks(), skipping: skipped, fingerprint: engine.fingerprints()
+                ) else {
+                    Stderr.write(made == 0
+                        ? "Nothing to compare: it needs two candidates with different outputs for the same ideal (vox eval run)."
+                        : "That's every pair for now.")
+                    return
+                }
+                let judged = ComparePairing.judgedKey(pair.goldCase.id, pair.goldCase.revision, pair.left.candidateKey, pair.right.candidateKey)
+                Stdout.write("")
+                Stdout.write("\(pair.goldCase.scenario) — you said:")
+                Stdout.write("  " + pair.goldCase.raw)
+                Stdout.write("")
+                Stdout.write("A: " + (pair.left.output ?? ""))
+                Stdout.write("")
+                Stdout.write("B: " + (pair.right.output ?? ""))
+                Stdout.write("")
+                FileHandle.standardError.write(Data("Better? [a] A  [b] B  [t] tie  [x] both wrong  [s] skip  [q] quit: ".utf8))
+                guard let answer = readLine()?.trimmingCharacters(in: .whitespaces).lowercased() else { return }
+                let verdict: ComparePick.Verdict
+                switch answer {
+                case "a": verdict = .left
+                case "b": verdict = .right
+                case "t": verdict = .tie
+                case "x": verdict = .bothBad
+                case "s": skipped.insert(judged); continue
+                case "q", "": return
+                default: Stderr.write("a, b, t, x, s or q."); continue
+                }
+                let pick = ComparePick(
+                    caseID: pair.goldCase.id, caseRevision: pair.goldCase.revision,
+                    leftKey: pair.left.candidateKey, rightKey: pair.right.candidateKey, verdict: verdict
+                )
+                switch (try? store.add(pick, begunAt: stamp)) ?? .droppedAfterErase {
+                case .saved: break
+                case .alreadyJudged:
+                    Stderr.write("That pair was already judged (in another window?); your pick wasn't counted twice.")
+                    continue
+                case .idealChanged:
+                    Stderr.write("That ideal was changed or removed meanwhile; the pick wasn't saved.")
+                    continue
+                case .droppedAfterErase:
+                    Stderr.write("History was cleared; that pick wasn't saved.")
+                    return
+                }
+                made += 1
+                let title = { (key: String) in candidates.first { $0.key == key }?.title ?? key }
+                Stdout.write("A was \(title(pair.left.candidateKey)); B was \(title(pair.right.candidateKey)).")
+                if verdict == .bothBad {
+                    // --mode keeps the ideal under the mode just judged.
+                    Stdout.write(
+                        "If the ideal itself needs work: vox gold add \(pair.goldCase.id.uuidString) --mode \(shellQuoted(pair.goldCase.mode)) --text \"…\""
+                    )
+                }
+            }
+        }
+    }
+
     struct Reset: ParsableCommand {
         static let configuration = CommandConfiguration(abstract: "Delete every evaluation result (keeps ideals and prompt versions).")
         @OptionGroup var configOptions: ConfigOptions
@@ -290,4 +389,11 @@ struct EvalCommand: AsyncParsableCommand {
             }
         }
     }
+}
+
+/// `text` as one shell word.
+func shellQuoted(_ text: String) -> String {
+    let safe = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_.:/"))
+    if !text.isEmpty, text.unicodeScalars.allSatisfy(safe.contains) { return text }
+    return "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'"
 }

@@ -29,6 +29,7 @@ public struct DestructiveConfirmation: Equatable, Sendable {
         "gold-log.jsonl": "ideal outputs saved for evaluation",
         "outputs.json": "evaluation results",
         "runs.jsonl": "evaluation results",
+        "picks.json": "your blind comparison picks",
     ]
 
     /// Clearing session history (Privacy & data › Session history).
@@ -39,7 +40,7 @@ public struct DestructiveConfirmation: Equatable, Sendable {
                 + "\(count(recordings, "kept recording")) and the word timing files that go with them, "
                 + "any history Vox set aside because it couldn't be read, "
                 + "and what Vox learned from them: vocabulary suggestions, corrections, your decisions on suggestions, "
-                + "rule stats, flagged issues with their audio, ideal outputs saved for evaluation, and evaluation results. "
+                + "rule stats, flagged issues with their audio, ideal outputs saved for evaluation, evaluation results, and your blind comparison picks. "
                 + "Your vocabulary rules are kept, and so are your Insights stats. "
                 + "This can't be undone.",
             confirmTitle: "Clear History"
@@ -121,7 +122,8 @@ public struct DestructiveConfirmation: Equatable, Sendable {
         DestructiveConfirmation(
             title: n.map { "Delete \(count($0, "ideal output"))?" } ?? "Delete all ideal outputs?",
             message: "This deletes the ideal outputs you saved for evaluation, with the transcripts copied into them, "
-                + "and the models' outputs scored against them. Session history is kept. This can't be undone.",
+                + "the models' outputs scored against them and your blind picks between those outputs. "
+                + "Session history is kept. This can't be undone.",
             confirmTitle: "Delete"
         )
     }
@@ -130,7 +132,7 @@ public struct DestructiveConfirmation: Equatable, Sendable {
     public static func deleteEvalResults(count n: Int) -> DestructiveConfirmation {
         DestructiveConfirmation(
             title: "Delete \(count(n, "evaluation result"))?",
-            message: "This deletes every scored output and the run history. Ideal outputs and prompt versions are kept, "
+            message: "This deletes every scored output and the run history. Ideal outputs, prompt versions and your blind picks are kept, "
                 + "and the next run scores them again. This can't be undone.",
             confirmTitle: "Delete"
         )
