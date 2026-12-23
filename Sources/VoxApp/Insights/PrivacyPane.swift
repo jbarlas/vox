@@ -160,7 +160,7 @@ struct PrivacyPane: View {
             if !model.historyBackups.isEmpty {
                 historyBackupRow
             }
-            if !model.ideals.isEmpty {
+            if !model.ideals.isEmpty || model.idealsFileUnusable {
                 idealsRow
             }
             HStack {
@@ -252,12 +252,14 @@ struct PrivacyPane: View {
     private var idealsRow: some View {
         LabeledContent {
             Button("Delete…", role: .destructive) {
-                DestructiveAlert.confirm(.deleteIdeals(count: model.ideals.count)) { model.deleteAllIdeals() }
+                DestructiveAlert.confirm(.deleteIdeals(count: model.idealsFileUnusable ? nil : model.ideals.count)) {
+                    model.deleteAllIdeals()
+                }
             }
             .voxButton(.destructive, size: .small)
         } label: {
             RowLabel(
-                title: "Ideal outputs: \(model.ideals.count)",
+                title: model.idealsFileUnusable ? "Ideal outputs: can't be read" : "Ideal outputs: \(model.ideals.count)",
                 detail: "Saved from History for evaluation, each with a copy of its transcript, so they outlast the history limit. On this Mac only; Clear history deletes them too."
             )
         }

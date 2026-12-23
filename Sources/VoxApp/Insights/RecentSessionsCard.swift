@@ -98,12 +98,14 @@ private struct RecentSessionRow: View {
     /// "Edit as Ideal…" is open, with the draft being written.
     @State private var editingIdeal = false
     @State private var idealDraft = ""
+    /// The saved revision the editor opened on (nil: none was saved).
+    @State private var idealOpenedRevision: Int?
 
     private var expanded: Bool { model.expandedSession == item.id }
     private var flagged: FlaggedIssue? { model.issues[item.id] }
     /// Only a session still in history can be flagged (FR-7.1).
     private var canFlag: Bool { item.text != nil }
-    private var ideal: String? { model.ideals[item.id] }
+    private var ideal: String? { model.ideals[item.id]?.ideal }
     private var hovered: Bool { hovering || model.previewHover == item.id }
 
     /// The search hits only whisper's original (a word the mode changed).
@@ -442,7 +444,7 @@ private struct RecentSessionRow: View {
                 Button("Cancel") { editingIdeal = false }.voxButton(size: .small)
                     .keyboardShortcut(.cancelAction)
                 Button("Save as Ideal") {
-                    model.saveIdeal(item, text: idealDraft)
+                    model.saveIdeal(item, text: idealDraft, openedRevision: idealOpenedRevision)
                     editingIdeal = false
                 }
                 .voxButton(.primary, size: .small)
@@ -453,6 +455,7 @@ private struct RecentSessionRow: View {
 
     private func beginIdealEdit() {
         idealDraft = ideal ?? item.text?.pasted ?? ""
+        idealOpenedRevision = model.ideals[item.id]?.revision
         editingIdeal = true
     }
 

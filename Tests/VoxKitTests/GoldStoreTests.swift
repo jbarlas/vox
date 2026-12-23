@@ -124,4 +124,99 @@ final class GoldStoreTests: XCTestCase {
         XCTAssertTrue(text.contains("\"model_at_capture\""), text)
         XCTAssertTrue(text.contains("\"version\""), text)
     }
+
+    // MARK: Review fixes
+
+    func testMarkingNeverReplacesASavedIdeal() throws {
+        let entry = session()
+        let store = GoldStore(paths: paths)
+        // `vox gold add --text` saved a correction first.
+        try store.save(XCTUnwrap(GoldCase(session: entry, ideal: "Send it on Wednesday, please.", source: .edited)), begunAt: stamp)
+        let outcome = try store.save(XCTUnwrap(GoldCase(session: entry, ideal: entry.transcript, source: .marked)), begunAt: stamp, policy: .createOnly)
+        guard case .alreadySaved(let kept) = outcome else { return XCTFail("\(outcome)") }
+        XCTAssertEqual(kept.ideal, "Send it on Wednesday, please.")
+        XCTAssertEqual(store.cases()[0].ideal, "Send it on Wednesday, please.")
+        XCTAssertEqual(store.cases()[0].revision, 1)
+    }
+
+    func testAnEditOnlyRevisesTheRevisionItOpened() throws {
+        let entry = session()
+        let store = GoldStore(paths: paths)
+        try store.save(XCTUnwrap(GoldCase(session: entry, ideal: "One.", source: .marked)), begunAt: stamp)
+        // Revised elsewhere after the editor opened on revision 1.
+        try store.save(XCTUnwrap(GoldCase(session: entry, ideal: "Two.", source: .cli)), begunAt: stamp)
+        let stale = try store.save(XCTUnwrap(GoldCase(session: entry, ideal: "Three.", source: .edited)), begunAt: stamp, policy: .revise(expected: 1))
+        guard case .conflict(let kept) = stale else { return XCTFail("\(stale)") }
+        XCTAssertEqual(kept.ideal, "Two.")
+        let fresh = try store.save(XCTUnwrap(GoldCase(session: entry, ideal: "Three.", source: .edited)), begunAt: stamp, policy: .revise(expected: 2))
+        guard case .revised(let saved) = fresh else { return XCTFail("\(fresh)") }
+        XCTAssertEqual(saved.revision, 3)
+        // An editor opened on a removed ideal doesn't bring it back.
+        try store.remove(entry.id)
+        XCTAssertEqual(try store.save(XCTUnwrap(GoldCase(session: entry, ideal: "Four.", source: .edited)), begunAt: stamp, policy: .revise(expected: 3)), .notSaved)
+        XCTAssertTrue(store.cases().isEmpty)
+        // One opened with none saved adds.
+        guard case .added = try store.save(XCTUnwrap(GoldCase(session: entry, ideal: "Five.", source: .edited)), begunAt: stamp, policy: .revise(expected: nil)) else {
+            return XCTFail("not added")
+        }
+    }
+
+    func testEditingKeepsTheSavedModeWhenTheCallerPassesIt() throws {
+        // A Raw dictation saved as an Email ideal; the default mode changes
+        // later, and an edit of the saved case passes its own mode.
+        var raw = session()
+        raw.mode = "raw"
+        let store = GoldStore(paths: paths)
+        try store.save(XCTUnwrap(GoldCase(session: raw, ideal: "Hi team.", source: .edited, mode: "email")), begunAt: stamp)
+        let saved = store.cases()[0]
+        guard case .revised(let revised) = try store.save(
+            XCTUnwrap(GoldCase(session: raw, ideal: "Hi, team.", source: .edited, mode: saved.mode)), begunAt: stamp, policy: .revise(expected: 1)
+        ) else { return XCTFail("not revised") }
+        XCTAssertEqual(revised.mode, "email")
+    }
+
+    func testARevisionTakesTheReplacedRawTranscript() throws {
+        var entry = session("meet on friday", output: "Meet on Friday.")
+        let store = GoldStore(paths: paths)
+        try store.save(XCTUnwrap(GoldCase(session: entry, ideal: "Meet on Friday.", source: .marked)), begunAt: stamp)
+        // Re-transcribed, and the original replaced with "meet on thursday".
+        entry.rawTranscript = "meet on thursday"
+        guard case .revised(let revised) = try store.save(
+            XCTUnwrap(GoldCase(session: entry, ideal: "Meet on Thursday.", source: .edited)), begunAt: stamp, policy: .revise(expected: 1)
+        ) else { return XCTFail("not revised") }
+        XCTAssertEqual(revised.raw, "meet on thursday")
+        XCTAssertEqual(revised.revision, 2)
+        // A new raw with the same ideal is still a revision.
+        entry.rawTranscript = "meet on thursday please"
+        guard case .revised(let again) = try store.save(
+            XCTUnwrap(GoldCase(session: entry, ideal: "Meet on Thursday.", source: .edited)), begunAt: stamp
+        ) else { return XCTFail("not revised") }
+        XCTAssertEqual(again.revision, 3)
+    }
+
+    func testAnUnreadableFileCanStillBeDeleted() throws {
+        let store = GoldStore(paths: paths)
+        try store.save(XCTUnwrap(GoldCase(session: session(), ideal: "Hi.", source: .marked)), begunAt: stamp)
+        try Data("{ not json".utf8).write(to: paths.privateData.goldFile)
+        XCTAssertTrue(store.cases().isEmpty)
+        XCTAssertTrue(store.hasUnusableFile)
+        XCTAssertThrowsError(try store.load())
+        try store.removeAll()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: paths.privateData.goldFile.path))
+        XCTAssertFalse(store.hasUnusableFile)
+        XCTAssertEqual(DestructiveConfirmation.deleteIdeals(count: nil).title, "Delete all ideal outputs?")
+    }
+
+    func testForgettingAnAppDropsItFromTheCorpus() throws {
+        let store = GoldStore(paths: paths)
+        let chat = AppRef(bundleID: "com.example.chat", name: "Chat")
+        let mail = AppRef(bundleID: "com.example.mail", name: "Mail")
+        try store.save(XCTUnwrap(GoldCase(session: session(), ideal: "A.", source: .marked, app: chat)), begunAt: stamp)
+        try store.save(XCTUnwrap(GoldCase(session: session(), ideal: "B.", source: .marked, app: mail)), begunAt: stamp)
+        XCTAssertEqual(try store.forgetApp(bundleID: "COM.example.chat"), 1)
+        XCTAssertEqual(store.cases().map { $0.app?.bundleID }, [nil, "com.example.mail"])
+        XCTAssertEqual(store.cases().map(\.ideal), ["A.", "B."], "the ideals stay")
+        XCTAssertEqual(try store.forgetApp(bundleID: nil), 1)
+        XCTAssertTrue(store.cases().allSatisfy { $0.app == nil })
+    }
 }

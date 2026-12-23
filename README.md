@@ -582,8 +582,12 @@ mode *should* have produced. Expand a dictation in History:
 - **Edit as Ideal…** lets you write what it should have produced (for any
   dictation; the ideal is for its LLM mode, or your default LLM mode).
 
-A saved ideal shows a ★ Ideal tag; expand it again to edit or remove it. From
-the command line:
+A saved ideal shows a ★ Ideal tag; expand it again to edit or remove it.
+Mark as Ideal never replaces an ideal already saved (say, from the command
+line), and an edit saves only if nobody changed the ideal since you opened it;
+an edit keeps the mode the ideal is for, and takes the dictation's current
+original transcript (after Replace Original Transcript). From the command
+line (`last` is the latest dictation, even a failed one):
 
 ```bash
 vox gold list                      # newest first; --json for full text
@@ -594,8 +598,10 @@ vox gold remove <session-id>       # or: vox gold remove all --yes
 
 Each ideal keeps a copy of the raw transcript, so it outlasts the history
 limit. Ideals live in `evals/gold.json` (0600) with a change log of ids and
-revisions; Clear history deletes them, and Privacy & data has a Delete. They
-are only ever sent to a model on this Mac.
+revisions; Clear history deletes them, and Privacy & data has a Delete (which
+also deletes a `gold.json` this Vox can't read). Forgetting an app's Insights
+data drops the app from its ideals. They are only ever sent to a model on this
+Mac.
 
 ```bash
 vox modes add bullets --prompt "Rewrite the given transcript as terse bullet points. Output only the bullets, no tags or commentary."

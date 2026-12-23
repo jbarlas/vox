@@ -132,28 +132,62 @@ public struct GoldStore: Sendable {
         case revised(GoldCase)
         /// The same ideal was already saved.
         case unchanged(GoldCase)
+        /// `.createOnly`, and an ideal was already saved (by the CLI, say):
+        /// it is kept as it is.
+        case alreadySaved(GoldCase)
+        /// `.revise(expected:)`, and the saved ideal is no longer the
+        /// revision the editor opened: it is kept as it is.
+        case conflict(GoldCase)
         /// An erase ran after the work began, or the file is from a newer Vox.
         case notSaved
     }
 
-    /// Adds the case, or revises the one already saved for that session.
-    /// `begunAt` is `EraseGeneration(paths:).capture()` from before the
-    /// session text was read.
+    /// What `save` may do to an ideal already saved for the session.
+    public enum SavePolicy: Equatable, Sendable {
+        /// Add, or revise whatever is there (`vox gold add`).
+        case upsert
+        /// Add only ("Mark as Ideal"): never replace a saved ideal.
+        case createOnly
+        /// Revise the revision the editor opened (`nil`: it opened with none
+        /// saved). Anything else saved meanwhile is kept, not overwritten.
+        case revise(expected: Int?)
+    }
+
+    /// Adds the case, or revises the one already saved for that session as
+    /// `policy` allows. A revision takes the new ideal, mode and raw
+    /// transcript (a replaced original), and bumps `revision` when any of
+    /// them changed. `begunAt` is `EraseGeneration(paths:).capture()` from
+    /// before the session text was read.
     @discardableResult
-    public func save(_ newCase: GoldCase, begunAt: EraseStamp, now: Date = Date()) throws -> SaveOutcome {
+    public func save(
+        _ newCase: GoldCase, begunAt: EraseStamp, policy: SavePolicy = .upsert, now: Date = Date()
+    ) throws -> SaveOutcome {
         let ideal = newCase.ideal.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !ideal.isEmpty else { throw VoxError.config("An ideal output can't be empty") }
         let outcome = try store.update(begunAt: begunAt) { entries -> SaveOutcome in
             if let index = entries.firstIndex(where: { $0.id == newCase.id }) {
                 var existing = entries[index]
-                guard existing.ideal != ideal || existing.mode != newCase.mode else { return .unchanged(existing) }
+                switch policy {
+                case .upsert: break
+                case .createOnly: return .alreadySaved(existing)
+                case .revise(let expected): if expected != existing.revision { return .conflict(existing) }
+                }
+                guard existing.ideal != ideal || existing.mode != newCase.mode || existing.raw != newCase.raw else {
+                    return .unchanged(existing)
+                }
                 existing.ideal = ideal
                 existing.mode = newCase.mode
+                existing.raw = newCase.raw
                 existing.source = newCase.source
                 existing.revision += 1
                 existing.revisedAt = now
                 entries[index] = existing
                 return .revised(existing)
+            }
+            if case .revise(.some) = policy {
+                // The editor opened on a saved ideal that was removed
+                // meanwhile: don't bring it back.
+                return .notSaved
             }
             var added = newCase
             added.ideal = ideal
@@ -167,7 +201,7 @@ public struct GoldStore: Sendable {
         switch value {
         case .added(let saved): _ = try? log.append(GoldEvent(at: now, action: .added, caseID: saved.id, revision: saved.revision, mode: saved.mode), begunAt: begunAt)
         case .revised(let saved): _ = try? log.append(GoldEvent(at: now, action: .revised, caseID: saved.id, revision: saved.revision, mode: saved.mode), begunAt: begunAt)
-        case .unchanged, .notSaved: break
+        case .unchanged, .alreadySaved, .conflict, .notSaved: break
         }
         return value
     }
@@ -185,16 +219,56 @@ public struct GoldStore: Sendable {
         return true
     }
 
-    /// Deletes every case and the log (Privacy & data's Delete).
+    /// Whether `gold.json` exists but can't be used (unparseable, or from a
+    /// newer Vox): it still holds transcripts, so Privacy & data and
+    /// `vox gold remove all` offer to delete it.
+    public var hasUnusableFile: Bool {
+        guard FileManager.default.fileExists(atPath: paths.privateData.goldFile.path) else { return false }
+        guard let contents = try? store.load() else { return true }
+        return contents.isReadOnly
+    }
+
+    /// Deletes every case and the log (Privacy & data's Delete). A file that
+    /// can't be read, or is from a newer Vox, is deleted as a whole: it is
+    /// still the owner's transcripts. Returns the cases it could count.
     @discardableResult
     public func removeAll() throws -> Int {
         let stamp = EraseGeneration(paths: paths).capture()
-        let outcome = try store.update(begunAt: stamp) { entries -> Int in
-            let count = entries.count
-            entries.removeAll()
-            return count
+        var removed = 0
+        if hasUnusableFile {
+            let files = paths.privateData
+            removed = cases().count
+            try StoreLock.withLock(at: files.goldLockFile) {
+                try? FileManager.default.removeItem(at: files.goldFile)
+            }
+        } else {
+            let outcome = try store.update(begunAt: stamp) { entries -> Int in
+                let count = entries.count
+                entries.removeAll()
+                return count
+            }
+            removed = outcome.value ?? 0
         }
         _ = try? log.rotate(keepingNewest: 0)
+        return removed
+    }
+
+    /// Drops the app from every case dictated into it (`vox stats forget
+    /// --app`, or forgetting an excluded app; `nil`, every app, for
+    /// deleting all Insights data): the ideal stays, but nothing in the
+    /// corpus says which app it came from.
+    @discardableResult
+    public func forgetApp(bundleID: String?) throws -> Int {
+        let stamp = EraseGeneration(paths: paths).capture()
+        let outcome = try store.update(begunAt: stamp) { entries -> Int in
+            var count = 0
+            for index in entries.indices where entries[index].app != nil {
+                if let bundleID, entries[index].app?.bundleID?.caseInsensitiveCompare(bundleID) != .orderedSame { continue }
+                entries[index].app = nil
+                count += 1
+            }
+            return count
+        }
         return outcome.value ?? 0
     }
 

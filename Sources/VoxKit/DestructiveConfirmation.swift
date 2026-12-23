@@ -114,9 +114,10 @@ public struct DestructiveConfirmation: Equatable, Sendable {
     )
 
     /// Deleting every saved ideal output (Privacy & data, `vox gold remove all`).
-    public static func deleteIdeals(count n: Int) -> DestructiveConfirmation {
+    /// `nil` when they can't be counted (a `gold.json` this Vox can't read).
+    public static func deleteIdeals(count n: Int?) -> DestructiveConfirmation {
         DestructiveConfirmation(
-            title: "Delete \(count(n, "ideal output"))?",
+            title: n.map { "Delete \(count($0, "ideal output"))?" } ?? "Delete all ideal outputs?",
             message: "This deletes the ideal outputs you saved for evaluation, with the transcripts copied into them. "
                 + "Session history is kept. This can't be undone.",
             confirmTitle: "Delete"

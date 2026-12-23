@@ -86,14 +86,20 @@ struct GoldCommand: ParsableCommand {
                 let entries = try SessionHistory(paths: paths, limit: nil).entries()
                 let entry: SessionEntry?
                 if session.lowercased() == "last" {
-                    entry = entries.first { $0.success != false }
+                    // The latest dictation, even a failed one (which then
+                    // can't be an ideal), never an older one in its place.
+                    entry = entries.first
                 } else if let id = UUID(uuidString: session) {
                     entry = entries.first { $0.id == id }
                 } else {
                     throw VoxError.config("'\(session)' is not a session id", detail: "Use `last`, or a dictation's id as sessions.json and `vox record` print it.")
                 }
                 guard let entry else { throw VoxError.config("No such dictation in session history") }
-                let target = mode ?? entry.mode
+                let store = GoldStore(paths: paths)
+                // Revising keeps the mode the ideal is saved under unless
+                // --mode moves it.
+                let saved = store.cases().first { $0.id == entry.id }
+                let target = mode ?? saved?.mode ?? entry.mode
                 guard config.mode(named: target) != nil else { throw VoxError.config("Unknown mode '\(target)'") }
                 let app = InsightsStore(paths: paths).rows().first { $0.id == entry.id }?.app
                 guard let gold = GoldCase(
@@ -101,10 +107,10 @@ struct GoldCommand: ParsableCommand {
                 ) else {
                     throw VoxError.config("That dictation can't be an ideal", detail: "It failed, or has no transcript.")
                 }
-                switch try GoldStore(paths: paths).save(gold, begunAt: stamp) {
+                switch try store.save(gold, begunAt: stamp) {
                 case .added(let saved): Stderr.write("Saved an ideal for \(saved.scenario) (\(saved.id.uuidString)).")
                 case .revised(let saved): Stderr.write("Revised the ideal for \(saved.id.uuidString) (revision \(saved.revision)).")
-                case .unchanged: Stderr.write("That ideal is already saved.")
+                case .unchanged, .alreadySaved, .conflict: Stderr.write("That ideal is already saved.")
                 case .notSaved: throw VoxError.config("Not saved: history was cleared meanwhile, or gold.json is from a newer Vox.")
                 }
             } catch {
@@ -128,15 +134,20 @@ struct GoldCommand: ParsableCommand {
         func run() throws {
             let store = GoldStore(paths: configOptions.paths)
             if session.lowercased() == "all" {
-                let existing = (try? store.load().count) ?? 0
-                guard existing > 0 else { Stderr.write("No ideals saved."); return }
+                let existing = store.cases().count
+                let unusable = store.hasUnusableFile
+                guard existing > 0 || unusable else { Stderr.write("No ideals saved."); return }
+                if unusable {
+                    Stderr.write("gold.json can't be read by this Vox; deleting it deletes every ideal in it.")
+                }
                 // Outside the catch below: a declined prompt exits as is.
-                try confirmDestructive(.deleteIdeals(count: existing), yes: yes)
+                try confirmDestructive(.deleteIdeals(count: unusable ? nil : existing), yes: yes)
             }
             do {
                 if session.lowercased() == "all" {
+                    let unusable = store.hasUnusableFile
                     let count = try store.removeAll()
-                    Stderr.write("Removed \(count) ideal\(count == 1 ? "" : "s").")
+                    Stderr.write(unusable ? "Deleted gold.json." : "Removed \(count) ideal\(count == 1 ? "" : "s").")
                     return
                 }
                 guard let id = UUID(uuidString: session) else { throw VoxError.config("'\(session)' is not a session id") }
