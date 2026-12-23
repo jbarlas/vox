@@ -204,7 +204,7 @@ final class RecordingOverlayController {
         let width: CGFloat = 280
         let y = model.edge == .top ? frame.maxY - 18 - 44 : frame.minY + 18
         let capsule = CGRect(x: frame.midX - width / 2, y: y, width: width, height: 44)
-        return (capsule, model.edge == .top ? .top : .bottom, screen.visibleFrame)
+        return (capsule, model.edge == .top ? .top : .bottom, PillController.usableArea(of: screen))
     }
 
     /// Where the text caret is in the focused app, if Accessibility access is
@@ -285,8 +285,19 @@ struct HUDCapsule: View {
     var sendTo: String? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.voxPillStyle) private var pillStyle
 
     var body: some View {
+        if pillStyle {
+            // In the pill: on its glass.
+            sized.modifier(PillChrome(shape: Capsule(style: .continuous)))
+                .accessibilityElement(children: .combine)
+        } else {
+            drawn
+        }
+    }
+
+    private var sized: some View {
         content
             .id(PhaseKey(phase, locked: locked))
             .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96)))
@@ -295,6 +306,10 @@ struct HUDCapsule: View {
             .frame(height: 44)
             .frame(minWidth: 200, maxWidth: 420)
             .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private var drawn: some View {
+        sized
             .background(
                 Capsule(style: .continuous)
                     .fill(.regularMaterial)
@@ -500,6 +515,9 @@ struct ElapsedText: View {
 struct Waveform: View {
     let meter: MeterBox
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// In the pill, the bars take the logo's gradient (one gradient across
+    /// the strip's height, as in the logo) instead of the indigo.
+    @Environment(\.voxPillStyle) private var logoStyle
 
     var body: some View {
         TimelineView(.animation(minimumInterval: reduceMotion ? 1.0 / 15 : 1.0 / 60)) { timeline in
@@ -523,6 +541,9 @@ struct Waveform: View {
         let midY = size.height / 2
         // Sub-bar scroll so the strip glides instead of stepping a bar at a time.
         let offset = CGFloat(state.scrollPhase) * pitch
+        let logoShading = GraphicsContext.Shading.linearGradient(
+            VoxTheme.logoWaveGradient, startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)
+        )
         state.forEachSample { index, sample in
             // The newest bar tracks the live level so the right edge reacts
             // instantly, not one sample interval later.
@@ -533,10 +554,14 @@ struct Waveform: View {
             let age = CGFloat(index) / CGFloat(count - 1)
             let height = max(2.5, size.height * CGFloat(value))
             let rect = CGRect(x: x - barWidth / 2, y: midY - height / 2, width: barWidth, height: height)
-            context.fill(
-                Path(roundedRect: rect, cornerRadius: barWidth / 2),
-                with: .color(VoxTheme.accent.opacity(0.25 + 0.75 * Double(min(1, age * 1.6))))
-            )
+            let fade = 0.25 + 0.75 * Double(min(1, age * 1.6))
+            if logoStyle {
+                var bar = context
+                bar.opacity = fade
+                bar.fill(Path(roundedRect: rect, cornerRadius: barWidth / 2), with: logoShading)
+            } else {
+                context.fill(Path(roundedRect: rect, cornerRadius: barWidth / 2), with: .color(VoxTheme.accent.opacity(fade)))
+            }
         }
     }
 
@@ -545,6 +570,11 @@ struct Waveform: View {
         context.fill(Path(roundedRect: track, cornerRadius: 3), with: .color(Color.primary.opacity(0.12)))
         var fill = track
         fill.size.width = max(6, size.width * CGFloat(meter.meter.level))
-        context.fill(Path(roundedRect: fill, cornerRadius: 3), with: .color(VoxTheme.accent))
+        context.fill(
+            Path(roundedRect: fill, cornerRadius: 3),
+            with: logoStyle
+                ? .linearGradient(VoxTheme.logoWaveGradient, startPoint: CGPoint(x: 0, y: track.minY), endPoint: CGPoint(x: 0, y: track.maxY))
+                : .color(VoxTheme.accent)
+        )
     }
 }

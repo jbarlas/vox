@@ -36,8 +36,7 @@ enum VoxTheme {
         light: VoxColorSpec.secondaryTextLight.color, lightAlpha: VoxColorSpec.secondaryTextLight.alpha
     )
 
-    /// The pill bubble's card, and its live preview's volatile tail.
-    static let bubbleFill = dynamic("VoxBubbleFill", dark: VoxColorSpec.bubbleFillDark, light: VoxColorSpec.bubbleFillLight)
+    /// The pill bubble's live preview: its volatile tail.
     static let previewTailText = dynamic(
         "VoxPreviewTailText",
         dark: VoxColorSpec.previewTailTextDark.color, darkAlpha: VoxColorSpec.previewTailTextDark.alpha,
@@ -111,6 +110,12 @@ enum VoxTheme {
     static func glassLift(_ scheme: ColorScheme) -> Color {
         Color.white.opacity(scheme == .dark ? 0.08 : 0.30)
     }
+
+    /// The logo's waveform colours, top to bottom (`LogoWave.gradient`):
+    /// the pill's hover and recording bars.
+    static let logoWaveGradient = Gradient(stops: LogoWave.gradient.map {
+        Gradient.Stop(color: Color(red: $0.color.red, green: $0.color.green, blue: $0.color.blue), location: $0.location)
+    })
 
     static let titleFont = Font.system(size: 26, weight: .bold)
     static let sectionFont = Font.system(size: 13, weight: .semibold)

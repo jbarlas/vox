@@ -75,6 +75,9 @@ VOX_HOME="$SCRATCH/demo" "$BIN" --render-pill "$OUT/pill"
 # The pill and bubble never activate Vox or take key focus: driven offscreen
 # through every phase with a recording host (exits non-zero otherwise).
 VOX_HOME="$SCRATCH/demo" "$BIN" --check-pill-presence
+# Hovered, recording, vertical, and with its bubble: the pill stays inside
+# its display's usable area from every edge and corner of every display.
+VOX_HOME="$SCRATCH/demo" "$BIN" --check-pill-geometry
 # And no code in them can: activation belongs to VoxWindowController alone.
 if grep -nE 'NSApp\.activate|activate\(ignoringOtherApps|setActivationPolicy|makeKeyAndOrderFront|makeKey\(\)' "$ROOT"/Sources/VoxApp/Pill/*.swift; then
   echo "error: the pill or bubble code activates Vox or makes a window key" >&2

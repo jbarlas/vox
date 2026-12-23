@@ -40,10 +40,10 @@ final class VoxColorSpecTests: XCTestCase {
         assertText(Spec.secondaryTextLight.color, alpha: Spec.secondaryTextLight.alpha, on: Spec.lightSurfaces, "light secondary")
     }
 
-    /// The pill's bubble: every text colour on its opaque card, and the
-    /// volatile tail visibly dimmer than the settled words.
+    /// The pill's bubble, on Vox's glass card: every text colour on every
+    /// surface, and the volatile tail visibly dimmer than the settled words.
     func testPillBubbleText() {
-        let dark = [Spec.bubbleFillDark], light = [Spec.bubbleFillLight]
+        let dark = Spec.darkSurfaces, light = Spec.lightSurfaces
         assertText(.white, on: dark, "dark bubble final")
         assertText(.black, on: light, "light bubble final")
         assertText(Spec.secondaryTextDark.color, alpha: Spec.secondaryTextDark.alpha, on: dark, "dark bubble settled")

@@ -5,8 +5,11 @@ struct LiveBubbleRoot: View {
     @ObservedObject var model: LiveBubbleModel
 
     var body: some View {
-        LiveBubbleCard(content: model.content, edge: model.edge, width: model.width, hovered: model.hovered, copy: model.copy, close: model.close)
-            .fixedSize()
+        LiveBubbleCard(
+            content: model.content, edge: model.edge, width: model.width, viewport: model.viewport,
+            hovered: model.hovered, copy: model.copy, close: model.close
+        )
+        .fixedSize()
     }
 }
 
@@ -16,18 +19,22 @@ struct LiveBubbleRoot: View {
 /// - transcribed: the final text in solid type, "Smoothing…" above it while
 ///   an LLM mode runs;
 /// - delivered: the pasted text; hovering holds it and shows Copy and ×.
-/// Changes between them crossfade.
+/// Changes between them crossfade. The card is Vox's glass (`voxCard`), like
+/// the window's and the popover's. Text taller than `viewport` scrolls,
+/// following the newest words until the user scrolls up
+/// (`BubbleScrollFollow`).
 struct LiveBubbleCard: View {
     let content: LiveBubbleContent
     let edge: PillPlacement.Edge
     let width: CGFloat
+    /// The text area's height and whether it scrolls (`LiveBubbleLayout.viewport`).
+    var viewport: LiveBubbleLayout.Viewport
     var hovered = false
     var copy: () -> Void = {}
     var close: () -> Void = {}
-    @Environment(\.colorScheme) private var colorScheme
 
     static let shadowRoom: CGFloat = 10
-    private var lines: Int { BubblePlacement.maxLines(for: edge) }
+    static let cornerRadius: CGFloat = 12
     private var cardWidth: CGFloat { max(LiveBubbleLayout.minWidth, width) }
 
     var body: some View {
@@ -37,9 +44,9 @@ struct LiveBubbleCard: View {
                 .transition(.opacity)
         }
         .padding(.horizontal, LiveBubbleLayout.horizontalPadding)
-        .padding(.vertical, 10)
+        .padding(.vertical, LiveBubbleLayout.verticalPadding)
         .frame(width: cardWidth, alignment: .leading)
-        .background(card)
+        .voxCard(radius: Self.cornerRadius)
         .padding(Self.shadowRoom)
         .accessibilityElement(children: .combine)
     }
@@ -54,39 +61,29 @@ struct LiveBubbleCard: View {
         }
     }
 
-    private var card: some View {
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
-        return shape
-            // Opaque, so every text colour is tested on a known fill
-            // (`VoxColorSpecTests.testPillBubbleText`) whatever the desktop.
-            .fill(VoxTheme.bubbleFill)
-            .overlay(shape.strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.08), lineWidth: 0.5))
-            .shadow(color: .black.opacity(colorScheme == .dark ? 0.4 : 0.14), radius: 10, y: 3)
-    }
-
     @ViewBuilder private func body(for content: LiveBubbleContent) -> some View {
         switch content {
         case .hidden:
             EmptyView()
         case .live(let snapshot):
-            previewText(snapshot, cursor: true)
+            scrolling(key: snapshot.text) { previewText(snapshot, cursor: true) }
                 .accessibilityLabel("Live preview: \(snapshot.text)")
         case .frozen(let snapshot):
-            previewText(snapshot, cursor: false)
+            scrolling(key: snapshot.text) { previewText(snapshot, cursor: false) }
                 .accessibilityLabel("Live preview: \(snapshot.text)")
         case .transcribed(let text, let smoothing):
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: LiveBubbleLayout.rowSpacing) {
                 if smoothing {
                     Text("Smoothing…")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(LiveBubbleLayout.labelFont)
                         .foregroundStyle(VoxTheme.secondaryText)
                 }
-                finalText(text)
+                scrolling(key: text) { finalText(text) }
             }
         case .delivered(let text):
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: LiveBubbleLayout.rowSpacing) {
                 HStack(alignment: .top, spacing: 8) {
-                    finalText(text)
+                    scrolling(key: text) { finalText(text) }
                     if hovered {
                         Spacer(minLength: 0)
                         Button(action: close) {
@@ -102,48 +99,98 @@ struct LiveBubbleCard: View {
                 if hovered {
                     Button("Copy", action: copy)
                         .buttonStyle(.plain)
-                        .font(.system(size: 11, weight: .medium))
+                        .font(LiveBubbleLayout.labelFont)
                         .foregroundStyle(VoxTheme.accentText)
                 }
             }
         }
     }
 
+    private func scrolling<Text: View>(key: String, @ViewBuilder _ text: () -> Text) -> some View {
+        BubbleScrollArea(key: key, viewport: viewport, text: text())
+    }
+
     private func finalText(_ text: String) -> some View {
-        let fitted = LiveBubbleLayout.headTruncated(text, width: cardWidth, lines: lines)
-        return Text(fitted.text)
+        SwiftUI.Text(text)
             .font(Font(LiveBubbleLayout.font))
             .foregroundStyle(.primary)
-            .lineLimit(lines)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// Settled words dimmed, the volatile tail italic and dimmer, the cursor
-    /// indigo: all tested at 4.5:1 on the card fill (`VoxColorSpec`).
+    /// indigo: all tested at 4.5:1 on Vox's surfaces (`VoxColorSpec`).
     private func previewText(_ snapshot: LivePreviewSnapshot, cursor: Bool) -> some View {
-        let suffix = cursor ? " ▍" : ""
-        let fitted = LiveBubbleLayout.headTruncated(snapshot.text, width: cardWidth, lines: lines, suffix: suffix)
-        let settledWords = snapshot.settled.split(separator: " ").count
-        let words = snapshot.text.split(separator: " ").map(String.init)
-        let keptSettled = max(0, settledWords - fitted.dropped)
-        let kept = Array(words.dropFirst(fitted.dropped))
-        let settled = kept.prefix(keptSettled).joined(separator: " ")
-        let volatile = kept.dropFirst(keptSettled).joined(separator: " ")
-        let lead = fitted.dropped > 0 ? "…" : ""
-        var text = Text(lead + settled).foregroundColor(VoxTheme.secondaryText) // contrast-ok: Text concatenation (macOS 13) needs foregroundColor, set to a tested colour
+        let settled = snapshot.settled
+        let volatile = snapshot.volatile
+        var text = SwiftUI.Text(settled).foregroundColor(VoxTheme.secondaryText) // contrast-ok: Text concatenation (macOS 13) needs foregroundColor, set to a tested colour
         if !volatile.isEmpty {
-            text = text + Text((settled.isEmpty && lead.isEmpty ? "" : " ") + volatile)
+            text = text + SwiftUI.Text((settled.isEmpty ? "" : " ") + volatile)
                 .italic()
                 .foregroundColor(VoxTheme.previewTailText) // contrast-ok: Text concatenation (macOS 13) needs foregroundColor, set to a tested colour
         }
         if cursor {
-            text = text + Text(" ▍").foregroundColor(VoxTheme.accentText) // contrast-ok: Text concatenation (macOS 13) needs foregroundColor, set to a tested colour
+            text = text + SwiftUI.Text(" ▍").foregroundColor(VoxTheme.accentText) // contrast-ok: Text concatenation (macOS 13) needs foregroundColor, set to a tested colour
         }
         return text
             .font(Font(LiveBubbleLayout.font))
-            .lineLimit(lines)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// The bubble's text, capped at `viewport.height`. Past it the text scrolls:
+/// it keeps the newest words in view as they arrive, stops doing so when
+/// the user scrolls up, and starts again once they are back at the bottom.
+struct BubbleScrollArea<Content: View>: View {
+    let key: String
+    let viewport: LiveBubbleLayout.Viewport
+    let text: Content
+    @State private var follow = BubbleScrollFollow()
+
+    private static var space: String { "bubble-scroll" }
+
+    var body: some View {
+        if viewport.scrolls {
+            ScrollViewReader { proxy in
+                ScrollView(.vertical, showsIndicators: true) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        text.background(GeometryReader { geometry in
+                            Color.clear.preference(
+                                key: BubbleScrollMetricsKey.self,
+                                value: BubbleScrollMetrics(offset: -geometry.frame(in: .named(Self.space)).minY, height: geometry.size.height)
+                            )
+                        })
+                        Color.clear.frame(height: 0).id("end")
+                    }
+                }
+                .coordinateSpace(name: Self.space)
+                .frame(height: viewport.height)
+                .modifier(BottomAnchor())
+                .onPreferenceChange(BubbleScrollMetricsKey.self) { metrics in
+                    follow.scrolled(offset: metrics.offset, contentHeight: metrics.height, viewportHeight: viewport.height)
+                }
+                .onChange(of: key) { _ in
+                    if follow.isFollowing { proxy.scrollTo("end", anchor: .bottom) }
+                }
+                .onAppear { proxy.scrollTo("end", anchor: .bottom) }
+            }
+        } else {
+            text
+        }
+    }
+}
+
+private struct BubbleScrollMetrics: Equatable { var offset: CGFloat; var height: CGFloat }
+private struct BubbleScrollMetricsKey: PreferenceKey {
+    static let defaultValue = BubbleScrollMetrics(offset: 0, height: 0)
+    static func reduce(value: inout BubbleScrollMetrics, nextValue: () -> BubbleScrollMetrics) { value = nextValue() }
+}
+
+/// macOS 14+: a scroll view that opens at the bottom (the newest words),
+/// before `onAppear` gets to scroll it; offscreen renders show that too.
+private struct BottomAnchor: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 14, *) { content.defaultScrollAnchor(.bottom) } else { content }
     }
 }
