@@ -313,4 +313,46 @@ final class SmoothCheckTests: XCTestCase {
         let raw = "Ship the beta Monday. No, I don't think we need the pricing page yet. Thanks everyone."
         XCTAssertTrue(SmoothCheck.check(raw: raw, output: "Ship the beta Monday. Thanks everyone.").smoothSuspect)
     }
+
+    // MARK: PR #65 final delta: tidy edits don't count as "changed before"
+
+    /// Routine tidying before a sentence-initial cue must not excuse a drop.
+    func testTidyEditsBeforeTheRunDoNotExcuseIt() {
+        let probes: [(raw: String, output: String)] = [
+            ("Ship the beta um Monday. Actually, I'm not sure we need the pricing page yet. Thanks.",
+             "Ship the beta Monday. Thanks."),
+            ("So ship the beta Monday. Sorry, I don't think we need the pricing page yet. Thanks.",
+             "Ship the beta Monday. Thanks."),
+            ("Ship the beta on Monday the third. Actually, I'm not sure we need the pricing page yet. Thanks.",
+             "Ship the beta on Monday the 3rd. Thanks."),
+            ("We do not ship on Monday. Sorry, I think we need the pricing page first. Thanks.",
+             "We don't ship on Monday. Thanks."),
+            ("The rent is nineteen fifty. Actually, we should ask about the parking space too. Thanks.",
+             "The rent is $1,950. Thanks."),
+        ]
+        for probe in probes {
+            let result = SmoothCheck.check(raw: probe.raw, output: probe.output)
+            XCTAssertTrue(result.smoothSuspect, "\(probe.raw) → \(result.runs)")
+        }
+    }
+
+    /// A real change in an earlier sentence doesn't make a cue opening the
+    /// next sentence a correction.
+    func testARealChangeInAnEarlierSentenceDoesNotCount() {
+        let raw = "Ship the beta Tuesday. Actually, I'm not sure we need the pricing page yet. Thanks."
+        XCTAssertTrue(SmoothCheck.check(raw: raw, output: "Ship the beta Monday. Thanks.").smoothSuspect)
+    }
+
+    func testTidyEditClassification() {
+        let raw = "um so we do not ship the third, you know"
+        let ops = WordDiff.align(reference: raw, hypothesis: "We don't ship the 3rd.")
+        XCTAssertEqual(SmoothCheck.realChanges(ops: ops, rawTokens: WordDiff.tokens(raw)), [])
+        let real = "we ship on Tuesday"
+        let realOps = WordDiff.align(reference: real, hypothesis: "We ship on Monday.")
+        XCTAssertEqual(SmoothCheck.realChanges(ops: realOps, rawTokens: WordDiff.tokens(real)).map(\.refIndex), [3])
+        XCTAssertEqual(SmoothCheck.tidyForm("nineteen fifty"), SmoothCheck.tidyForm("$1,950."))
+        XCTAssertEqual(SmoothCheck.expandingContractions("Don't"), "do not")
+        XCTAssertEqual(SmoothCheck.expandingContractions("won\u{2019}t"), "will not")
+        XCTAssertEqual(SmoothCheck.expandingContractions("Zephyrine"), "Zephyrine")
+    }
 }

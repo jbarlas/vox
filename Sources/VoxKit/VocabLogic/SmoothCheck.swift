@@ -63,17 +63,21 @@ public struct SelfCorrectionCues: Sendable, Equatable {
     /// The cue that excuses the deleted run `run` of `tokens`, if any. A
     /// correction always retracts something *earlier*, so (PR #65 review):
     /// - a cue inside the run counts only when something before it was
-    ///   dropped or changed: a non-filler deleted word earlier in the run,
-    ///   or `changedBefore` (Smooth substituted, inserted or deleted a word
-    ///   within the `cueWindowWords` words before the run: "thirty seconds,
-    ///   actually make it sixty" → "60 seconds"). "Ship it Monday. Actually,
-    ///   I'm not sure we need the pricing page." with the second sentence
-    ///   dropped isn't excused: everything before the cue was kept;
+    ///   dropped or changed: a deleted word earlier in the run that isn't a
+    ///   filler or part of a tidy edit (`tidy`, R word indices),
+    ///   or `changedBefore` (Smooth really changed a word within
+    ///   `SmoothCheck.changeWindowWords` before the run: "thirty seconds,
+    ///   actually make it sixty" → "60 seconds"; tidy edits such as filler
+    ///   deletion or "third" → "3rd" don't count). "Ship it Monday.
+    ///   Actually, I'm not sure we need the pricing page." with the second
+    ///   sentence dropped isn't excused: nothing before the cue was changed;
     /// - a cue after the run (within `cueWindowWords`) counts when it's a
     ///   multi-word cue at a clause boundary, or a single word with its own
     ///   comma ("…the release branch sorry, the"). A sentence start alone
     ///   isn't enough: "Wait until legal replies" is content.
-    func cue(in tokens: [WordDiff.Token], run: ClosedRange<Int>, changedBefore: Bool) -> String? {
+    func cue(
+        in tokens: [WordDiff.Token], run: ClosedRange<Int>, changedBefore: Bool, tidy: Set<Int> = []
+    ) -> String? {
         guard !tokens.isEmpty else { return nil }
         let lower = max(run.lowerBound, 0)
         let upper = min(run.upperBound + SmoothCheck.cueWindowWords, tokens.count - 1)
@@ -85,7 +89,9 @@ public struct SelfCorrectionCues: Sendable, Equatable {
             if inRun {
                 let retractsSomething =
                     changedBefore
-                    || tokens[run.lowerBound..<start].contains { !TextCleanup.fillerWords.contains($0.key) }
+                    || (run.lowerBound..<start).contains { index in
+                        !tidy.contains(index) && !TextCleanup.fillerWords.contains(tokens[index].key)
+                    }
                 guard retractsSomething else { continue }
             }
             for (index, cue) in keyed.enumerated() where !cue.isEmpty && start + cue.count <= keys.count {
@@ -173,50 +179,181 @@ public enum SmoothCheck {
         public var deleted: [String] { runs.filter { $0.cue == nil }.map(\.text) }
     }
 
+    /// How far before a run a real change may be for a cue opening the run
+    /// to count. The window also stops at the start of the run's sentence in
+    /// R: a correction retracts something in its own sentence. 3 words (the
+    /// review's suggestion) is too tight for message-4, "tell Alex the slides
+    /// look great, oh actually tell Jordan", where "Alex" is 5 words back.
+    public static let changeWindowWords = 12
+
     public static func check(
         raw: String, output: String, cues: SelfCorrectionCues = .standard
     ) -> Result {
         let rawTokens = WordDiff.tokens(raw)
         let ops = WordDiff.align(reference: raw, hypothesis: output)
+        let changes = realChanges(ops: ops, rawTokens: rawTokens)
+        // Deleted R words that are only tidying ("fifty" in "nineteen fifty" → "$1,950").
+        let realOps = Set(changes.map(\.opIndex))
+        var tidyDeleted = Set<Int>()
+        var wordIndex = 0
+        for (opIndex, op) in ops.enumerated() {
+            switch op {
+            case .delete:
+                if !realOps.contains(opIndex) { tidyDeleted.insert(wordIndex) }
+                wordIndex += 1
+            case .same, .substitute: wordIndex += 1
+            case .insert: break
+            }
+        }
 
         var runs: [Run] = []
         var refIndex = 0
         var runStart: Int?
         var runChangedBefore = false
-        // R index of the latest substituted, inserted or deleted word.
-        var lastChange: Int?
         func closeRun() {
             defer { runStart = nil }
             guard let start = runStart, refIndex > start else { return }
             let range = start...(refIndex - 1)
             let words = rawTokens[range].filter { !TextCleanup.fillerWords.contains($0.key) }
             guard words.count >= minimumRunWords else { return }
-            let cue = cues.cue(in: rawTokens, run: range, changedBefore: runChangedBefore)
+            let cue = cues.cue(in: rawTokens, run: range, changedBefore: runChangedBefore, tidy: tidyDeleted)
             let text = rawTokens[range].map(\.display).joined(separator: " ")
             runs.append(Run(wordRange: range, text: text, cue: cue))
         }
-        for op in ops {
+        for (opIndex, op) in ops.enumerated() {
             switch op {
             case .delete:
                 if runStart == nil {
                     runStart = refIndex
-                    runChangedBefore = lastChange.map { refIndex - $0 <= cueWindowWords } ?? false
+                    let sentenceStart = sentenceStart(rawTokens, before: refIndex)
+                    runChangedBefore = changes.contains { change in
+                        change.opIndex < opIndex && change.refIndex >= sentenceStart
+                            && refIndex - change.refIndex <= changeWindowWords
+                    }
                 }
-                lastChange = refIndex
                 refIndex += 1
-            case .same:
+            case .same, .substitute:
                 closeRun()
-                refIndex += 1
-            case .substitute:
-                closeRun()
-                lastChange = refIndex
                 refIndex += 1
             case .insert:
                 closeRun()
-                lastChange = refIndex
             }
         }
         closeRun()
         return Result(runs: runs)
+    }
+
+    /// The R index of the first word of the sentence containing `index`.
+    static func sentenceStart(_ tokens: [WordDiff.Token], before index: Int) -> Int {
+        var start = index
+        while start > 0 {
+            let previous = tokens[start - 1].display.trimmingCharacters(in: CharacterSet(charactersIn: "\"'\u{201D}\u{2019})]"))
+            if let last = previous.last, ".!?…".contains(last) { break }
+            start -= 1
+        }
+        return start
+    }
+
+    // MARK: Tidy edits
+
+    /// A change Smooth made that isn't tidying: its op index, and the R word
+    /// index it sits at (for an insertion, the next R word's index).
+    struct Change: Equatable {
+        var opIndex: Int
+        var refIndex: Int
+    }
+
+    /// Single words whose deletion is tidying: fillers, plus the one-word
+    /// contextual fillers `TextCleanup` removes ("So, …", "…, like, …") and
+    /// "oh".
+    static let tidyDeletions: Set<String> = TextCleanup.fillerWords.union(["so", "like", "okay", "alright", "oh"])
+    /// Two-word contextual fillers: deleting either word is tidying.
+    static let tidyPairs: Set<[String]> = [["you", "know"], ["i", "mean"], ["kind", "of"], ["sort", "of"]]
+
+    /// The ops that changed what was said, skipping tidy edits: filler
+    /// deletions, case and punctuation (already equal to `WordDiff`), number
+    /// formatting ("third" → "3rd", "nineteen fifty" → "$1,950", compared
+    /// with `BacktrackingSuite.normalize`) and contractions ("do not" →
+    /// "don't").
+    static func realChanges(ops: [WordDiff.Op], rawTokens: [WordDiff.Token]) -> [Change] {
+        // R index of each op (insertions take the next R word's).
+        var refIndices: [Int] = []
+        var refIndex = 0
+        for op in ops {
+            refIndices.append(refIndex)
+            if case .insert = op { continue }
+            refIndex += 1
+        }
+        var tidy = Set<Int>()
+        for (index, op) in ops.enumerated() {
+            switch op {
+            case .delete:
+                let at = refIndices[index]
+                if isTidyDeletion(rawTokens, at: at) { tidy.insert(index) }
+            case .substitute(let old, let new):
+                if let span = tidySpan(ops: ops, substitutionAt: index, old: old, new: new) { tidy.formUnion(span) }
+            case .same, .insert:
+                break
+            }
+        }
+        return ops.indices.compactMap { index in
+            switch ops[index] {
+            case .same: return nil
+            default: return tidy.contains(index) ? nil : Change(opIndex: index, refIndex: refIndices[index])
+            }
+        }
+    }
+
+    static func isTidyDeletion(_ tokens: [WordDiff.Token], at index: Int) -> Bool {
+        let key = tokens[index].key
+        if tidyDeletions.contains(key) { return true }
+        if index + 1 < tokens.count, tidyPairs.contains([key, tokens[index + 1].key]) { return true }
+        if index > 0, tidyPairs.contains([tokens[index - 1].key, key]) { return true }
+        return false
+    }
+
+    /// The op indices of a tidy edit around the substitution at `index`:
+    /// the substitution alone when the two forms normalize equal, or with up
+    /// to 3 adjacent deletions when together they do ("nineteen fifty" →
+    /// "1,950") or the new word contracts them ("do not" → "don't").
+    static func tidySpan(ops: [WordDiff.Op], substitutionAt index: Int, old: String, new: String) -> Set<Int>? {
+        let target = tidyForm(expandingContractions(new))
+        func deletedWord(_ at: Int) -> String? {
+            guard ops.indices.contains(at), case .delete(let word) = ops[at] else { return nil }
+            return word
+        }
+        var before: [Int] = []
+        while before.count < 3, deletedWord(index - before.count - 1) != nil { before.insert(index - before.count - 1, at: 0) }
+        var after: [Int] = []
+        while after.count < 3, deletedWord(index + after.count + 1) != nil { after.append(index + after.count + 1) }
+        for lead in 0...before.count {
+            for trail in 0...after.count {
+                let span = Array(before.suffix(lead)) + [index] + Array(after.prefix(trail))
+                let words = span.map { $0 == index ? old : deletedWord($0)! }
+                if tidyForm(words.joined(separator: " ")) == target { return Set(span) }
+            }
+        }
+        return nil
+    }
+
+    /// `BacktrackingSuite.normalize`, with adjacent numbers joined, so a
+    /// spoken "nineteen fifty" ("19 50") matches "$1,950" ("1950").
+    static func tidyForm(_ text: String) -> String {
+        BacktrackingSuite.normalize(text).replacingOccurrences(
+            of: #"(?<=\d) (?=\d)"#, with: "", options: .regularExpression)
+    }
+
+    /// "don't" → "do not", "it's" → "it is", "won't" → "will not".
+    static func expandingContractions(_ text: String) -> String {
+        let lowered = text.lowercased().replacingOccurrences(of: "\u{2019}", with: "'")
+        let irregular = ["won't": "will not", "can't": "can not", "shan't": "shall not", "ain't": "is not"]
+        let bare = lowered.trimmingCharacters(in: .punctuationCharacters.subtracting(CharacterSet(charactersIn: "'")))
+        if let expansion = irregular[bare] { return expansion }
+        let suffixes = [("n't", " not"), ("'re", " are"), ("'ll", " will"), ("'ve", " have"), ("'m", " am"),
+                        ("'s", " is"), ("'d", " would")]
+        for (suffix, expansion) in suffixes where bare.hasSuffix(suffix) {
+            return String(bare.dropLast(suffix.count)) + expansion
+        }
+        return text
     }
 }
