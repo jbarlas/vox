@@ -218,7 +218,7 @@ extension VoxConfig {
         ordered.append(llm)
         var seen = Set<String>()
         return ordered.filter { candidate in
-            guard candidate.isLoopbackEndpoint || candidate.baseURL == llm.baseURL else { return false }
+            guard candidate.keepsDataOnDevice || candidate.baseURL == llm.baseURL else { return false }
             return seen.insert(candidate.baseURL + "|" + InsightsAnalysisModelGate.normalizedModel(candidate.model)).inserted
         }
     }

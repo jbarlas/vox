@@ -375,13 +375,16 @@ struct PrivacyPane: View {
         let llm = model.analysisLLM
         if model.analysisIsRemote {
             Label(
-                "Transcript text is sent to \(llm.endpointHost) (\(llm.model)) for analysis. That host is not on this Mac.",
+                "Transcript text is sent to \(llm.destinationDescription) for analysis with \(llm.model). It may not stay on this Mac.",
                 systemImage: "exclamationmark.triangle.fill"
             )
             .foregroundStyle(VoxTheme.warningText)
             .font(.callout)
         } else {
-            Label("Runs on this Mac: \(llm.baseURL) · \(llm.model)", systemImage: "lock.fill")
+            Label(
+                "Runs on this Mac: \(llm.baseURL) · \(llm.model). Vox can't see a tunnel or forwarder on that port (such as ssh -L).",
+                systemImage: "lock.fill"
+            )
                 .font(.callout)
                 .foregroundStyle(VoxTheme.secondaryText)
         }

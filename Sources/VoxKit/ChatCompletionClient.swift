@@ -86,9 +86,35 @@ public struct LiteLLMClient: ChatCompletionClient {
         }
         self.apiKey = apiKey
         self.timeout = config.timeoutSeconds
-        let sessionConfiguration = URLSessionConfiguration.default
-        sessionConfiguration.timeoutIntervalForRequest = config.timeoutSeconds
-        self.session = URLSession(configuration: sessionConfiguration)
+        self.session = URLSession(
+            configuration: Self.sessionConfiguration(endpoint: endpoint, timeout: config.timeoutSeconds),
+            delegate: NoRedirects.shared, delegateQueue: nil
+        )
+    }
+
+    static func sessionConfiguration(endpoint: URL, timeout: TimeInterval) -> URLSessionConfiguration {
+        let configuration = URLSessionConfiguration.default
+        configuration.timeoutIntervalForRequest = timeout
+        // A loopback endpoint is reached directly: a system or PAC proxy
+        // would otherwise carry the transcript off the Mac.
+        if LLMConfig.isLoopback(endpoint.host ?? "") {
+            configuration.connectionProxyDictionary = [:]
+        }
+        return configuration
+    }
+
+    /// Refuses every HTTP redirect. A 307/308 replays the POST body, so a
+    /// server on a port Vox trusts could otherwise send the transcript to
+    /// any host; the 3xx comes back as an error instead.
+    final class NoRedirects: NSObject, URLSessionTaskDelegate, Sendable {
+        static let shared = NoRedirects()
+
+        func urlSession(
+            _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void
+        ) {
+            completionHandler(nil)
+        }
     }
 
     public func complete(_ request: ChatCompletionRequest) async throws -> String {
@@ -121,7 +147,10 @@ public struct LiteLLMClient: ChatCompletionClient {
         if let httpResponse = response as? HTTPURLResponse, !(200..<300).contains(httpResponse.statusCode) {
             throw VoxError.llm(
                 LLMFailureMessage.httpStatus(httpResponse.statusCode),
-                detail: String(data: data, encoding: .utf8)
+                detail: (300..<400).contains(httpResponse.statusCode)
+                    ? "The endpoint redirected the request\(httpResponse.value(forHTTPHeaderField: "Location").map { " to \($0)" } ?? ""). "
+                        + "Vox never follows a redirect with a transcript in it; point llm.base_url at the final address."
+                    : String(data: data, encoding: .utf8)
             )
         }
         return try Self.text(fromResponse: data)

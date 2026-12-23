@@ -62,24 +62,25 @@ struct VocabularyPane: View {
 /// one can add/remove a folder and the other sees it next time it loads.
 /// `VoxPaths()` resolves the same $VOX_HOME/default location both use.
 extension VocabularyPane {
-    /// LLM modes whose endpoint isn't on this Mac, by host.
+    /// LLM modes whose endpoint may not keep data on this Mac: remote hosts
+    /// and local proxies that can forward (`EndpointLocality`).
     private var remoteHosts: [String] {
         let config = state.config
         let hosts = config.modes.filter { $0.kind == .llm }
             .map { config.llm.effective(for: $0) }
-            .filter { !$0.isLoopbackEndpoint }
-            .compactMap { URL(string: $0.baseURL)?.host }
+            .filter { !$0.keepsDataOnDevice }
+            .map(\.destinationDescription)
         return Array(Set(hosts)).sorted()
     }
 
     /// Where the terms go: seeded terms come from private notes, so they're
-    /// sent only to a localhost endpoint unless the user opts in. A localhost
-    /// proxy can still forward them, so never promise they stay on the Mac.
+    /// sent only to a model on this Mac unless the user opts in. A localhost
+    /// proxy can forward them, so it counts as off the Mac.
     @ViewBuilder var llmDisclosure: some View {
         let hosts = remoteHosts
         if hosts.isEmpty {
             Label(
-                "LLM modes get only the few terms a dictation sounds like, sent to your LLM endpoint on this Mac (localhost). If that endpoint forwards to a cloud model, they go there too.",
+                "LLM modes get only the few terms a dictation sounds like, sent to a model running on this Mac.",
                 systemImage: "lock.fill"
             )
             .font(.caption)
@@ -87,7 +88,7 @@ extension VocabularyPane {
         } else {
             VStack(alignment: .leading, spacing: 6) {
                 Label(
-                    "LLM modes use \(hosts.joined(separator: ", ")), which isn't on this Mac. Hand-added terms a dictation sounds like are sent with it. Seeded terms are sent only to an endpoint on this Mac (localhost).",
+                    "LLM modes use \(hosts.joined(separator: ", ")), which may not keep text on this Mac. Hand-added terms a dictation sounds like are sent with it. Seeded terms are sent only to a model running on this Mac.",
                     systemImage: "network"
                 )
                 .font(.caption)
