@@ -48,6 +48,12 @@ let macOSTargets: [Target] = [
         ],
         swiftSettings: whisperHeaderSearchPath
     ),
+    // Live preview bench (scripts/bench-live-preview.sh). Not shipped.
+    .executableTarget(
+        name: "VoxBench",
+        dependencies: ["VoxCore", "VoxKit"],
+        swiftSettings: whisperHeaderSearchPath
+    ),
     .executableTarget(
         name: "VoxApp",
         dependencies: ["VoxCore", "VoxKit"],

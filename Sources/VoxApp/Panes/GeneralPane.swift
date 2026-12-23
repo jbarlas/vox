@@ -432,13 +432,32 @@ private struct FeedbackSettings: View {
             SettingsCard("On screen") {
                 Toggle(
                     "Show waveform at the top of the screen", isOn: binding(\.feedback.showOverlay))
+                    .disabled(state.config.feedback.showsPill)
                 Text(
-                    "A click-through strip under the menu bar showing the microphone input while recording."
+                    state.config.feedback.showsPill
+                        ? "The Vox pill shows recording while it's on."
+                        : "A click-through strip under the menu bar showing the microphone input while recording."
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+                Toggle("Show the Vox pill", isOn: pillBinding)
+                Text(
+                    "A small pill that stays on screen in every app and Space. Hover it to start dictating; drag it anywhere, and on a side edge it turns vertical. Right-click it to hide it, or bring it back from the menu bar."
                 )
                 .font(.caption)
                 .foregroundStyle(VoxTheme.secondaryText)
             }
+
+            LivePreviewSettings(state: state)
         }
+    }
+
+    private var pillBinding: Binding<Bool> {
+        Binding(
+            get: { state.config.feedback.showsPill },
+            set: { newValue in state.save { $0.feedback.showPill = newValue } }
+        )
     }
 
     private func soundPicker(
@@ -481,6 +500,97 @@ private struct FeedbackSettings: View {
             get: { state.config[keyPath: keyPath] },
             set: { newValue in
                 state.save { $0[keyPath: keyPath] = newValue }
+            }
+        )
+    }
+}
+
+/// Live preview: off by default. Its model is never downloaded on its own;
+/// this card offers the download.
+private struct LivePreviewSettings: View {
+    @ObservedObject var state: AppState
+    @State private var downloading = false
+    @State private var downloadError: String?
+
+    private var settings: LivePreviewConfig { state.config.livePreviewSettings }
+    private var model: WhisperModel? {
+        settings.resolvedModel(language: state.config.language, physicalMemory: ProcessInfo.processInfo.physicalMemory)
+    }
+    private var installed: Bool { model.map { ModelManager(paths: state.paths).isInstalled($0) } ?? false }
+    private var hasAnchor: Bool { state.config.feedback.showsPill || state.config.feedback.showOverlay }
+
+    var body: some View {
+        SettingsCard("Live preview") {
+            Toggle("Show my words while I speak", isOn: binding(\.enabled))
+            Text(
+                "A bubble by the pill (or the waveform) shows a quick draft as you talk. When you stop, Vox's full transcription replaces it, then your mode's cleanup. The draft is never pasted or saved."
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            if settings.isEnabled {
+                status
+                Toggle("Hide live text from screen sharing and screenshots", isOn: binding(\.hideFromScreenCapture))
+                Text(
+                    "Keeps the text bubbles out of every screen capture, including your own screenshots and recordings. The pill still shows. Some meeting apps may capture them anyway."
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder private var status: some View {
+        if !hasAnchor {
+            Text("Turn on the waveform or the Vox pill: the preview shows next to one of them.")
+                .font(.caption)
+                .foregroundStyle(.orange)
+        } else if let model {
+            if downloading {
+                Text("Downloading \(model.id)…").font(.caption).foregroundStyle(.secondary)
+            } else if !installed {
+                HStack {
+                    Text("The preview uses its own small model, \(model.id) (\(model.approximateSizeMB) MB).")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Button("Download") { download(model) }
+                }
+            } else {
+                Text("Uses \(model.id) alongside your main model, only while recording. Paused in Low Power Mode or when the Mac is hot.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if let downloadError {
+                Text(downloadError).font(.caption).foregroundStyle(.orange)
+            }
+        } else {
+            Text("Live preview is English-only for now: set the language to English to use it.")
+                .font(.caption)
+                .foregroundStyle(.orange)
+        }
+    }
+
+    private func download(_ model: WhisperModel) {
+        downloading = true
+        downloadError = nil
+        Task { @MainActor in
+            do {
+                _ = try await ModelManager(paths: state.paths).ensureAvailable(model)
+            } catch {
+                downloadError = (error as? VoxError)?.message ?? error.localizedDescription
+            }
+            downloading = false
+        }
+    }
+
+    private func binding(_ keyPath: WritableKeyPath<LivePreviewConfig, Bool?>) -> Binding<Bool> {
+        Binding(
+            get: { state.config.livePreviewSettings[keyPath: keyPath] ?? false },
+            set: { newValue in
+                state.save {
+                    var preview = $0.livePreviewSettings
+                    preview[keyPath: keyPath] = newValue
+                    $0.livePreview = preview
+                }
             }
         )
     }

@@ -41,6 +41,9 @@ public struct VoxConfig: Codable, Sendable, Equatable {
     public var sendSeededVocabToRemoteLlm: Bool?
 
     public var sendsSeededVocabToRemoteLLM: Bool { sendSeededVocabToRemoteLlm ?? false }
+    /// The menu bar app's live preview (`LivePreview.swift`). `nil` is off;
+    /// the CLI never reads it.
+    public var livePreview: LivePreviewConfig?
 
     public init(
         schemaVersion: Int = VoxConfig.currentSchemaVersion,
@@ -99,6 +102,7 @@ public struct VoxConfig: Codable, Sendable, Equatable {
         // Never fails the config: a bad rule is dropped on its own.
         appModes = AppModeRule.decodeLeniently(from: container, forKey: .appModes)
         sendSeededVocabToRemoteLlm = try container.decodeIfPresent(Bool.self, forKey: .sendSeededVocabToRemoteLlm)
+        livePreview = try container.decodeIfPresent(LivePreviewConfig.self, forKey: .livePreview)
         let offered = try container.decodeIfPresent([String].self, forKey: .offeredBuiltInModes)
             ?? ModeDefinition.originalBuiltInNames
         for builtIn in ModeDefinition.builtIns
@@ -245,6 +249,7 @@ public struct VoxConfig: Codable, Sendable, Equatable {
         }
         try recording.validate()
         try feedback.validate()
+        try livePreview?.validate()
         try hotkey.validate()
         try output.validate()
         try insights?.validate()
@@ -281,6 +286,11 @@ public struct FeedbackConfig: Codable, Sendable, Equatable {
     public var errorSound: String?
     /// The floating waveform strip at the top of the screen while recording.
     public var showOverlay: Bool
+    /// The persistent Vox pill (always on screen, draggable). While it is on
+    /// it is the HUD. `nil` is off.
+    public var showPill: Bool?
+
+    public var showsPill: Bool { showPill ?? false }
 
     public init(
         soundsEnabled: Bool = true,

@@ -1,0 +1,350 @@
+import AppKit
+import Combine
+import SwiftUI
+import VoxKit
+
+/// What the pill's buttons and menu ask the app to do. `AppState` is the real
+/// one; `--check-pill-presence` records the calls.
+///
+/// Nothing in the pill or bubble code activates Vox or changes its
+/// activation policy: Open Vox and Settings… go through the host, which
+/// hands them to the window controller, the one place allowed to.
+@MainActor
+protocol PillHost: AnyObject {
+    func pillStartOrStop()
+    func pillHide()
+    func pillOpenVox()
+    func pillOpenSettings()
+}
+
+/// A panel that can never take keyboard focus or become main: clicking it
+/// leaves the caret, and the active app, where they were.
+final class PillPanel: NSPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+
+    /// The flags both the pill and the text bubble share (DESIGN.md §7a).
+    static func make(size: NSSize) -> PillPanel {
+        let panel = PillPanel(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.isFloatingPanel = true
+        panel.level = .statusBar
+        // Every Space, over full-screen apps, out of Mission Control and ⌘`.
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.hidesOnDeactivate = false
+        panel.becomesKeyOnlyIfNeeded = true
+        panel.animationBehavior = .none
+        return panel
+    }
+}
+
+/// The pill's hosting view: one click acts even though Vox isn't the active
+/// app (`acceptsFirstMouse`), hover is tracked whatever app is active, and a
+/// right-click shows the pill's menu.
+final class PillHostingView<Content: View>: NSHostingView<Content> {
+    var onHover: ((Bool) -> Void)?
+    var contextMenu: (() -> NSMenu?)?
+    private var tracking: NSTrackingArea?
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(
+            rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil
+        )
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        super.mouseEntered(with: event)
+        onHover?(true)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        onHover?(false)
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        contextMenu?() ?? super.menu(for: event)
+    }
+}
+
+/// What the pill view observes.
+@MainActor
+final class PillModel: ObservableObject {
+    @Published var phase: HUDPhase = .hidden
+    @Published var locked = false
+    @Published var vertical = false
+    @Published var hovered = false
+    let meter = MeterBox()
+    var actions = PillActions()
+}
+
+struct PillActions {
+    var startOrStop: () -> Void = {}
+    var hide: () -> Void = {}
+    var dragChanged: () -> Void = {}
+    var dragEnded: () -> Void = {}
+}
+
+/// The persistent Vox pill (DESIGN.md §7a): off by default; when on, always
+/// on screen and it *is* the HUD. Phases come in as the same `HUDEvent`s
+/// the capsule HUD gets and run through their own `HUDStateMachine`; when
+/// that machine goes back to hidden, the pill shrinks back to idle.
+@MainActor
+final class PillController {
+    /// Room around the pill for its shadow; the panel is the pill plus this.
+    static let shadowPadding: CGFloat = 12
+    static let positionsKey = "VoxPill.positions"
+    static let displayKey = "VoxPill.display"
+
+    let model = PillModel()
+    private weak var host: PillHost?
+    private let defaults: UserDefaults
+    /// False for the offscreen check: the panel is built but never ordered in.
+    private let ordersFront: Bool
+    private var machine = HUDStateMachine()
+    private var dismissTask: Task<Void, Never>?
+    private var observers: [NSObjectProtocol] = []
+    private var cancellables: Set<AnyCancellable> = []
+    private(set) var panel: PillPanel?
+    private var hosting: PillHostingView<PillRootView>?
+    private(set) var isEnabled = false
+    private var dragStart: (mouse: NSPoint, origin: NSPoint)?
+
+    init(host: PillHost, defaults: UserDefaults = .standard, ordersFront: Bool = true) {
+        self.host = host
+        self.defaults = defaults
+        self.ordersFront = ordersFront
+        model.actions = PillActions(
+            startOrStop: { [weak self] in self?.host?.pillStartOrStop() },
+            hide: { [weak self] in self?.host?.pillHide() },
+            dragChanged: { [weak self] in self?.dragChanged() },
+            dragEnded: { [weak self] in self?.dragEnded() }
+        )
+        // Size follows content: idle, hover and every HUD phase.
+        Publishers.CombineLatest4(model.$phase, model.$locked, model.$vertical, model.$hovered)
+            .dropFirst()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.fitToContent() }
+            .store(in: &cancellables)
+        let workspace = NSWorkspace.shared.notificationCenter
+        observers.append(workspace.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.reassert(reposition: false) }
+        })
+        observers.append(NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.reassert(reposition: true) }
+        })
+    }
+
+    // MARK: - On / off
+
+    func setEnabled(_ enabled: Bool) {
+        guard enabled != isEnabled else { return }
+        isEnabled = enabled
+        if enabled {
+            let panel = self.panel ?? makePanel()
+            self.panel = panel
+            place(panel)
+            if ordersFront { panel.orderFrontRegardless() }
+        } else {
+            dismissTask?.cancel()
+            machine.send(.cancelled)
+            model.phase = .hidden
+            model.hovered = false
+            panel?.orderOut(nil)
+        }
+    }
+
+    // MARK: - HUD events
+
+    func begin() { send(.began) }
+
+    func send(_ event: HUDEvent) {
+        let previous = machine.phase
+        let effect = machine.send(event)
+        if model.locked != machine.isLocked { model.locked = machine.isLocked }
+        guard machine.phase != previous || effect != .none else { return }
+        if case .recording = machine.phase { model.meter.meter.reset() }
+        model.phase = machine.phase
+        dismissTask?.cancel()
+        dismissTask = nil
+        if let delay = HUDStateMachine.autoDismissDelay(for: machine.phase) {
+            let generation = machine.generation
+            dismissTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                guard !Task.isCancelled else { return }
+                self?.send(.dismissed(generation: generation))
+            }
+        }
+    }
+
+    func update(levelDB: Double) {
+        model.meter.meter.ingest(db: levelDB)
+    }
+
+    /// The pill's own rect (without its shadow padding), its nearest edge,
+    /// and its display's visible frame: where the text bubble anchors.
+    func anchor() -> (pill: CGRect, edge: PillPlacement.Edge, visible: CGRect)? {
+        guard isEnabled, let panel, let screen = screen(of: panel) else { return nil }
+        let pill = panel.frame.insetBy(dx: Self.shadowPadding, dy: Self.shadowPadding)
+        return (pill, PillPlacement.nearestEdge(of: pill, in: screen.visibleFrame), screen.visibleFrame)
+    }
+
+    // MARK: - Window
+
+    private func makePanel() -> PillPanel {
+        let panel = PillPanel.make(size: NSSize(width: 92, height: 38))
+        panel.ignoresMouseEvents = false
+        let hosting = PillHostingView(rootView: PillRootView(model: model))
+        hosting.onHover = { [weak self] hovered in self?.hoverChanged(hovered) }
+        hosting.contextMenu = { [weak self] in self?.makeMenu() }
+        panel.contentView = hosting
+        self.hosting = hosting
+        return panel
+    }
+
+    private func hoverChanged(_ hovered: Bool) {
+        // Hover only expands the idle pill; a dragging pill keeps its size.
+        guard dragStart == nil, model.hovered != hovered else { return }
+        model.hovered = hovered
+    }
+
+    /// The menu a right-click shows. Its actions go to the host.
+    func makeMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for (title, selector) in [("Hide Vox pill", #selector(MenuTarget.hide)), ("Open Vox", #selector(MenuTarget.open)), ("Settings…", #selector(MenuTarget.settings))] {
+            let item = NSMenuItem(title: title, action: selector, keyEquivalent: "")
+            item.target = menuTarget
+            menu.addItem(item)
+            if title == "Hide Vox pill" { menu.addItem(.separator()) }
+        }
+        return menu
+    }
+
+    private lazy var menuTarget = MenuTarget(controller: self)
+
+    final class MenuTarget: NSObject {
+        weak var controller: PillController?
+        init(controller: PillController) { self.controller = controller }
+        @MainActor @objc func hide() { controller?.host?.pillHide() }
+        @MainActor @objc func open() { controller?.host?.pillOpenVox() }
+        @MainActor @objc func settings() { controller?.host?.pillOpenSettings() }
+    }
+
+    /// Resizes the panel to the content, keeping the side that faces the
+    /// pill's edge in place.
+    private func fitToContent() {
+        guard let panel, let hosting, let screen = screen(of: panel) else { return }
+        hosting.layoutSubtreeIfNeeded()
+        let size = hosting.fittingSize
+        guard size.width > 0, size.height > 0, size != panel.frame.size else { return }
+        let visible = screen.visibleFrame.insetBy(dx: -Self.shadowPadding, dy: -Self.shadowPadding)
+        panel.setFrame(PillPlacement.resize(panel.frame, to: size, in: visible), display: true)
+    }
+
+    // MARK: - Placement
+
+    private func screen(of panel: NSPanel) -> NSScreen? {
+        panel.screen ?? NSScreen.screens.first { $0.frame.intersects(panel.frame) } ?? NSScreen.main
+    }
+
+    static func key(for screen: NSScreen) -> String {
+        let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
+        return PillPlacement.displayKey(id: id, name: screen.localizedName)
+    }
+
+    /// The pill's display (the one it was last left on, if it is still
+    /// connected; otherwise the one under the pointer) and its spot there.
+    private func place(_ panel: PillPanel) {
+        let screens = NSScreen.screens
+        guard !screens.isEmpty else { return }
+        let remembered = defaults.string(forKey: Self.displayKey)
+        let screen = screens.first { Self.key(for: $0) == remembered }
+            ?? HUDPlacement.screenIndex(containing: NSEvent.mouseLocation, frames: screens.map(\.frame)).map { screens[$0] }
+            ?? screens[0]
+        let visible = screen.visibleFrame
+        let position = savedPosition(for: screen) ?? .bottomCenter
+        // Orientation first: it decides the size the spot is laid out for.
+        let probe = position.frame(size: CGSize(width: 68, height: 14), in: visible)
+        model.vertical = PillPlacement.isVertical(probe, in: visible)
+        hosting?.layoutSubtreeIfNeeded()
+        let size = hosting?.fittingSize ?? panel.frame.size
+        let pill = position.frame(size: CGSize(width: size.width - 2 * Self.shadowPadding, height: size.height - 2 * Self.shadowPadding), in: visible)
+        panel.setFrame(pill.insetBy(dx: -Self.shadowPadding, dy: -Self.shadowPadding), display: false)
+    }
+
+    private func savedPosition(for screen: NSScreen) -> PillPlacement.Position? {
+        guard let all = defaults.dictionary(forKey: Self.positionsKey) as? [String: [Double]],
+            let value = all[Self.key(for: screen)], value.count == 2
+        else { return nil }
+        return PillPlacement.Position(x: value[0], y: value[1])
+    }
+
+    private func save(_ pill: CGRect, on screen: NSScreen) {
+        var all = defaults.dictionary(forKey: Self.positionsKey) as? [String: [Double]] ?? [:]
+        let position = PillPlacement.Position(frame: pill, in: screen.visibleFrame)
+        all[Self.key(for: screen)] = [position.x, position.y]
+        defaults.set(all, forKey: Self.positionsKey)
+        defaults.set(Self.key(for: screen), forKey: Self.displayKey)
+    }
+
+    private func reassert(reposition: Bool) {
+        guard isEnabled, let panel else { return }
+        if reposition { place(panel) }
+        if ordersFront { panel.orderFrontRegardless() }
+    }
+
+    // MARK: - Drag
+
+    private func dragChanged() {
+        guard let panel else { return }
+        let mouse = NSEvent.mouseLocation
+        // Hover state is left alone mid-drag: swapping the view under the
+        // gesture would end the drag.
+        if dragStart == nil { dragStart = (mouse, panel.frame.origin) }
+        guard let start = dragStart else { return }
+        panel.setFrameOrigin(NSPoint(x: start.origin.x + mouse.x - start.mouse.x, y: start.origin.y + mouse.y - start.mouse.y))
+    }
+
+    /// On release: onto the display the pill was dropped on, clamped inside
+    /// it, snapped to a near edge (vertical on a side edge), and remembered.
+    private func dragEnded() {
+        guard let panel else { return }
+        dragStart = nil
+        let screens = NSScreen.screens
+        let center = NSPoint(x: panel.frame.midX, y: panel.frame.midY)
+        guard let index = HUDPlacement.screenIndex(containing: center, frames: screens.map(\.frame)) else { return }
+        let screen = screens[index]
+        let visible = screen.visibleFrame
+        var pill = PillPlacement.settle(panel.frame.insetBy(dx: Self.shadowPadding, dy: Self.shadowPadding), in: visible)
+        let vertical = PillPlacement.isVertical(pill, in: visible)
+        if vertical != model.vertical {
+            model.vertical = vertical
+            hosting?.layoutSubtreeIfNeeded()
+            let size = hosting?.fittingSize ?? panel.frame.size
+            let inner = CGSize(width: size.width - 2 * Self.shadowPadding, height: size.height - 2 * Self.shadowPadding)
+            pill = PillPlacement.settle(
+                CGRect(x: pill.midX - inner.width / 2, y: pill.midY - inner.height / 2, width: inner.width, height: inner.height), in: visible
+            )
+        }
+        panel.setFrame(pill.insetBy(dx: -Self.shadowPadding, dy: -Self.shadowPadding), display: true)
+        save(pill, on: screen)
+    }
+}

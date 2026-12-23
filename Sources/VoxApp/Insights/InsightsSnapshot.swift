@@ -274,6 +274,25 @@ enum InsightsSnapshot {
                 )
                 print(url.path)
             }
+            // General at full height with the pill and live preview on, for
+            // the On screen and Live preview cards (scratch config only).
+            do {
+                let saved = (state.config.feedback.showPill, state.config.livePreview)
+                if let error = state.save({
+                    $0.feedback.showPill = true
+                    $0.livePreview = LivePreviewConfig(enabled: true)
+                }) { print("general-full: save failed: \(error)") }
+                let url = output.appendingPathComponent("window-general-full-\(scheme).png")
+                render(
+                    VoxWindowView(state: state, pinned: .general), size: CGSize(width: VoxWindow.defaultSize.width, height: 2400),
+                    appearance: appearance, to: url, hiddenTitleBar: true, desktop: true
+                )
+                print(url.path)
+                _ = state.save {
+                    $0.feedback.showPill = saved.0
+                    $0.livePreview = saved.1
+                }
+            }
             // Increase Contrast (System Settings › Accessibility › Display):
             // the panes where drawn controls sit on cards.
             let contrast: NSAppearance.Name = appearance == .darkAqua ? .accessibilityHighContrastDarkAqua : .accessibilityHighContrastAqua

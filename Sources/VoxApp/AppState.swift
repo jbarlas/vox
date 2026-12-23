@@ -64,8 +64,22 @@ final class AppState: ObservableObject {
     /// Held across runs so the model stays resident on the GPU between
     /// dictations.
     private let engine = WhisperEngine()
+    /// The live preview's own engine (own whisper context and queue), so the
+    /// preview model never evicts the main one or delays the final pass.
+    private let previewEngine = WhisperEngine()
     private let feedback: FeedbackPlayer
     private let overlay = RecordingOverlayController()
+    /// The persistent pill, when "Show the Vox pill" is on; while it is, it
+    /// is the HUD. `nil` in offscreen renders (`tracksApps: false`).
+    private var pill: PillController?
+    /// The live-text bubble, anchored to whichever HUD this dictation uses.
+    private lazy var bubble = LiveTextBubbleController { [weak self] in self?.bubbleAnchor() }
+    private enum HUDTarget { case pill, overlay, none }
+    /// Chosen when a dictation starts; every HUD event of that dictation goes there.
+    private var hudTarget: HUDTarget = .none
+    /// Opens the Vox window (on a section), for the pill's menu. Set by
+    /// `StatusItemController`, which owns the window.
+    var openWindow: ((VoxSection?) -> Void)?
     private var pipeline: DictationPipeline?
     private let dictationLifecycle = DictationLifecycle()
     private var activation: HotkeyActivationMachine
@@ -118,6 +132,9 @@ final class AppState: ObservableObject {
         insights.configUnreadable = usingFallbackConfig
         insights.launch()
         guard tracksApps else { return }
+        pill = PillController(host: self)
+        pill?.setEnabled(config.feedback.showsPill)
+        bubble.hidesFromCapture = config.livePreviewSettings.hidesFromScreenCapture
         lastExternalApp = NSWorkspace.shared.frontmostApplication.flatMap(Self.externalApp)
         activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
@@ -341,6 +358,9 @@ final class AppState: ObservableObject {
         }
         onConfigChange?(newConfig)
         insights?.configDidChange(newConfig)
+        pill?.setEnabled(newConfig.feedback.showsPill)
+        bubble.hidesFromCapture = newConfig.livePreviewSettings.hidesFromScreenCapture
+        if !newConfig.livePreviewSettings.isEnabled { previewEngine.unloadModelWhenIdle() }
     }
 
     // MARK: - Hotkey
@@ -394,7 +414,7 @@ final class AppState: ObservableObject {
                 pipeline?.cancelRecording()
             case .locked:
                 tapTimeout?.cancel()
-                overlay.send(.recordingLocked)
+                hud(.recordingLocked)
             case .scheduleTapTimeout(let delay):
                 tapTimeout?.cancel()
                 let work = DispatchWorkItem { [weak self] in
@@ -443,12 +463,19 @@ final class AppState: ObservableObject {
         let resolution = ModeResolution.resolve(config: config, picked: picked, appBundleId: target?.bundleID)
         modePick = nil
         let requestedMode = resolution.mode
-        let pipeline = DictationPipeline(config: config, paths: paths, engine: engine)
+        hudTarget = pill?.isEnabled == true ? .pill : (config.feedback.showOverlay ? .overlay : .none)
+        let preview = makePreviewRunner()
+        let pipeline = DictationPipeline(config: config, paths: paths, engine: engine, preview: preview)
         self.pipeline = pipeline
         status = .recording
         inputLevelDB = -160
         feedback.playStart()
-        if config.feedback.showOverlay { overlay.begin() }
+        switch hudTarget {
+        case .pill: pill?.begin()
+        case .overlay: overlay.begin()
+        case .none: break
+        }
+        bubble.send(.began(previewOn: preview != nil, showsDelivered: hudTarget == .pill))
         warmLLMIfNeeded(modeName: requestedMode)
 
         dictationLifecycle.start { [weak self] in
@@ -491,17 +518,66 @@ final class AppState: ObservableObject {
         pipeline?.stopRecording()
     }
 
+    /// Sends a HUD event to the HUD this dictation uses.
+    private func hud(_ event: HUDEvent) {
+        switch hudTarget {
+        case .pill: pill?.send(event)
+        case .overlay: overlay.send(event)
+        case .none: break
+        }
+    }
+
+    private func bubbleAnchor() -> LiveTextBubbleController.Anchor? {
+        switch hudTarget {
+        case .pill: return pill?.anchor()
+        case .overlay: return overlay.capsuleAnchor()
+        case .none: return nil
+        }
+    }
+
+    /// The live preview for this dictation, or nil: off in settings, no HUD
+    /// to anchor its bubble to, no English preview model (or it isn't
+    /// downloaded: the preview never downloads anything), or the Mac is hot
+    /// or in Low Power Mode. Any of these means no preview and nothing else.
+    private func makePreviewRunner() -> LivePreviewRunner? {
+        let settings = config.livePreviewSettings
+        guard settings.isEnabled, hudTarget != .none else { return nil }
+        let info = ProcessInfo.processInfo
+        guard info.thermalState != .serious, info.thermalState != .critical, !info.isLowPowerModeEnabled,
+            let model = settings.resolvedModel(language: config.language, physicalMemory: info.physicalMemory)
+        else { return nil }
+        let modelPath = paths.modelFile(for: model)
+        guard FileManager.default.fileExists(atPath: modelPath.path) else { return nil }
+        let vocabulary = VocabularyEntry.merge(user: config.vocabulary, corpus: CorpusVocabularyStore(paths: paths).loadForInference())
+        return LivePreviewRunner(
+            model: model,
+            modelPath: modelPath,
+            language: config.language,
+            initialPrompt: VocabInjector.initialPrompt(entries: vocabulary),
+            interval: settings.interval,
+            speechThresholdDB: config.recording.silenceThresholdDB,
+            engine: previewEngine,
+            onSnapshot: { snapshot in
+                Task { @MainActor [weak self] in self?.bubble.send(.preview(snapshot)) }
+            }
+        )
+    }
+
     private func apply(level: Double) {
         inputLevelDB = level
-        overlay.update(levelDB: level)
+        switch hudTarget {
+        case .pill: pill?.update(levelDB: level)
+        case .overlay: overlay.update(levelDB: level)
+        case .none: break
+        }
     }
 
     private func apply(stage: DictationPipeline.Stage) {
         switch stage {
         case .recording:
             status = .recording
-            overlay.send(.recordingStarted(at: Date()))
-            if activation.isLocked { overlay.send(.recordingLocked) }
+            hud(.recordingStarted(at: Date()))
+            if activation.isLocked { hud(.recordingLocked) }
         case .transcribing, .processingMode:
             // The stop chime belongs here, not in `stopDictation()`: a
             // recording also ends on silence or the duration cap.
@@ -511,9 +587,13 @@ final class AppState: ObservableObject {
                 activation.recordingEnded()
             }
             status = .processing
-            overlay.send(.transcriptionStarted)
+            hud(.transcriptionStarted)
+            bubble.send(.recordingStopped)
+        case .transcribed(let text):
+            bubble.send(.transcribed(text))
         case .awaitingLLM(let mode, let model):
-            overlay.send(.llmRequestStarted(mode: mode, model: model, at: Date()))
+            hud(.llmRequestStarted(mode: mode, model: model, at: Date()))
+            bubble.send(.smoothingStarted)
         case .finished:
             break
         }
@@ -548,7 +628,8 @@ final class AppState: ObservableObject {
                 audio: audio
             )
             lastTranscript = result.transcript
-            overlay.send(.delivered(Delivery(
+            bubble.send(.delivered(text: result.transcript))
+            hud(.delivered(Delivery(
                 destination: destination,
                 transcriptIsEmpty: result.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                 mode: result.mode,
@@ -570,7 +651,8 @@ final class AppState: ObservableObject {
             refreshHistory()
         } catch {
             status = .failed(voxMessage(for: error))
-            overlay.send(.failed(VoxError.wrap(error, code: .output, message: voxMessage(for: error))))
+            bubble.send(.ended)
+            hud(.failed(VoxError.wrap(error, code: .output, message: voxMessage(for: error))))
             feedback.playError()
         }
         inputLevelDB = -160
@@ -586,6 +668,7 @@ final class AppState: ObservableObject {
 
     private func fail(with error: Error, startedAt: Date, mode: String, app: AppRef? = nil) {
         inputLevelDB = -160
+        bubble.send(.ended)
         // No stats row for a failed recording, but the idle analysis timer
         // that the hotkey press cancelled must be rearmed.
         defer { insights.dictationDidFinish() }
@@ -593,7 +676,7 @@ final class AppState: ObservableObject {
         // failure worth chiming about, or logging.
         guard (error as? VoxError)?.code != .cancelled else {
             status = .idle
-            overlay.send(.cancelled)
+            hud(.cancelled)
             return
         }
         if config.output.keepSessionHistory, config.insightsSettings.keepsSessionHistory(for: app?.bundleID) {
@@ -604,7 +687,7 @@ final class AppState: ObservableObject {
             refreshHistory()
         }
         status = .failed(voxMessage(for: error))
-        overlay.send(.failed((error as? VoxError) ?? VoxError.wrap(error, code: .internalError, message: voxMessage(for: error))))
+        hud(.failed((error as? VoxError) ?? VoxError.wrap(error, code: .internalError, message: voxMessage(for: error))))
         feedback.playError()
     }
 
@@ -632,5 +715,28 @@ final class AppState: ObservableObject {
     func copyToClipboard(_ text: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
+    }
+}
+
+// MARK: - Pill
+
+extension AppState: PillHost {
+    /// Vox never activates for a pill click, so the app in front is the
+    /// one the user was in: it is the target, as for the hotkey.
+    func pillStartOrStop() {
+        toggleDictation(source: .popover, app: Self.frontmostApp())
+    }
+
+    /// The same setting as in Settings, so the menu bar can bring it back.
+    func pillHide() {
+        save { $0.feedback.showPill = false }
+    }
+
+    func pillOpenVox() { openWindow?(nil) }
+    func pillOpenSettings() { openWindow?(.general) }
+
+    /// Shows or hides the pill (the popover's row and Settings).
+    func setPillShown(_ shown: Bool) {
+        save { $0.feedback.showPill = shown }
     }
 }

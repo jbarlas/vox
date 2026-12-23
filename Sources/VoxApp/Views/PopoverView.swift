@@ -95,6 +95,11 @@ struct PopoverView: View {
                 PopoverRow(title: "History…", systemImage: VoxSection.history.systemImage) { openWindow(.history) }
                 PopoverRow(title: "Insights…", systemImage: VoxSection.insights.systemImage) { openWindow(.insights) }
                 PopoverRow(title: "Settings…", systemImage: VoxSection.general.systemImage) { openWindow(.general) }
+                // Where a hidden pill comes back from.
+                PopoverRow(
+                    title: state.config.feedback.showsPill ? "Hide Vox pill" : "Show Vox pill",
+                    systemImage: "capsule"
+                ) { state.setPillShown(!state.config.feedback.showsPill) }
             }
             .padding(4)
             .voxInset()

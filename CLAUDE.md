@@ -109,7 +109,31 @@ and lets macOS pick. Each window pane lives in `Sources/VoxApp/Panes/` (or
 only the sidebar and the section switch. The accessibility tree of an
 offscreen SwiftUI view is empty, so VoiceOver labels can't be checked there.
 
+The Vox pill and its live-text bubble (`Sources/VoxApp/Pill/`) render with
+`VOX_HOME=<scratch> VoxApp --render-pill <dir>` (every state, light and dark,
+real views and placement geometry on a synthetic desktop; the right-click
+NSMenu doesn't draw offscreen). `--check-pill-presence` drives the real
+`PillController` and `LiveTextBubbleController`, never ordered in, through
+every phase with a recording `PillHost` and fails on an activation, key
+window or activation-policy change; the render script also greps the Pill
+folder for `NSApp.activate`/`setActivationPolicy`/`makeKey`. The pill and
+bubble must never activate Vox: Open Vox goes through the host to
+`VoxWindowController`. The preview's chunking, bubble hand-over and pill
+geometry are VoxKit (`LivePreview*.swift`, `LiveTextBubble.swift`,
+`PillPlacement.swift`), unit-tested. `scripts/bench-live-preview.sh` is the
+phase 0 bench (synthetic `say` speech, scratch VOX_HOME; downloads
+tiny/base/small.en into it).
+
 ## Things that will bite you
+
+- **The live preview is never awaited and never reaches the result.**
+  `DictationPipeline` calls `LivePreviewRunner.stop()` synchronously the
+  moment recording ends (it cancels the decode in flight through
+  `WhisperEngine.CancelToken` and freezes the snapshot), then transcribes on
+  the main engine. The preview has its own `WhisperEngine` (own context and
+  queue). Don't make the final pass wait on a preview decode, and don't let
+  preview text reach `RecordResult`, modes, history or recordings. Its
+  model is never auto-downloaded: a missing one is just no preview.
 
 - **`make app` and `make install` can drift out of sync.** Both build the
   `vox` CLI, but only `make install` copies it to `$PATH`. If you change

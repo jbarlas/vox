@@ -187,6 +187,19 @@ final class RecordingOverlayController {
         NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     }
 
+    /// Where the capsule is on screen, for the live-text bubble when the pill
+    /// is off: the panel is a fixed 460×84 with the capsule (44 pt tall, its
+    /// width varying with the phase) centred in it, 18 pt from the edge the
+    /// HUD sits at. `nil` while the HUD isn't up.
+    func capsuleAnchor() -> (pill: CGRect, edge: PillPlacement.Edge, visible: CGRect)? {
+        guard visibility.isShown, let panel, let screen = panel.screen ?? NSScreen.main else { return nil }
+        let frame = panel.frame
+        let width: CGFloat = 280
+        let y = model.edge == .top ? frame.maxY - 18 - 44 : frame.minY + 18
+        let capsule = CGRect(x: frame.midX - width / 2, y: y, width: width, height: 44)
+        return (capsule, model.edge == .top ? .top : .bottom, screen.visibleFrame)
+    }
+
     /// Where the text caret is in the focused app, if Accessibility access is
     /// already granted (auto-paste needs it) — Vox never prompts for it here.
     /// Best effort: many apps don't expose caret bounds, and a short messaging
@@ -242,7 +255,7 @@ struct HUDView: View {
 
 /// Animation key: which phase is showing, ignoring the payload that only
 /// changes text (elapsed-time origins, detail strings).
-private enum PhaseKey: Hashable {
+enum PhaseKey: Hashable {
     case hidden, starting, recording, lockedRecording, transcribing, refining, succeeded, failed
 
     init(_ phase: HUDPhase, locked: Bool = false) {
@@ -391,7 +404,7 @@ private extension Text {
 /// Filled status symbols drawn as a white glyph on a solid colour disc or
 /// triangle — full contrast on both light and dark material, where the
 /// hierarchical style washes the background layer out.
-private struct PhaseIcon: View {
+struct PhaseIcon: View {
     let symbol: String
     let tint: Color
     var palette = true
@@ -411,7 +424,7 @@ private struct PhaseIcon: View {
     }
 }
 
-private struct Spinner: View {
+struct Spinner: View {
     var body: some View {
         ProgressView()
             .progressViewStyle(.circular)
@@ -421,7 +434,7 @@ private struct Spinner: View {
 }
 
 /// A red dot that breathes gently while recording; steady under Reduce Motion.
-private struct RecordingDot: View {
+struct RecordingDot: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dim = false
 
@@ -439,7 +452,7 @@ private struct RecordingDot: View {
 }
 
 /// Elapsed time since `since`, updating only as often as the text changes.
-private struct ElapsedText: View {
+struct ElapsedText: View {
     enum Style { case clock, seconds }
     let since: Date
     let style: Style

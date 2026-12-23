@@ -39,19 +39,29 @@ public struct TranscriptionRequest: Sendable {
     /// Vocabulary biasing, from `VocabInjector`.
     public var initialPrompt: String?
     public var threadCount: Int
+    /// whisper.cpp `audio_ctx`: encode only this many frames (1500 = 30 s)
+    /// instead of a padded 30 s window. `nil` is the full window. The live
+    /// preview trims it to the chunk; the final pass never does.
+    public var audioContext: Int?
+    /// One segment, no timestamps: the live preview's short chunks.
+    public var singleSegment: Bool
 
     public init(
         audio: PCMAudio,
         modelPath: URL,
         language: String?,
         initialPrompt: String?,
-        threadCount: Int = TranscriptionRequest.defaultThreadCount
+        threadCount: Int = TranscriptionRequest.defaultThreadCount,
+        audioContext: Int? = nil,
+        singleSegment: Bool = false
     ) {
         self.audio = audio
         self.modelPath = modelPath
         self.language = language
         self.initialPrompt = initialPrompt
         self.threadCount = threadCount
+        self.audioContext = audioContext
+        self.singleSegment = singleSegment
     }
 
     /// Leaves a core for the UI/OS; whisper.cpp gains little past 8 threads.

@@ -39,6 +39,7 @@ final class StatusItemController: NSObject {
             state: state,
             openWindow: { [weak self] section in self?.openWindow(section: section) }
         )
+        state.openWindow = { [weak self] section in self?.openWindow(section: section) }
         popover.behavior = .transient
         popover.contentViewController = popoverContent
 

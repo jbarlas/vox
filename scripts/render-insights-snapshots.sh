@@ -49,3 +49,14 @@ VOX_HOME="$SCRATCH/demo" "$BIN" --render-insights-snapshots "$OUT" --check-windo
 VOX_HOME="$SCRATCH/demo" VOX_NO_GLASS=1 "$BIN" --render-app-modes "$OUT/app-modes"
 # Just upgraded: every session backfilled from history, none with an app.
 VOX_HOME="$SCRATCH/upgrade" "$BIN" --render-insights-snapshots "$OUT/upgrade" --seed-legacy
+# The Vox pill and its live-text bubble in every state, light and dark, on a
+# synthetic desktop (real views and placement geometry; synthetic text).
+VOX_HOME="$SCRATCH/demo" "$BIN" --render-pill "$OUT/pill"
+# The pill and bubble never activate Vox or take key focus: driven offscreen
+# through every phase with a recording host (exits non-zero otherwise).
+VOX_HOME="$SCRATCH/demo" "$BIN" --check-pill-presence
+# And no code in them can: activation belongs to VoxWindowController alone.
+if grep -nE 'NSApp\.activate|activate\(ignoringOtherApps|setActivationPolicy|makeKeyAndOrderFront|makeKey\(\)' "$ROOT"/Sources/VoxApp/Pill/*.swift; then
+  echo "error: the pill or bubble code activates Vox or makes a window key" >&2
+  exit 1
+fi

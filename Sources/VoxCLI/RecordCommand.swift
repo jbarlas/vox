@@ -237,7 +237,7 @@ struct RecordRunner {
                 Stderr.write("Applying mode '\(mode)'…")
             case .awaitingLLM(_, let model):
                 Stderr.write("Waiting for \(model)…")
-            case .finished:
+            case .transcribed, .finished:
                 break
             }
         }
