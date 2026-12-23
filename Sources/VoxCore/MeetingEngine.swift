@@ -50,11 +50,34 @@ public enum MeetingDiarizers {
         #endif
     }
 
+    /// Why speaker detection can't run on this Mac at all, whatever is
+    /// installed, or `nil`. The backend and the app's download card share it,
+    /// so the app never offers a download that can't help.
+    public static var unsupportedHere: VoxError? {
+        guard backendName != nil else {
+            return VoxError.model(
+                "This build of Vox has no speaker detection, so this transcript has one speaker",
+                detail: "It was built with VOX_DIARIZER=none (see docs/meetings.md)."
+            )
+        }
+        // A macOS 14 Core ML (BNNS) bug crashes FluidAudio's pipeline outright
+        // (FluidAudio #878, fixed in macOS 15). A crash would take the
+        // transcript with it; one speaker is the safe answer there.
+        if ProcessInfo.processInfo.operatingSystemVersion.majorVersion < 15 {
+            return VoxError.model(
+                "Speaker detection needs macOS 15 or later, so this transcript has one speaker",
+                detail: "A Core ML bug in macOS 14 crashes it (FluidAudio issue #878)."
+            )
+        }
+        return nil
+    }
+
     /// FluidAudio when this build has it and its models are installed;
     /// otherwise a diarizer that fails with the reason, which the
     /// transcriber turns into a one-speaker transcript.
     public static func make(paths: VoxPaths) -> Diarizer {
         let models = DiarizationModels(paths: paths)
+        if let unsupported = unsupportedHere { return UnavailableDiarizer(error: unsupported) }
         #if VOX_FLUIDAUDIO
         guard models.isInstalled else { return UnavailableDiarizer(error: models.notInstalledError) }
         return FluidAudioDiarizer(models: models)

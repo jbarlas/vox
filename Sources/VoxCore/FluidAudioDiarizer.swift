@@ -22,15 +22,7 @@ public struct FluidAudioDiarizer: VoxKit.Diarizer {
 
     public func diarize(_ request: DiarizationRequest, progress: (@Sendable (Double) -> Void)?) async throws -> [SpeakerTurn] {
         guard models.isInstalled else { throw models.notInstalledError }
-        // A macOS 14 Core ML (BNNS) bug crashes this pipeline outright
-        // (FluidAudio #878, fixed in macOS 15). A crash would take the
-        // transcript with it; one speaker is the safe answer there.
-        if ProcessInfo.processInfo.operatingSystemVersion.majorVersion == 14 {
-            throw VoxError.model(
-                "Speaker detection needs macOS 15 or later, so this transcript has one speaker",
-                detail: "A Core ML bug in macOS 14 crashes it (FluidAudio issue #878)."
-            )
-        }
+        if let unsupported = MeetingDiarizers.unsupportedHere { throw unsupported }
         var config = OfflineDiarizerConfig.default
         if let count = request.speakerCount, count > 0 {
             config = config.withSpeakers(exactly: count)

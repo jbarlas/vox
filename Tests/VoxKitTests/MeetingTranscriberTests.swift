@@ -71,15 +71,66 @@ final class MeetingTranscriberTests: XCTestCase {
 
     func testALoneWordBetweenTwoRunsOfOneVoiceIsJitter() {
         let transcript = timed([("one two three four five", 0)])
-        // "three" (600–900) falls in a sliver of another voice.
+        // "three" (600–900) falls mostly in a 200 ms sliver of another voice.
         let turns = [
-            SpeakerTurn(speaker: "a", startMs: 0, endMs: 600), SpeakerTurn(speaker: "b", startMs: 600, endMs: 900),
-            SpeakerTurn(speaker: "a", startMs: 900, endMs: 1500),
+            SpeakerTurn(speaker: "a", startMs: 0, endMs: 600), SpeakerTurn(speaker: "b", startMs: 600, endMs: 800),
+            SpeakerTurn(speaker: "a", startMs: 800, endMs: 1500),
         ]
         let merged = DiarizationMerge.merge(transcript, turns: turns)
         XCTAssertEqual(merged.segments.count, 1)
         XCTAssertEqual(merged.speakers.count, 1)
         XCTAssertEqual(merged.segments[0].text, "one two three four five")
+    }
+
+    func testAOneWordReplyInATurnOfItsOwnIsKept() {
+        // One whisper segment; B says "Yes." in a 500 ms turn of their own.
+        let transcript = timed([("Did you finish it? Yes. Then let's ship it.", 0)], wordMs: 300)
+        // Words: Did 0, you 300, finish 600, it 900, Yes 1200, Then 1500, …
+        let turns = [
+            SpeakerTurn(speaker: "a", startMs: 0, endMs: 1200), SpeakerTurn(speaker: "b", startMs: 1200, endMs: 1500),
+            SpeakerTurn(speaker: "a", startMs: 1500, endMs: 3000),
+        ]
+        let merged = DiarizationMerge.merge(transcript, turns: turns)
+        XCTAssertEqual(merged.segments.map(\.text), ["Did you finish it?", "Yes.", "Then let's ship it."])
+        XCTAssertEqual(merged.segments.map(\.speaker), ["S1", "S2", "S1"])
+    }
+
+    func testTheFirstWordOfANewSegmentGoesWithTheRestOfIt() {
+        // Whisper starts a new segment at the turn change, but "Great,"
+        // starts early and reaches back into the previous turn.
+        let transcript = TimedTranscript(
+            text: "That should work. Great, then we can ship it.",
+            segments: [TimedSegment(text: "That should work.", startMs: 0, endMs: 900), TimedSegment(text: "Great, then we can ship it.", startMs: 900, endMs: 2700)],
+            words: [
+                TimedWord(wordIndex: 0, t0Ms: 0, t1Ms: 300, p: 1), TimedWord(wordIndex: 1, t0Ms: 300, t1Ms: 600, p: 1),
+                TimedWord(wordIndex: 2, t0Ms: 600, t1Ms: 900, p: 1),
+                TimedWord(wordIndex: 3, t0Ms: 900, t1Ms: 1300, p: 1), TimedWord(wordIndex: 4, t0Ms: 1300, t1Ms: 1600, p: 1),
+                TimedWord(wordIndex: 5, t0Ms: 1600, t1Ms: 1900, p: 1), TimedWord(wordIndex: 6, t0Ms: 1900, t1Ms: 2200, p: 1),
+                TimedWord(wordIndex: 7, t0Ms: 2200, t1Ms: 2500, p: 1), TimedWord(wordIndex: 8, t0Ms: 2500, t1Ms: 2700, p: 1),
+            ],
+            language: "en"
+        )
+        let turns = [SpeakerTurn(speaker: "a", startMs: 0, endMs: 1200), SpeakerTurn(speaker: "b", startMs: 1200, endMs: 3000)]
+        let merged = DiarizationMerge.merge(transcript, turns: turns)
+        XCTAssertEqual(merged.segments.map(\.text), ["That should work.", "Great, then we can ship it."])
+        XCTAssertEqual(merged.segments.map(\.speaker), ["S1", "S2"])
+    }
+
+    func testAOneWordAnswerStartingASegmentKeepsItsVoice() {
+        let transcript = timed([("Ready?", 0), ("Yes. I am ready now.", 300)])
+        let turns = [SpeakerTurn(speaker: "a", startMs: 0, endMs: 600), SpeakerTurn(speaker: "b", startMs: 600, endMs: 2100)]
+        let merged = DiarizationMerge.merge(transcript, turns: turns)
+        // "Yes." (300–600) is a's, and a finished utterance: it stays a's
+        // rather than joining the rest of its segment.
+        XCTAssertEqual(merged.segments.map(\.text), ["Ready?", "Yes.", "I am ready now."])
+        XCTAssertEqual(merged.segments.map(\.speaker), ["S1", "S1", "S2"])
+    }
+
+    func testPunctuationBetweenWordsIsNeverDropped() {
+        let transcript = timed([("Let me think …", 0), ("— okay, so", 900), ("fine.", 1500)])
+        let turns = [SpeakerTurn(speaker: "a", startMs: 0, endMs: 900), SpeakerTurn(speaker: "b", startMs: 900, endMs: 3000)]
+        let merged = DiarizationMerge.merge(transcript, turns: turns)
+        XCTAssertEqual(merged.segments.map(\.text), ["Let me think … —", "okay, so fine."])
     }
 
     func testAnUnfinishedSentenceOfOneVoiceJoinsItsContinuationUnlessTheGapIsLong() {

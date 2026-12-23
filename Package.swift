@@ -21,8 +21,8 @@ let whisperHeaderSearchPath: [SwiftSetting] = [
 ]
 
 // Speaker detection for Meetings (`docs/meetings.md`): FluidAudio, which
-// requires macOS 14, so it sets the package minimum. `VOX_DIARIZER=none`
-// builds without it (macOS 13, meetings get one speaker). Its CoreML
+// requires macOS 14, Vox's minimum. `VOX_DIARIZER=none` builds without
+// it (still macOS 14; meetings then get one speaker). Its CoreML
 // weights are never bundled or fetched at build time: the user downloads
 // them (`vox meeting models download`).
 let fluidAudio = ProcessInfo.processInfo.environment["VOX_DIARIZER"] != "none"
@@ -79,20 +79,6 @@ let macOSProducts: [Product] = [
     .executable(name: "VoxApp", targets: ["VoxApp"]),
 ]
 #else
-// Speaker detection for Meetings (`docs/meetings.md`): FluidAudio, which
-// requires macOS 14, so it sets the package minimum. `VOX_DIARIZER=none`
-// builds without it (macOS 13, meetings get one speaker). Its CoreML
-// weights are never bundled or fetched at build time: the user downloads
-// them (`vox meeting models download`).
-let fluidAudio = ProcessInfo.processInfo.environment["VOX_DIARIZER"] != "none"
-let diarizerPackages: [Package.Dependency] = fluidAudio
-    ? [.package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.18.8")]
-    : []
-let diarizerDependencies: [Target.Dependency] = fluidAudio
-    ? [.product(name: "FluidAudio", package: "FluidAudio")]
-    : []
-let diarizerSettings: [SwiftSetting] = fluidAudio ? [.define("VOX_FLUIDAUDIO")] : []
-
 let macOSTargets: [Target] = []
 let macOSProducts: [Product] = []
 let fluidAudio = false
@@ -101,7 +87,7 @@ let diarizerPackages: [Package.Dependency] = []
 
 let package = Package(
     name: "Vox",
-    platforms: [fluidAudio ? .macOS(.v14) : .macOS(.v13)],
+    platforms: [.macOS(.v14)],
     products: [
         .library(name: "VoxKit", targets: ["VoxKit"])
     ] + macOSProducts,

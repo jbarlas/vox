@@ -54,7 +54,7 @@ audio file ─▶ AudioNormalizer (16 kHz mono)
   because those download from Hugging Face whenever a file is missing.
 - FluidAudio requires **macOS 14**, so Vox's minimum is macOS 14.
   `VOX_DIARIZER=none swift build` (or `make app VOX_DIARIZER=none`) builds
-  without it on macOS 13; meetings then have one speaker.
+  without it, still for macOS 14; meetings then have one speaker.
 - On macOS 14 itself, speaker detection is skipped: a Core ML (BNNS) bug in
   macOS 14 crashes the pipeline (FluidAudio issue #878, fixed in macOS 15).
   Such a transcript has one speaker and says why.

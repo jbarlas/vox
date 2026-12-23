@@ -21,7 +21,8 @@ public struct DiarizationModels: Sendable {
     public static let attribution = """
         Speaker detection uses pyannote's speaker-diarization-community-1 (with WeSpeaker \
         embeddings and BUT Speech@FIT PLDA parameters), converted to Core ML by Fluid \
-        Inference, under CC-BY-4.0 (https://creativecommons.org/licenses/by/4.0/). \
+        Inference (https://huggingface.co/FluidInference/speaker-diarization-coreml), \
+        under CC-BY-4.0 (https://creativecommons.org/licenses/by/4.0/). \
         The files are modified (Core ML) conversions.
         """
 

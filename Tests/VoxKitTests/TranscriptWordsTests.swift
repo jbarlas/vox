@@ -134,4 +134,41 @@ final class TranscriptWordsTests: XCTestCase {
         // that still catches an accidental quadratic-per-token blow-up.
         XCTAssertLessThan(p95, 0.05, "grouping took \(p95 * 1000) ms")
     }
+
+    /// A two-hour meeting: ~20,000 words. Quadratic alignment needed ~3 GB
+    /// and minutes here; the linear walk is well under a second.
+    func testAMeetingLengthTranscriptAlignsInLinearTime() {
+        var tokens: [WhisperToken] = []
+        var raw: [String] = []
+        for i in 0..<20_000 {
+            let t = i * 360
+            tokens.append(token(" w\(i)", t, t + 300, id: Int32(i % 50_000), segment: i % 25 == 0))
+            // Every 997th word the text differs from the tokens (a
+            // substitution), and every 1,999th the text drops a word.
+            if i % 1999 == 0 { continue }
+            raw.append(i % 997 == 0 ? "x\(i)" : "w\(i)")
+        }
+        let start = Date()
+        let words = TranscriptWords.group(tokens: tokens, raw: raw.joined(separator: " "), eot: eot)
+        let elapsed = Date().timeIntervalSince(start)
+        XCTAssertLessThan(elapsed, 5, "aligning took \(elapsed) s")
+        XCTAssertEqual(words.count, raw.count, "every word of R is timed")
+        XCTAssertEqual(words.map(\.wordIndex), Array(0..<raw.count))
+        // Word 15,000 of the tokens is still timed correctly after many edits.
+        let rIndex = raw.firstIndex(of: "w15000")!
+        XCTAssertEqual(words[rIndex].t0Ms, 15_000 * 360)
+    }
+
+    func testTheLinearWalkMatchesTheFullAlignmentWhenDifferencesAreApart() {
+        var ref: [String] = []
+        var hyp: [String] = []
+        for i in 0..<600 {
+            ref.append("w\(i)")
+            if i % 150 == 7 { hyp.append("other\(i)") }        // substitution
+            else if i % 150 == 70 { continue }                   // deletion
+            else { hyp.append("w\(i)") }
+            if i % 150 == 120 { hyp.append("extra\(i)") }       // insertion
+        }
+        XCTAssertEqual(WordDiff.alignKeysLinear(reference: ref, hypothesis: hyp), WordDiff.alignKeysFull(reference: ref, hypothesis: hyp))
+    }
 }
