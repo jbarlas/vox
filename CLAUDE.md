@@ -128,6 +128,13 @@ offscreen SwiftUI view is empty, so VoiceOver labels can't be checked there.
   `save` writes the entries it skipped back unchanged so a typo doesn't cost
   the user the entry.
 
+- **A dictation's app is resolved once (`DictationTarget`) and that one
+  app drives both its mode and its privacy rules.** `AppState.startDictation`
+  passes the same target to `finish`/`fail` (history, recording, stats row)
+  that it used for `ModeResolution`. Passing the raw `app` (nil for a
+  menu-bar start) gave an excluded app its mode but kept its transcript and
+  audio.
+
 - **Adding a field to `SessionEntry`, `VoxConfig`, or any of its nested
   structs must be `Optional`.** Both `config.json` and `sessions.json` are
   long-lived files that predate whatever field you're adding; a

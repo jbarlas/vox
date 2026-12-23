@@ -12,6 +12,28 @@ public struct RecordingRetention: RawRepresentable, Codable, Sendable, Hashable 
         self.rawValue = rawValue
     }
 
+    /// A string as written. A hand-edited `true`/`false` or `7`/`30` reads
+    /// the way `vox config set` takes it, so it can't make the whole
+    /// config.json unreadable. Any other number becomes an unknown value,
+    /// which records nothing and deletes nothing.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if let string = try? container.decode(String.self) {
+            self.init(rawValue: string)
+        } else if let bool = try? container.decode(Bool.self) {
+            self = bool ? .forever : .off
+        } else if let number = try? container.decode(Int.self) {
+            self = RecordingRetention(argument: String(number)) ?? RecordingRetention(rawValue: String(number))
+        } else {
+            self = try RecordingRetention(rawValue: container.decode(String.self))
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+
     public static let off = RecordingRetention(rawValue: "off")
     public static let sevenDays = RecordingRetention(rawValue: "7d")
     public static let thirtyDays = RecordingRetention(rawValue: "30d")

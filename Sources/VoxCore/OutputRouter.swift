@@ -34,8 +34,9 @@ public struct OutputRouter {
     }
 
     /// - Parameters:
-    ///   - app: the app that was frontmost when the dictation started, for
-    ///     Insights and the per-app "don't keep in session history" rule.
+    ///   - app: the app the dictation is for (`DictationTarget`), the same
+    ///     one its mode came from: for Insights, the per-app "don't keep in
+    ///     session history" rule, and the recording.
     ///   - source: where the dictation was started from.
     ///   - audio: the captured audio, kept under the history entry's id when
     ///     `recordings` is set and the entry went into history.

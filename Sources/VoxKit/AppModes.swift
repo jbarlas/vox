@@ -152,6 +152,25 @@ public struct ModePick: Sendable, Equatable {
 /// Order: a one-shot pick for this dictation (the popover's Mode menu), then
 /// the rule for the app in front, then `default_mode`. A rule whose mode no
 /// longer exists is skipped rather than failing the dictation.
+/// The app a dictation is for. It is resolved once, when the dictation
+/// starts, and that one app decides both the app mode and the per-app privacy
+/// rules (session history, recordings, stats). They must never disagree: an
+/// app whose mode applies also gets its exclusions.
+public enum DictationTarget {
+    /// - `frontmost`: the app in front when the dictation started; `nil`
+    ///   when that was Vox itself.
+    /// - `lastExternal`: the last app before Vox, which a menu-bar start
+    ///   pastes into.
+    ///
+    /// A hotkey start uses `frontmost` only. With Vox in front the text goes
+    /// into Vox, so no app's rules apply. A menu-bar start (the popover, or
+    /// a right-click on the status item) uses `frontmost`, or else
+    /// `lastExternal`.
+    public static func resolve(source: InsightsSource, frontmost: AppRef?, lastExternal: AppRef?) -> AppRef? {
+        source == .hotkey ? frontmost : (frontmost ?? lastExternal)
+    }
+}
+
 public struct ModeResolution: Sendable, Equatable {
     public enum Reason: Sendable, Equatable {
         case picked

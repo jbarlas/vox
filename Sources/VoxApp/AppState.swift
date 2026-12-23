@@ -28,7 +28,9 @@ final class AppState: ObservableObject {
     @Published private(set) var configLoadError: String?
     /// Whether `config` is `VoxConfig.unreadableFallback` (the file was
     /// unreadable at launch) rather than settings last read from the file.
-    @Published private(set) var usingFallbackConfig = false
+    @Published private(set) var usingFallbackConfig = false {
+        didSet { insights?.configUnreadable = usingFallbackConfig }
+    }
 
     /// A mode picked in the menu bar for the next dictation only, in the app
     /// it was picked for and within `ModePick.lifetime`. Cleared when a
@@ -104,6 +106,7 @@ final class AppState: ObservableObject {
             saveConfig: { [weak self] mutate in self?.save(mutate) },
             isDictating: { [weak self] in self?.status.isBusy ?? false }
         )
+        insights.configUnreadable = usingFallbackConfig
         insights.launch()
         guard tracksApps else { return }
         lastExternalApp = NSWorkspace.shared.frontmostApplication.flatMap(Self.externalApp)
@@ -289,7 +292,9 @@ final class AppState: ObservableObject {
     }
 
     /// The popover button and the status item's right-click land here with
-    /// the defaults: source `popover`, no app (Vox itself is frontmost).
+    /// the defaults: source `popover`, no frontmost app. `startDictation`
+    /// then targets the last app before Vox, for its mode and its privacy
+    /// rules alike.
     func toggleDictation(source: InsightsSource = .popover, app: AppRef? = nil) {
         if status == .recording {
             stopDictation()
@@ -356,11 +361,10 @@ final class AppState: ObservableObject {
         guard dictationLifecycle.canStart else { return false }
         retryConfigIfOnFallback()
         let startedAt = Date()
-        // The app the text goes to. A hotkey start reads the frontmost app,
-        // which is nil when that is Vox itself (its window): the text goes
-        // into Vox, so no app's rule applies. A menu-bar start pastes into
-        // the last app before Vox.
-        let target = source == .hotkey ? app : (app ?? lastExternalApp)
+        // The app the text goes to, resolved once: its mode and its history,
+        // recording and stats rules all follow this same app (see
+        // `DictationTarget`).
+        let target = DictationTarget.resolve(source: source, frontmost: app, lastExternal: lastExternalApp)
         // A menu-bar pick counts for this one dictation, if it is still for
         // this app and recent enough.
         let picked = modeName ?? modePick?.mode(forApp: target?.bundleID, at: startedAt)
@@ -387,9 +391,9 @@ final class AppState: ObservableObject {
                         Task { @MainActor [weak self] in self?.apply(level: level) }
                     }
                 )
-                self.finish(with: result, source: source, app: app, audio: pipeline.capturedAudio)
+                self.finish(with: result, source: source, app: target, audio: pipeline.capturedAudio)
             } catch {
-                self.fail(with: error, startedAt: startedAt, mode: requestedMode, app: app)
+                self.fail(with: error, startedAt: startedAt, mode: requestedMode, app: target)
             }
             self.pipeline = nil
             self.activation.recordingEnded()

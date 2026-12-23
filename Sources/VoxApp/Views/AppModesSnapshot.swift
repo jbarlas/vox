@@ -97,6 +97,15 @@ enum AppModesSnapshot {
                 appearance: appearance, to: url, hiddenTitleBar: true, desktop: true
             )
             print(url.path)
+            // Privacy & data in the same state: Keep recordings says it
+            // can't show the file's setting.
+            let privacyURL = output.appendingPathComponent("window-privacy-config-unreadable-\(scheme).png")
+            InsightsSnapshot.render(
+                VoxWindowView(state: brokenState, pinned: .privacy),
+                size: CGSize(width: VoxWindow.defaultSize.width, height: 1400),
+                appearance: appearance, to: privacyURL, hiddenTitleBar: true, desktop: true
+            )
+            print(privacyURL.path)
         }
         exit(0)
     }

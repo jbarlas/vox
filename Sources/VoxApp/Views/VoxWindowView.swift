@@ -218,7 +218,7 @@ struct ConfigErrorBanner: View {
                 .font(.callout.weight(.semibold))
                 .foregroundStyle(.orange)
             Text(state.usingFallbackConfig
-                ? "Until it's fixed, Vox uses default settings with history, Insights and analysis turned off, and won't save changes over the file. Fix it, then reload."
+                ? "Until it's fixed, Vox uses default settings with history, Insights, recordings and analysis turned off, and won't save changes over the file. Fix it, then reload."
                 : "Vox keeps the settings it last read, and won't save changes over the file until it's fixed. Fix it, then reload.")
                 .fixedSize(horizontal: false, vertical: true)
                 .font(.caption)

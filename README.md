@@ -190,7 +190,7 @@ compared with an average typing speed of 40 WPM, or your own: enter it or take
 the quick typing test), filler words, your daily streak, a 30-day WPM chart,
 and the apps you dictate into; it is read-only. History lists the sessions
 behind it. The popover has a compact "Today" card. Stats rows
-(`insights.jsonl`) hold counts and the frontmost app only, never transcript
+(`insights.jsonl`) hold counts and the app dictated into only, never transcript
 text, and are kept forever unless you pick a retention period. Optional, off by
 default: an LLM pass that puts each dictation in a **category** from a short
 list (Coding & tools, Email & messages, Planning & tasks, Docs & writing,
@@ -547,6 +547,9 @@ Which mode a dictation uses, in order:
    frontmost app. For one started from the menu bar, it's the last app you
    were in before Vox (where the text is pasted). With Vox's own window in
    front, a hotkey dictation goes into Vox, so no app's rule applies.
+   Whichever app this picks also gets its Privacy & data rules ("Exclude from
+   Insights", "Don't keep in session history", and so no kept recording) for
+   that dictation. Its mode and its privacy rules always follow the same app.
 3. `default_mode`.
 
 A rule naming a mode that no longer exists is skipped (that app gets the
