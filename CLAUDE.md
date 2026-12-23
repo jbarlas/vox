@@ -132,6 +132,19 @@ tiny/base/small.en into it).
 
 ## Things that will bite you
 
+- **"Send dictations to" fails closed, and must stay that way.** A pinned
+  terminal (`AppState.sendTarget`, `SendTarget` in VoxKit, written by
+  `TerminalSender` in VoxCore) gets the text through tmux or iTerm2's
+  AppleScript only. Never add a fallback that activates the terminal and
+  sends ⌘V: since macOS 14 a background app's activation request can be
+  silently ignored, and the ⌘V then lands in the app in front. A failed send
+  goes to `SendFallbackController` (Copy / Send to…), nowhere else.
+  `SendPinPolicy.route` holds a dictation whose pin changed mid-transcription
+  instead of guessing. Renders stub the sender
+  (`TerminalSender(stub:)`) so they never list the real Mac's terminals;
+  `--check-send-to-terminal` uses a private tmux socket (`-S`) in `VOX_HOME`,
+  never the user's server.
+
 - **The live preview is never awaited and never reaches the result.**
   `DictationPipeline` calls `LivePreviewRunner.stop()` synchronously the
   moment recording ends (it cancels the decode in flight through

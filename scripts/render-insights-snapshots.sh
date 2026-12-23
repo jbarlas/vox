@@ -60,6 +60,12 @@ VOX_HOME="$SCRATCH/demo" "$BIN" --render-insights-snapshots "$OUT" --check-windo
 # The window's App modes pane and the menu bar's Mode menu, from synthetic
 # rules. Last: it writes those rules into the demo home's config.json.
 VOX_HOME="$SCRATCH/demo" VOX_NO_GLASS=1 "$BIN" --render-app-modes "$OUT/app-modes"
+# "Send dictations to": popover, held-dictation panel and HUD, with
+# synthetic targets. Then real delivery into a private tmux server in the
+# scratch home (skipped when tmux isn't installed); exits non-zero on a
+# wrong result. Never touches iTerm2 or the user's own tmux server.
+VOX_HOME="$SCRATCH/demo" "$BIN" --render-send-to "$OUT/send-to"
+VOX_HOME="$SCRATCH/demo" "$BIN" --check-send-to-terminal
 # Just upgraded: every session backfilled from history, none with an app.
 VOX_HOME="$SCRATCH/upgrade" "$BIN" --render-insights-snapshots "$OUT/upgrade" --seed-legacy
 # The Vox pill and its live-text bubble in every state, light and dark, on a

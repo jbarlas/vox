@@ -37,6 +37,32 @@ final class AppState: ObservableObject {
     /// dictation starts or another app comes to the front; `nil` lets the
     /// app rule or default decide.
     @Published var modePick: ModePick?
+    /// The terminal every dictation goes to while it's set ("Send
+    /// dictations to"), whichever app is in front. In memory only: it never
+    /// survives a quit, and it's cleared once the target is gone. `nil`
+    /// delivers to the app in front, as usual.
+    @Published var sendTarget: SendTarget? {
+        didSet {
+            overlay.sendTargetTitle = sendTarget?.title
+            if sendTarget?.id != oldValue?.id { sendTargetUnconfirmed = false }
+        }
+    }
+    /// The last listing of terminals Vox can send to, for the menus.
+    @Published var sendTargets: [SendTarget] = []
+    @Published private(set) var listingSendTargets = false
+    /// The pinned target wasn't in the last listing, and Vox couldn't
+    /// confirm it's gone (tmux or iTerm2 didn't answer). The pin stays,
+    /// and the popover says so; it's dropped only once it's confirmed gone.
+    @Published private(set) var sendTargetUnconfirmed = false
+    /// Whether Vox may control iTerm2, read without prompting on each
+    /// listing. Send to offers "iTerm2 sessions…" while it's `.notAsked`;
+    /// the system prompt comes only from that pick.
+    @Published private(set) var iTermAccess: ITermAccess = .notRunning
+    /// Swapped for a fixed list (and a stubbed send) in offscreen renders.
+    var terminalSender = TerminalSender()
+    /// Holds a dictation that couldn't be sent, with Copy and Send to….
+    let sendFallback = SendFallbackController()
+
     /// The last app other than Vox that was in front: what a menu-bar
     /// dictation pastes into, and what the Mode menu's "Always use" offers.
     @Published private(set) var lastExternalApp: AppRef?
@@ -133,6 +159,8 @@ final class AppState: ObservableObject {
         insights.configUnreadable = usingFallbackConfig
         // `tracksApps: false` is an offscreen render: no background analysis.
         insights.launch(backgroundAnalysis: tracksApps)
+        sendFallback.state = self
+        sendFallback.hidesFromCapture = !config.feedback.showsTextInScreenCapture
         guard tracksApps else { return }
         pill = PillController(host: self)
         pill?.setEnabled(config.feedback.showsPill)
@@ -362,6 +390,7 @@ final class AppState: ObservableObject {
         insights?.configDidChange(newConfig)
         pill?.setEnabled(newConfig.feedback.showsPill)
         bubble.hidesFromCapture = !newConfig.feedback.showsTextInScreenCapture
+        sendFallback.hidesFromCapture = !newConfig.feedback.showsTextInScreenCapture
         if !newConfig.livePreviewSettings.isEnabled { previewEngine.unloadModelWhenIdle() }
     }
 
@@ -458,7 +487,12 @@ final class AppState: ObservableObject {
         // The app the text goes to, resolved once: its mode and its history,
         // recording and stats rules all follow this same app (see
         // `DictationTarget`).
-        let target = DictationTarget.resolve(source: source, frontmost: app, lastExternal: lastExternalApp)
+        // While a terminal is pinned, the text goes there, so that app's mode
+        // and privacy rules apply, not those of the app in front. A pin whose
+        // app Vox couldn't tell (a detached tmux session) gets no app at all:
+        // the default mode, and no app's rules.
+        let pinned = sendTarget
+        let target = pinned.map { $0.app } ?? DictationTarget.resolve(source: source, frontmost: app, lastExternal: lastExternalApp)
         // A menu-bar pick counts for this one dictation, if it is still for
         // this app and recent enough.
         let picked = modeName ?? modePick?.mode(forApp: target?.bundleID, at: startedAt)
@@ -492,7 +526,7 @@ final class AppState: ObservableObject {
                         Task { @MainActor [weak self] in self?.apply(level: level) }
                     }
                 )
-                self.finish(with: result, source: source, app: target, audio: pipeline.capturedAudio)
+                self.finish(with: result, source: source, app: target, audio: pipeline.capturedAudio, pinnedAtStart: pinned)
             } catch {
                 self.fail(with: error, startedAt: startedAt, mode: requestedMode, app: target)
             }
@@ -605,7 +639,7 @@ final class AppState: ObservableObject {
         activation.recordingEnded()
     }
 
-    private func finish(with result: RecordResult, source: InsightsSource, app: AppRef?, audio: PCMAudio?) {
+    private func finish(with result: RecordResult, source: InsightsSource, app: AppRef?, audio: PCMAudio?, pinnedAtStart: SendTarget? = nil) {
         recordingDidEnd()
         // The keeper decides whether to keep the audio from `config.json` as
         // it is on disk, on its own queue: `vox config set
@@ -616,6 +650,17 @@ final class AppState: ObservableObject {
             insights: InsightsRecorder(store: insightsStore, config: config),
             recordings: recordingKeeper
         )
+        defer { finishedDelivery(audio: audio) }
+        switch SendPinPolicy.route(pinnedAtStart: pinnedAtStart, pinnedNow: sendTarget) {
+        case .normal:
+            break
+        case .target(let target):
+            finishPinned(result, router: router, app: app, source: source, audio: audio, target: target)
+            return
+        case .holdForUser:
+            finishPinned(result, router: router, app: app, source: source, audio: audio, target: nil)
+            return
+        }
         do {
             // The app never routes to `json`/`stdout`: there is no stdout to
             // route to, so those fall back to the clipboard.
@@ -670,6 +715,10 @@ final class AppState: ObservableObject {
             hud(.failed(VoxError.wrap(error, code: .output, message: voxMessage(for: error))))
             feedback.playError()
         }
+    }
+
+    /// What every finished dictation does last, however it was delivered.
+    private func finishedDelivery(audio: PCMAudio?) {
         inputLevelDB = -160
         if audio != nil {
             // Once the background encode has landed (or was skipped), so the
@@ -679,6 +728,145 @@ final class AppState: ObservableObject {
             }
         }
         insights.dictationDidFinish()
+    }
+
+    /// A dictation that began with a terminal pinned. It's logged as usual
+    /// (history, stats, recording), then written into `target` off the main
+    /// thread. It never goes to the clipboard or the app in front: if the
+    /// send can't happen (`target == nil` means the pin changed meanwhile),
+    /// the text is held with Copy and Send to….
+    private func finishPinned(
+        _ result: RecordResult, router: OutputRouter, app: AppRef?, source: InsightsSource, audio: PCMAudio?, target: SendTarget?
+    ) {
+        _ = try? router.deliver(result: result, destination: .none, app: app, source: source, audio: audio)
+        if DictationGate.delivers(result.transcript) { lastTranscript = result.transcript }
+        refreshHistory()
+        let text = result.transcript
+        let isEmpty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        func delivery(sentTo: String? = nil, notSent: String? = nil) -> Delivery {
+            Delivery(
+                destination: .none, transcriptIsEmpty: isEmpty, mode: result.mode,
+                usedLLM: result.modeKind == .llm && result.llmModel != nil,
+                modeError: result.modeError, modeElapsed: Double(result.timings.modeMs) / 1000,
+                sentTo: sentTo, notSent: notSent, skipReason: result.skipReason
+            )
+        }
+        // The live bubble ends here: the text goes to the terminal, or to
+        // the held panel if it can't.
+        bubble.send(.ended)
+        guard !isEmpty else {
+            hud(.delivered(delivery()))
+            status = .idle
+            return
+        }
+        guard let target else {
+            holdUnsent(text, reason: "The send target changed while Vox was transcribing, so nothing was sent.")
+            hud(.delivered(delivery(notSent: "Kept for you to copy or send")))
+            status = .idle
+            feedback.playError()
+            return
+        }
+        let sender = terminalSender
+        let modeError = result.modeError?.message
+        Task { @MainActor in
+            let outcome = await Task.detached(priority: .userInitiated) { sender.send(text, to: target) }.value
+            self.applySendOutcome(outcome, text: text, target: target, modeError: modeError, delivery: delivery)
+        }
+    }
+
+    private func applySendOutcome(
+        _ outcome: SendOutcome, text: String, target: SendTarget, modeError: String?, delivery: (String?, String?) -> Delivery
+    ) {
+        switch outcome {
+        case .sent:
+            hud(.delivered(delivery(target.title, nil)))
+            if let modeError {
+                status = .failed("\(modeError) — sent the raw transcript instead")
+                feedback.playError()
+            } else {
+                status = .idle
+                feedback.playDone()
+            }
+        case .nothingToSend:
+            hud(.delivered(delivery(nil, nil)))
+            status = .idle
+        case .targetGone, .failed:
+            let reason = Self.notSentReason(outcome, target: target)
+            if SendPinPolicy.clearsPin(after: outcome), sendTarget?.id == target.id { sendTarget = nil }
+            holdUnsent(text, reason: reason)
+            hud(.delivered(delivery(nil, reason)))
+            status = .idle
+            feedback.playError()
+        }
+    }
+
+    static func notSentReason(_ outcome: SendOutcome, target: SendTarget) -> String {
+        switch outcome {
+        case .targetGone: return "\(target.title) has closed, so nothing was sent. Unpinned."
+        case .failed(let message): return message
+        case .sent, .nothingToSend: return ""
+        }
+    }
+
+    /// Shows a dictation that wasn't delivered, with Copy and Send to….
+    func holdUnsent(_ text: String, reason: String) {
+        sendFallback.show(text: text, reason: reason)
+    }
+
+    /// Sends held text (the fallback's Send to…). Doesn't pin.
+    func sendHeld(_ text: String, to target: SendTarget) async -> SendOutcome {
+        let sender = terminalSender
+        let outcome = await Task.detached(priority: .userInitiated) { sender.send(text, to: target) }.value
+        // A dictation in progress owns the HUD; the panel closing is
+        // confirmation enough then.
+        if outcome == .sent, !status.isBusy {
+            hudTarget = pill?.isEnabled == true ? .pill : (config.feedback.showOverlay ? .overlay : .none)
+            switch hudTarget {
+            case .pill: pill?.begin()
+            case .overlay: overlay.begin()
+            case .none: break
+            }
+            hud(.delivered(Delivery(destination: .none, transcriptIsEmpty: false, mode: "", usedLLM: false, sentTo: target.title)))
+        }
+        return outcome
+    }
+
+    /// Lists the terminals Vox can send to (off the main thread). A pin
+    /// that isn't listed is checked on its own, and dropped only if that
+    /// check says it's gone: a listing that timed out or was refused
+    /// (iTerm2 busy, Automation not allowed) keeps the pin.
+    /// The user picked "iTerm2 sessions…": ask macOS (its prompt shows
+    /// now, if they haven't answered before), then list again.
+    func requestITermAccess() async {
+        let sender = terminalSender
+        iTermAccess = await Task.detached(priority: .userInitiated) { sender.iTermAccess(ask: true) }.value
+        await refreshSendTargets()
+    }
+
+    /// Offscreen renders only: the popover's "couldn't check" state.
+    func markSendTargetUnconfirmedForRender() { sendTargetUnconfirmed = true }
+
+    func refreshSendTargets() async {
+        guard !listingSendTargets else { return }
+        listingSendTargets = true
+        defer { listingSendTargets = false }
+        let sender = terminalSender
+        let pinned = sendTarget
+        let (targets, presence, access) = await Task.detached(priority: .userInitiated) { () -> ([SendTarget], TargetPresence?, ITermAccess) in
+            let access = sender.iTermAccess(ask: false)
+            let targets = sender.listTargets()
+            guard let pinned, !targets.contains(where: { $0.id == pinned.id }) else { return (targets, nil, access) }
+            return (targets, sender.presence(of: pinned), access)
+        }.value
+        sendTargets = targets
+        iTermAccess = access
+        // The pin may have changed while listing; only judge the one checked.
+        guard let pinned, sendTarget?.id == pinned.id else { return }
+        if let presence, SendPinPolicy.clearsPin(presence: presence) {
+            sendTarget = nil
+        } else {
+            sendTargetUnconfirmed = presence == .unknown
+        }
     }
 
     private func fail(with error: Error, startedAt: Date, mode: String, app: AppRef? = nil) {

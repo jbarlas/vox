@@ -32,6 +32,9 @@
 	<string>AccentColor</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Vox records audio so it can transcribe your speech locally on this Mac.</string>
+	<!-- "Send dictations to" an iTerm2 session: Vox types the text into it with AppleScript. -->
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Vox types your dictation into the iTerm2 session you chose in Send to, without bringing iTerm2 to the front.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 </dict>

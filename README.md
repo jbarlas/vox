@@ -273,6 +273,44 @@ analysis, per-app rules ("Exclude from Insights", "Don't keep in session
 history"), the retention setting, and "Delete…", which removes the Insights
 files but not session history.
 
+### Send dictations to a terminal
+
+To dictate while looking at one app (say, a page in your browser) and have
+the text land in a terminal (say, an agent session in tmux), open the menu
+bar popover and pick a target under **Send to**: any tmux pane, or an
+iTerm2 session that isn't just showing tmux. While it's pinned:
+
+- Every dictation is typed into that pane or session, whichever app is in
+  front, and the app in front keeps focus. Vox never brings the terminal
+  forward, never touches the clipboard, and **never presses Return**: you
+  read the text and press Return yourself.
+- The HUD shows where the text will go (`→ vox · claude`) while you speak,
+  then "Sent to vox · claude". The target's app decides the mode and the
+  privacy rules (iTerm2's App mode, say), because that's where the text lands.
+- tmux gets a bracketed paste when the pane asks for one (Claude Code and
+  modern shells do), so a multi-line dictation can't run line by line;
+  otherwise, and always for iTerm2 (`write text` is typed input), the lines
+  are joined with spaces. Control characters, including ESC, are removed.
+- **It fails closed.** If the pane or session has gone, or the write fails,
+  the text goes nowhere else. A small panel holds it with **Send to…** and
+  **Copy** until you use or dismiss it (it's in History too, unless the app's
+  privacy rule keeps none). Another failure queues behind it ("1 more held")
+  rather than replacing it. Like the live text bubble, the panel is hidden
+  from screen sharing and screenshots unless **Show dictated text in screen
+  shares and recordings** is on. A target that's gone is unpinned; if tmux or iTerm2
+  doesn't answer, the pin stays and the popover says Vox couldn't check it.
+- The pin lives in memory only: **Unpin** in the popover, the target closing,
+  or quitting Vox clears it.
+
+iTerm2 delivery uses AppleScript, so macOS asks once whether Vox may control
+iTerm2 (System Settings › Privacy & Security › Automation). It asks only when
+you pick **iTerm2 sessions…** in the Send to menu, never just because the
+popover or menu opened; until then the menu lists tmux panes only. A pin
+always wins over the app's own output setting: the text goes to the
+terminal, not the clipboard. Vox finds `tmux`
+on `PATH` or in Homebrew's prefix and talks to your default tmux server.
+Nothing leaves the Mac.
+
 ## CLI
 
 | Command | Purpose |

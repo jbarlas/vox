@@ -95,6 +95,12 @@ public struct Delivery: Equatable, Sendable {
     public var usedLLM: Bool
     public var modeError: VoxError?
     public var modeElapsed: TimeInterval
+    /// Set when the text went to a pinned terminal instead of `destination`:
+    /// the target's title ("vox · claude").
+    public var sentTo: String?
+    /// Set when a pinned send didn't happen: why. The text is held for the
+    /// user (Copy, Send to…), never delivered anywhere else.
+    public var notSent: String?
     /// Why the dictation skipped work; `tooShort` shows "Too short".
     public var skipReason: DictationSkipReason?
 
@@ -105,8 +111,12 @@ public struct Delivery: Equatable, Sendable {
         usedLLM: Bool,
         modeError: VoxError? = nil,
         modeElapsed: TimeInterval = 0,
+        sentTo: String? = nil,
+        notSent: String? = nil,
         skipReason: DictationSkipReason? = nil
     ) {
+        self.sentTo = sentTo
+        self.notSent = notSent
         self.destination = destination
         self.transcriptIsEmpty = transcriptIsEmpty
         self.mode = mode
@@ -195,9 +205,14 @@ public struct HUDStateMachine: Sendable {
     // MARK: - Copy
 
     static func phase(for delivery: Delivery) -> HUDPhase {
+        if let reason = delivery.notSent, !delivery.transcriptIsEmpty {
+            return .failed(HUDFailure(title: "Not sent", detail: reason))
+        }
         if let modeError = delivery.modeError {
             var failure = llmFailure(for: modeError, elapsed: delivery.modeElapsed)
-            failure.fallbackNote = fallbackNote(for: delivery.destination)
+            failure.fallbackNote = delivery.sentTo == nil
+                ? fallbackNote(for: delivery.destination)
+                : "Raw transcript sent instead"
             return .failed(failure)
         }
         if delivery.skipReason == .tooShort {
@@ -209,7 +224,8 @@ public struct HUDStateMachine: Sendable {
         let detail = delivery.usedLLM
             ? "Refined with \(delivery.mode) · \(formatSeconds(delivery.modeElapsed))"
             : nil
-        return .succeeded(HUDOutcome(title: deliveredTitle(for: delivery.destination), detail: detail))
+        let title = delivery.sentTo.map { "Sent to \($0)" } ?? deliveredTitle(for: delivery.destination)
+        return .succeeded(HUDOutcome(title: title, detail: detail))
     }
 
     static func deliveredTitle(for destination: OutputConfig.Destination) -> String {
