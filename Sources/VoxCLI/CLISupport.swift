@@ -5,8 +5,38 @@ import VoxKit
 /// Progress and diagnostics go to stderr so `--output json` keeps stdout a
 /// single parseable document.
 enum Stderr {
+    /// Where Vox's own messages go: the real stderr, even while
+    /// `StderrMute` sends libraries' output (file descriptor 2) nowhere.
+    nonisolated(unsafe) static var handle = FileHandle.standardError
+
     static func write(_ message: String) {
-        FileHandle.standardError.write(Data((message + "\n").utf8))
+        handle.write(Data((message + "\n").utf8))
+    }
+}
+
+/// Sends whatever libraries write to file descriptor 2 (FluidAudio's
+/// `[Profiling]` lines, which bypass its logger) to /dev/null, while Vox's
+/// own `Stderr.write` messages still reach the terminal.
+enum StderrMute {
+    nonisolated(unsafe) private static var saved: Int32 = -1
+
+    static func begin() {
+        guard saved < 0 else { return }
+        let null = open("/dev/null", O_WRONLY)
+        guard null >= 0 else { return }
+        saved = dup(STDERR_FILENO)
+        guard saved >= 0 else { close(null); return }
+        Stderr.handle = FileHandle(fileDescriptor: saved, closeOnDealloc: false)
+        dup2(null, STDERR_FILENO)
+        close(null)
+    }
+
+    static func end() {
+        guard saved >= 0 else { return }
+        dup2(saved, STDERR_FILENO)
+        close(saved)
+        saved = -1
+        Stderr.handle = FileHandle.standardError
     }
 }
 
