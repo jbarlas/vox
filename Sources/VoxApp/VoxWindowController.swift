@@ -175,7 +175,7 @@ enum TrafficLightPlacer {
         // AppKit's own spacing between the buttons, read before any move.
         let initial = buttonTypes.compactMap { window.standardWindowButton($0) }
         if initial.count == buttonTypes.count {
-            observers.spacing = max(0, initial[1].frame.minX - initial[0].frame.maxX)
+            observers.spacing = SidebarChrome.spacing(between: initial[0].frame, and: initial[1].frame)
         }
         for button in buttonTypes.compactMap({ window.standardWindowButton($0) }) {
             button.postsFrameChangedNotifications = true
@@ -198,14 +198,22 @@ enum TrafficLightPlacer {
         let buttons = buttonTypes.compactMap { window.standardWindowButton($0) }
         guard buttons.count == buttonTypes.count, let titlebar = buttons[0].superview else { return }
         let height = content.bounds.height
+        let rightToLeft = window.windowTitlebarLayoutDirection == .rightToLeft
+        // The laid-out panel when there is one; right to left, its fixed
+        // geometry (8 pt in from the window's right edge, the sidebar's
+        // width), which doesn't depend on how SwiftUI reports a mirrored frame.
         let measured = VoxSidebar.measuredFrame
-        let panel = measured.isNull || measured.isEmpty
-            ? SidebarChrome.defaultPanel(width: VoxWindowView.sidebarWidth, height: height)
+        let panel = rightToLeft || measured.isNull || measured.isEmpty
+            ? SidebarChrome.defaultPanel(
+                width: VoxWindowView.sidebarWidth, height: height, windowWidth: content.bounds.width, rightToLeft: rightToLeft
+            )
             : measured
         let spacing = (objc_getAssociatedObject(window, &observerKey) as? Observers)?.spacing ?? 6
         placing = true
         defer { placing = false }
-        let origins = SidebarChrome.lightOrigins(panel: panel, sizes: buttons.map(\.frame.size), spacing: spacing)
+        let origins = SidebarChrome.lightOrigins(
+            panel: panel, sizes: buttons.map(\.frame.size), spacing: spacing, rightToLeft: rightToLeft
+        )
         for (button, origin) in zip(buttons, origins) {
             // Top-left window coordinates to the title bar's own.
             let inWindow = NSRect(x: origin.x, y: height - origin.y - button.frame.height, width: button.frame.width, height: button.frame.height)

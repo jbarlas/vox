@@ -110,7 +110,9 @@ struct InsightsDashboard: View {
             Text(InsightsFormat.count(report.totals.sessions, "session"))
             // An SF Symbol arrow, not a ▲/▼ glyph.
             if let change = changeLine {
-                Text(Image(systemName: change.up ? "arrow.up" : "arrow.down")) + Text(" " + change.text)
+                // Read as "up 173% vs previous …", not "Up Arrow".
+                Text(Image(systemName: change.up ? "arrow.up" : "arrow.down")).accessibilityLabel(change.up ? "up" : "down")
+                    + Text(" " + change.text)
             }
         }
     }

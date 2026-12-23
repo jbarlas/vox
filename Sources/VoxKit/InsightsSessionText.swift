@@ -123,7 +123,7 @@ public enum InsightsTextMissing: Sendable, Equatable {
         switch self {
         case .appSkipsHistory(let name): "\(name) is set to “Don't keep in session history”."
         case .noText: "This dictation produced no text."
-        case .historyOff: "Session history is turned off (Settings → Output → History)."
+        case .historyOff: "Session history is turned off (Settings › Output › History)."
         case .notInHistory: "It's not in session history: it was cleared, is past the history limit, or history was off for it then."
         }
     }

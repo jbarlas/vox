@@ -36,21 +36,39 @@ public enum SidebarChrome {
     public static let lightsInset: CGFloat = 12
 
     /// Where each traffic light goes (top-left origins, window coordinates
-    /// with a top-left origin): in a row from the panel's corner, inset by
-    /// `lightsInset`, keeping AppKit's own size and spacing for each button.
-    /// `sizes` and `spacing` come from the window's real buttons.
-    public static func lightOrigins(panel: CGRect, sizes: [CGSize], spacing: CGFloat, inset: CGFloat = lightsInset) -> [CGPoint] {
-        var x = panel.minX + inset
+    /// with a top-left origin): in a row from the panel's leading top corner,
+    /// inset by `lightsInset`, keeping AppKit's own size and spacing for each
+    /// button. `sizes` are in AppKit's order (close, minimise, zoom) and
+    /// come with `spacing` from the window's real buttons. Right to left,
+    /// the row mirrors: close nearest the panel's right edge, as AppKit
+    /// lays them out there.
+    public static func lightOrigins(
+        panel: CGRect, sizes: [CGSize], spacing: CGFloat, inset: CGFloat = lightsInset, rightToLeft: Bool = false
+    ) -> [CGPoint] {
         let rowHeight = sizes.map(\.height).max() ?? 0
+        var x = rightToLeft ? panel.maxX - inset : panel.minX + inset
         return sizes.map { size in
+            let y = panel.minY + inset + (rowHeight - size.height) / 2
+            if rightToLeft {
+                x -= size.width
+                defer { x -= spacing }
+                return CGPoint(x: x, y: y)
+            }
             defer { x += size.width + spacing }
-            return CGPoint(x: x, y: panel.minY + inset + (rowHeight - size.height) / 2)
+            return CGPoint(x: x, y: y)
         }
     }
 
-    /// The panel's frame for a window content of `size`, when it hasn't
-    /// been laid out yet.
-    public static func defaultPanel(width: CGFloat, height: CGFloat) -> CGRect {
-        CGRect(x: panelInset, y: panelInset, width: width, height: max(0, height - 2 * panelInset))
+    /// The gap between two adjacent buttons, whichever side of the other
+    /// each sits (right to left, minimise is left of close).
+    public static func spacing(between first: CGRect, and second: CGRect) -> CGFloat {
+        max(0, max(second.minX - first.maxX, first.minX - second.maxX))
+    }
+
+    /// The panel's frame (`width` wide) in a window content `windowWidth`
+    /// by `height`, when it hasn't been laid out yet: on the leading side.
+    public static func defaultPanel(width: CGFloat, height: CGFloat, windowWidth: CGFloat = 0, rightToLeft: Bool = false) -> CGRect {
+        let x = rightToLeft ? windowWidth - panelInset - width : panelInset
+        return CGRect(x: x, y: panelInset, width: width, height: max(0, height - 2 * panelInset))
     }
 }

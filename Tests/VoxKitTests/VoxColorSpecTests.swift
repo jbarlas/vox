@@ -152,6 +152,28 @@ final class SidebarChromeTests: XCTestCase {
         XCTAssertFalse(SidebarChrome.contains(panel: panel, radius: 16, CGRect(x: 7, y: 6, width: 54, height: 16)))
     }
 
+    func testRightToLeftMirrorsTheRowWithCloseNearestTheCorner() {
+        let panel = SidebarChrome.defaultPanel(width: 212, height: 640, windowWidth: 900, rightToLeft: true)
+        XCTAssertEqual(panel, CGRect(x: 680, y: 8, width: 212, height: 624))
+        let sizes = Array(repeating: CGSize(width: 14, height: 16), count: 3)
+        let origins = SidebarChrome.lightOrigins(panel: panel, sizes: sizes, spacing: 6, rightToLeft: true)
+        // Close, minimise, zoom from the right: 12 pt in from the panel's right edge (892).
+        XCTAssertEqual(origins, [CGPoint(x: 866, y: 20), CGPoint(x: 846, y: 20), CGPoint(x: 826, y: 20)])
+        let frames = zip(origins, sizes).map { CGRect(origin: $0, size: $1) }
+        // They don't touch or overlap.
+        XCTAssertEqual(SidebarChrome.spacing(between: frames[0], and: frames[1]), 6)
+        XCTAssertEqual(SidebarChrome.spacing(between: frames[1], and: frames[2]), 6)
+        let row = frames.reduce(CGRect.null) { $0.union($1) }
+        XCTAssertTrue(SidebarChrome.contains(panel: panel, radius: 16, row, margin: 4))
+    }
+
+    func testSpacingReadsEitherOrder() {
+        let close = CGRect(x: 60, y: 0, width: 14, height: 16)
+        let minimise = CGRect(x: 40, y: 0, width: 14, height: 16)
+        XCTAssertEqual(SidebarChrome.spacing(between: close, and: minimise), 6)
+        XCTAssertEqual(SidebarChrome.spacing(between: minimise, and: close), 6)
+    }
+
     func testLightsKeepEachButtonsSizeAndCentreTheRow() {
         let panel = CGRect(x: 8, y: 8, width: 200, height: 400)
         let origins = SidebarChrome.lightOrigins(

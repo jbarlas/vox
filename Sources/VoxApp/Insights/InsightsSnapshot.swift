@@ -663,11 +663,21 @@ enum InsightsSnapshot {
         )
         // Placed by TrafficLightPlacer, not left at AppKit's spot: the row
         // starts SidebarChrome.lightsInset inside the panel's corner.
+        // Right to left, from the panel's top-right corner, close nearest it.
         let inset = SidebarChrome.lightsInset
+        let rightToLeft = window.windowTitlebarLayoutDirection == .rightToLeft
+        let fromCorner = rightToLeft ? abs(lights.maxX - (panel.maxX - inset)) : abs(lights.minX - (panel.minX + inset))
         expect(
-            abs(lights.minX - (panel.minX + inset)) < 1 && abs(lights.minY - (panel.minY + inset)) < 1.5,
-            "traffic lights \(lights) start \(inset) pt inside the panel's corner \(panel.origin) at \(size)"
+            fromCorner < 1 && abs(lights.minY - (panel.minY + inset)) < 1.5,
+            "traffic lights \(lights) start \(inset) pt inside the panel's \(rightToLeft ? "right" : "left") corner (panel \(panel)) at \(size)"
         )
+        if buttons.count == 3 {
+            let inOrder = rightToLeft
+                ? buttons[0].minX > buttons[1].minX && buttons[1].minX > buttons[2].minX
+                : buttons[0].minX < buttons[1].minX && buttons[1].minX < buttons[2].minX
+            let apart = zip(buttons, buttons.dropFirst()).allSatisfy { SidebarChrome.spacing(between: $0, and: $1) >= 2 }
+            expect(inOrder && apart, "traffic lights in \(rightToLeft ? "right-to-left" : "left-to-right") order, not touching: \(buttons)")
+        }
     }
 
     /// Offscreen layout checks for Recent sessions rows, at the default,

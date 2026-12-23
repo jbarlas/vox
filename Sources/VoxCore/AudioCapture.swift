@@ -99,7 +99,7 @@ public final class AudioCapture: NSObject {
             throw VoxError(
                 code: .permission,
                 message: "Microphone access was denied",
-                detail: "Grant access in System Settings → Privacy & Security → Microphone."
+                detail: "Grant access in System Settings › Privacy & Security › Microphone."
             )
         }
         guard state.arm() else {
