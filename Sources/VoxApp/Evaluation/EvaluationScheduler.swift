@@ -141,7 +141,7 @@ final class EvaluationScheduler: ObservableObject {
         lastReport = report
         lastRun = Date()
         state = .idle
-        if report.ran + report.failed > 0 { onResults?() }
+        if report.ran + report.failed + report.retrying > 0 { onResults?() }
         return false
     }
 
@@ -183,7 +183,7 @@ final class EvaluationScheduler: ObservableObject {
         lastReport = report
         lastRun = Date()
         state = .idle
-        if report.ran + report.failed > 0 { onResults?() }
+        if report.ran + report.failed + report.retrying > 0 { onResults?() }
     }
 
     /// One line for the pane.
@@ -197,7 +197,10 @@ final class EvaluationScheduler: ObservableObject {
             }
             let report = lastReport
             let when = lastRun.formatted(date: .omitted, time: .shortened)
-            let scored = report.map { "\($0.ran) scored" + ($0.failed > 0 ? ", \($0.failed) failed" : "") } ?? ""
+            let scored = report.map {
+                "\($0.ran) scored" + ($0.failed > 0 ? ", \($0.failed) failed" : "")
+                    + ($0.retrying > 0 ? ", \($0.retrying) to retry" : "")
+            } ?? ""
             let interrupted = report?.interrupted == true ? " (stopped when you came back)" : ""
             return "Last run \(when): \(scored)\(interrupted)."
         }
