@@ -7,7 +7,7 @@ import VoxKit
 /// in (`app`). Picking a different one applies to the next dictation only,
 /// hotkey or Start, in that app and within `ModePick.lifetime` (switching to
 /// another app drops it); "Always use … in <app>" makes it that app's rule in one
-/// click. The default mode is set in the Modes or App modes pane.
+/// click. The default mode is set in the Modes or Apps pane.
 ///
 /// Plain inputs (no `AppState`) so offscreen renders can show it.
 struct ModeMenuSection: View {
@@ -60,7 +60,7 @@ struct ModeMenuSection: View {
             if let app, app.bundleID != nil {
                 Toggle("Always use \(resolution.mode) in \(app.name ?? "this app")", isOn: alwaysBinding(app: app, mode: resolution.mode))
             }
-            Button("Edit app modes…", action: openAppModes)
+            Button("Edit app profiles…", action: openAppModes)
         } label: {
             Text(text).lineLimit(1)
         }

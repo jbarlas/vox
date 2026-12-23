@@ -255,7 +255,7 @@ extension VoxConfig {
     }
 }
 
-/// Apps ranked by how often the user dictated into them, for the App modes
+/// Apps ranked by how often the user dictated into them, for the Apps
 /// pane's Add app menu. Rows without a bundle id (popover dictations,
 /// backfilled history) are skipped.
 public struct AppUsage: Sendable, Equatable {

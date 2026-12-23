@@ -57,7 +57,7 @@ public enum VoxSection: String, CaseIterable, Codable, Hashable, Identifiable, S
         case .insights: return "Insights"
         case .vocabulary: return "Vocabulary"
         case .modes: return "Modes"
-        case .appModes: return "App modes"
+        case .appModes: return "Apps"
         case .snippets: return "Snippets"
         case .general: return "General"
         case .llm: return "LLM"

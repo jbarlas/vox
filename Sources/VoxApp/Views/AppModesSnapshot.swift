@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import VoxKit
 
-/// Offscreen renders of the Vox window's App modes pane and the menu bar's
+/// Offscreen renders of the Vox window's Apps pane and the menu bar's
 /// Mode menu from synthetic rules: `VOX_HOME=<scratch> VoxApp
 /// --render-app-modes <dir>`. The rules are written to the scratch home's
 /// config.json (the pane reads it, as in the app); nothing is read from or
@@ -67,6 +67,19 @@ enum AppModesSnapshot {
                 print(url.path)
             }
         }
+        // One app's settings open: Brave (Copy only, so no Restore
+        // clipboard) and Terminal (Paste, so Restore clipboard shows).
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            let scheme = appearance == .darkAqua ? "dark" : "light"
+            for (kind, id) in [("brave", "com.brave.browser"), ("terminal", "com.apple.terminal"), ("safari", "com.apple.safari")] {
+                let pane = AppModesPane(config: config, loadUsage: { [] }, save: { _ in nil }, expanded: id)
+                    .background(WindowBackdrop().ignoresSafeArea())
+                let size = CGSize(width: 760, height: 820)
+                let url = output.appendingPathComponent("apps-open-\(kind)-\(scheme).png")
+                InsightsSnapshot.render(pane.frame(width: size.width, height: size.height), size: size, appearance: appearance, to: url)
+                print(url.path)
+            }
+        }
         // The pane noting app_modes entries Vox skips (and keeps in the file).
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             let scheme = appearance == .darkAqua ? "dark" : "light"
@@ -113,11 +126,21 @@ enum AppModesSnapshot {
     static func demoConfig() -> VoxConfig {
         var config = VoxConfig()
         config.defaultMode = "smooth"
+        // A closed port: this config is saved into the scratch home, and a
+        // render must never reach a real LLM endpoint.
+        config.llm.baseURL = "http://127.0.0.1:9/v1"
+        config.output.destination = .autoPaste
         try? config.setAppMode(bundleId: "com.apple.Terminal", appName: "Terminal", mode: "raw")
         try? config.setAppMode(bundleId: "com.apple.mail", appName: "Mail", mode: "email")
         try? config.setAppMode(bundleId: "com.apple.dt.Xcode", appName: "Xcode", mode: "cleanup")
         // A rule whose mode was deleted by hand in config.json.
         config.appModes?.append(AppModeRule(bundleId: "com.example.Linear", appName: "Linear", mode: "Bug report"))
+        // Per-app output and privacy (app_profiles, insights.excluded_apps).
+        try? config.setAppOutput(bundleId: "com.apple.Terminal", appName: "Terminal", output: nil, restoreClipboard: false)
+        try? config.setAppOutput(bundleId: "com.brave.Browser", appName: "Brave Browser", output: .copy, restoreClipboard: nil)
+        try? config.setAppOutput(bundleId: "com.apple.Safari", appName: "Safari", output: .neither, restoreClipboard: nil)
+        try? config.setAppPrivacy(bundleId: "com.apple.Safari", appName: "Safari", excludeFromInsights: false, skipSessionHistory: true)
+        try? config.setAppPrivacy(bundleId: "com.tinyspeck.slackmacgap", appName: "Slack", excludeFromInsights: true, skipSessionHistory: false)
         return config
     }
 

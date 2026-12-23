@@ -14,6 +14,8 @@ struct PrivacyPane: View {
     @ObservedObject var model: InsightsModel
     /// Opens History, where Re-analyze's scope is set.
     var showHistory: () -> Void = {}
+    /// Opens the Apps pane, where each app's rules sit with its mode and output.
+    var showApps: () -> Void = {}
 
     @State private var overrideBaseURL = ""
     @State private var overrideModel = ""
@@ -477,6 +479,8 @@ struct PrivacyPane: View {
                 }
             }
             .controlSize(.small)
+            Button("Also in Apps, with each app's mode and output") { showApps() }
+                .voxLink()
         } footer: {
             Text("Matched on the app the text goes to: the one in front when the hotkey was pressed, or for a dictation started from the menu bar, the last app you used before Vox. With Vox's own window in front, the hotkey goes into Vox and these rules don't apply. \"Exclude from Insights\" writes no stats row and never sends the transcript for analysis (including dictations recorded before the rule). \"Don't keep in session history\" keeps the transcript out of sessions.json.")
         }

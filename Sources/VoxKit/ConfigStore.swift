@@ -133,6 +133,15 @@ public final class ConfigStore {
                 changed = true
             }
         }
+        // `app_profiles`: keep fields a newer build added to an entry, and
+        // entries this build can't read (`AppOutputRule.carryOver`).
+        if let oldProfiles = old[Self.appProfilesKey], !(oldProfiles is NSNull) {
+            let carried = AppOutputRule.carryOver(old: oldProfiles, new: merged[Self.appProfilesKey])
+            if !Self.sameJSON(carried, merged[Self.appProfilesKey]) {
+                merged[Self.appProfilesKey] = carried
+                changed = true
+            }
+        }
         guard changed else { return encoded }
         return try JSONSerialization.data(
             withJSONObject: merged, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
@@ -140,10 +149,19 @@ public final class ConfigStore {
     }
 
     static let appModesKey = "app_modes"
+    static let appProfilesKey = "app_profiles"
+
+    private static func sameJSON(_ a: Any?, _ b: Any?) -> Bool {
+        func bytes(_ value: Any?) -> Data? {
+            guard let value else { return nil }
+            return try? JSONSerialization.data(withJSONObject: ["v": value], options: [.sortedKeys])
+        }
+        return bytes(a) == bytes(b)
+    }
     static let appModesUnreadableKey = "app_modes_unreadable"
 
     /// The `app_modes` entries in config.json that Vox skips (and keeps in
-    /// the file), for the App modes pane and `vox modes app`.
+    /// the file), for the Apps pane and `vox modes app`.
     public func unreadableAppModeEntries() -> [AppModeRule.Unreadable] {
         guard let data = try? Data(contentsOf: paths.configFile),
             let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
