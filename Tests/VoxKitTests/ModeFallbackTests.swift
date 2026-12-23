@@ -251,6 +251,20 @@ final class ModeFallbackTests: XCTestCase {
         XCTAssertEqual(note(.autoPaste, nil), "Raw transcript pasted instead")
     }
 
+    /// A pinned terminal send (#76) says what the terminal got.
+    func testHUDSaysWhatAPinnedTerminalGot() {
+        let error = VoxError.llm(LLMFailureMessage.timeout(endpoint: "http://127.0.0.1:9/v1/chat/completions", seconds: 60))
+        func note(_ fallback: ModeFallback?) -> String? {
+            guard case .failed(let failure) = HUDStateMachine.phase(for: Delivery(
+                destination: .none, transcriptIsEmpty: false, mode: "smooth", usedLLM: true,
+                modeError: error, fallback: fallback, sentTo: "vox · claude"
+            )) else { return nil }
+            return failure.fallbackNote
+        }
+        XCTAssertEqual(note(.cleanup), "Cleaned up without AI and sent")
+        XCTAssertEqual(note(.raw), "Raw transcript sent instead")
+    }
+
     func testRecentSessionsSaysCleanedUpWithoutAI() {
         var entry = SessionEntry(
             transcript: TextCleanup.clean(spoken), rawTranscript: spoken, mode: "smooth", model: "base.en",
