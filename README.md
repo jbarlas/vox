@@ -611,6 +611,36 @@ phrase left in) and **content kept** (every phrase that must survive is still
 there). The report shows totals per model and a per-category table. None of the
 suite's cases are the Smooth mode's own few-shot examples.
 
+### Ideal outputs (the gold corpus)
+
+To score models and prompts on your own dictations, Vox needs to know what a
+mode *should* have produced. Expand a dictation in History:
+
+- **Mark as Ideal** saves the pasted text as is, when the mode got it right.
+- **Edit as Ideal…** lets you write what it should have produced (for any
+  dictation; the ideal is for its LLM mode, or your default LLM mode).
+
+A saved ideal shows a ★ Ideal tag; expand it again to edit or remove it.
+Mark as Ideal never replaces an ideal already saved (say, from the command
+line), and an edit saves only if nobody changed the ideal since you opened it;
+an edit keeps the mode the ideal is for, and takes the dictation's current
+original transcript (after Replace Original Transcript). From the command
+line (`last` is the latest dictation, even a failed one):
+
+```bash
+vox gold list                      # newest first; --json for full text
+vox gold add last                  # mark the last dictation's output as ideal
+vox gold add <session-id> --text "What it should have said."
+vox gold remove <session-id>       # or: vox gold remove all --yes
+```
+
+Each ideal keeps a copy of the raw transcript, so it outlasts the history
+limit. Ideals live in `evals/gold.json` (0600) with a change log of ids and
+revisions; Clear history deletes them, and Privacy & data has a Delete (which
+also deletes a `gold.json` this Vox can't read). Forgetting an app's Insights
+data drops the app from its ideals. They are only ever sent to a model on this
+Mac.
+
 ```bash
 vox modes add bullets --prompt "Rewrite the given transcript as terse bullet points. Output only the bullets, no tags or commentary."
 vox modes test bullets "so we should probably ship the fix today and tell support"

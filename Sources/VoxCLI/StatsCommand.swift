@@ -252,6 +252,7 @@ extension Stats {
                     Stdout.write("Deleted all topics and summaries.")
                 } else {
                     try store.deleteAll()
+                    _ = try? GoldStore(paths: configOptions.paths).forgetApp(bundleID: nil)
                     Stdout.write("Deleted all Insights data. Session history was not touched.")
                 }
                 return
@@ -279,6 +280,8 @@ extension Stats {
             } else {
                 try store.forget(where: predicate)
                 Stdout.write("Deleted \(count) session(s) from Insights.")
+                // Ideal outputs keep their text, but no longer say the app.
+                if let app { _ = try? GoldStore(paths: configOptions.paths).forgetApp(bundleID: app) }
             }
         }
     }
