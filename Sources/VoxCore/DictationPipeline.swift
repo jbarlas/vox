@@ -82,10 +82,7 @@ public final class DictationPipeline {
         self.modeRunner = modeRunner ?? ModeRunner(llmConfig: config.llm)
         self.modelManager = modelManager ?? ModelManager(paths: paths)
         self.capture = AudioCapture(config: config.recording)
-        self.vocabulary = VocabularyEntry.merge(
-            user: config.vocabulary,
-            corpus: CorpusVocabularyStore(paths: paths).loadForInference()
-        )
+        self.vocabulary = PromptBuilder.vocabulary(config: config, paths: paths)
     }
 
     /// Stops an in-flight recording; the pipeline then continues to transcribe
@@ -166,12 +163,15 @@ public final class DictationPipeline {
 
         onStage?(.transcribing)
         let transcribeClock = Date()
+        // The same builder `Retranscriber` uses, so re-transcribing the kept
+        // recording with this config reproduces this prompt exactly.
+        let prompt = PromptBuilder.build(entries: vocabulary)
         let transcription = try await engine.transcribe(
             TranscriptionRequest(
                 audio: audio,
                 modelPath: modelPath,
                 language: config.language,
-                initialPrompt: VocabInjector.initialPrompt(entries: vocabulary)
+                initialPrompt: prompt.text
             )
         )
         timings.transcribeMs = Self.elapsedMs(since: transcribeClock)
@@ -220,7 +220,9 @@ public final class DictationPipeline {
             startedAt: startedAt,
             finishedAt: finishedAt,
             timings: timings,
-            modeError: modeError
+            modeError: modeError,
+            words: transcription.words,
+            prompt: prompt
         )
     }
 

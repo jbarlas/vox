@@ -29,6 +29,7 @@ struct Vox: AsyncParsableCommand {
             Update.self,
             Stats.self,
             Recordings.self,
+            BenchWords.self,
         ],
         defaultSubcommand: Record.self
     )

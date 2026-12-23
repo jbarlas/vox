@@ -183,6 +183,19 @@ offscreen SwiftUI view is empty, so VoiceOver labels can't be checked there.
   type" (`if`, `elif`, `STREQUAL`), and the latter will otherwise dominate
   the term list purely on frequency.
 
+- **Every transcript word index is a `WordDiff.words(R)` index.** It is
+  the one tokenizer: `TranscriptWords.group` maps whisper.cpp's tokens onto
+  it by alignment, `LLMGlossary.match` returns spans in it, and the words
+  sidecar (`words/<session-id>.json`: per-word times, p and the exact
+  `initial_prompt`, no text) has one entry per word of it, `[-1, -1]` for a
+  word the tokens didn't align to. A sidecar whose `n` or `r_hash` doesn't
+  match R is ignored. It is written, trimmed, cleared and rewritten only
+  inside `SessionHistory`'s lock (`append(_:words:)`, `update(id:words:)`),
+  so a clear can't race a write. `PromptBuilder` builds the prompt for both
+  dictation and `Retranscriber`, so a re-transcription is prompted like the
+  dictation was (corpus terms included). `vox bench-words` (hidden, run by
+  `scripts/measure-token-timestamps.sh`) measures what token timestamps cost.
+
 - **`initial_prompt` is a soft bias, not a hard constraint.** A seeded
   "Lightswitch" can still come back from whisper.cpp as "light switch",
   because the model's prior for two common words beats the prompt's nudge.

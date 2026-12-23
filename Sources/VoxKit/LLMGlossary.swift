@@ -40,11 +40,11 @@ public enum LLMGlossary {
         guard includeSeeded else { return chosen }
 
         let taken = Set(chosen.map { $0.lowercased() })
-        let words = Self.words(transcript)
+        let words = FoldedWords(transcript)
         let seeded = vocabulary.filter { $0.source == .corpus && !taken.contains($0.term.lowercased()) }
         let ranked = seeded.compactMap { entry -> (VocabularyEntry, Int)? in
-            guard let distance = match(entry.term, in: words) else { return nil }
-            return (entry, distance)
+            guard let found = match(FoldedTerm(entry.term), in: words) else { return nil }
+            return (entry, found.distance)
         }
         .sorted { a, b in
             a.1 != b.1 ? a.1 < b.1 : (a.0.score ?? 0) > (b.0.score ?? 0)
@@ -56,38 +56,115 @@ public enum LLMGlossary {
         return chosen
     }
 
-    /// The transcript's words as spoken (letters and digits only), keeping
-    /// their original spelling for the exact-match check.
+    /// Where a term sounds present in a transcript.
+    public struct Match: Sendable, Equatable {
+        /// 0 for the same letters (different case, or split into words);
+        /// more for a near-spelling.
+        public let distance: Int
+        /// The matched words: indices into `WordDiff.words(transcript)`.
+        /// Up to 3 words, joined ("light switch" for "Lightswitch").
+        public let wordRange: Range<Int>
+
+        public init(distance: Int, wordRange: Range<Int>) {
+            self.distance = distance
+            self.wordRange = wordRange
+        }
+    }
+
+    /// A transcript's words with their match keys computed once, so many
+    /// terms can be matched against them without re-folding every word.
+    ///
+    /// Matching runs over *parts*: each `WordDiff` word split on anything
+    /// but letters, digits, `'`, `-` and `.`, so a name next to a slash or a
+    /// dash ("Zefferin/Tom", "Zefferin—today") is still found. A match maps
+    /// back to the enclosing words for `wordRange`.
+    public struct FoldedWords: Sendable {
+        public let words: [WordDiff.Word]
+        /// Each part as spelled (for the already-spelled-right check).
+        let bare: [String]
+        /// Letters and digits, lowercased.
+        let keys: [String]
+        /// The `words` index each part belongs to.
+        let wordIndex: [Int]
+
+        public init(_ words: [WordDiff.Word]) {
+            self.words = words
+            var bare: [String] = []
+            var keys: [String] = []
+            var wordIndex: [Int] = []
+            for (index, word) in words.enumerated() {
+                for part in LLMGlossary.words(word.display) {
+                    let key = LLMGlossary.key(part)
+                    guard !key.isEmpty else { continue }
+                    bare.append(part)
+                    keys.append(key)
+                    wordIndex.append(index)
+                }
+            }
+            self.bare = bare
+            self.keys = keys
+            self.wordIndex = wordIndex
+        }
+
+        public init(_ transcript: String) {
+            self.init(WordDiff.words(transcript))
+        }
+    }
+
+    /// A term with its match keys computed once.
+    public struct FoldedTerm: Sendable {
+        public let term: String
+        let key: String
+        let sound: String
+        let words: [String]
+
+        public init(_ term: String) {
+            self.term = term
+            self.key = LLMGlossary.key(term)
+            self.sound = LLMGlossary.sound(key)
+            self.words = LLMGlossary.words(term)
+        }
+    }
+
+    /// A term's words as typed (letters and digits; inner `'`, `-` and
+    /// `.` kept), for the exact-spelling check.
     static func words(_ text: String) -> [String] {
         text.split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "'" && $0 != "-" && $0 != "." })
             .map { String($0).trimmingCharacters(in: CharacterSet(charactersIn: "'-.")) }
             .filter { !$0.isEmpty }
     }
 
-    /// How closely the transcript sounds like `term`: nil if not at all, 0
-    /// for the same letters (different case or split into words), more for
-    /// a near-spelling. Nil when the term is already there, spelled right.
-    static func match(_ term: String, in words: [String]) -> Int? {
-        let target = sound(key(term))
-        guard key(term).count >= 3 else { return nil }
-        let termWords = Self.words(term)
+    /// How closely, and where, the transcript sounds like `term`: nil if
+    /// not at all, and nil when the term is already there spelled right
+    /// (nothing to fix). The best (closest, then earliest) span wins.
+    public static func match(_ term: String, in transcript: String) -> Match? {
+        match(FoldedTerm(term), in: FoldedWords(transcript))
+    }
+
+    public static func match(_ term: FoldedTerm, in folded: FoldedWords) -> Match? {
+        let target = term.sound
+        guard term.key.count >= 3 else { return nil }
+        let termWords = term.words
+        let words = folded.bare
         // Already spelled right: nothing to fix.
-        if termWords.count <= words.count {
+        if !termWords.isEmpty, termWords.count <= words.count {
             for start in 0...(words.count - termWords.count)
             where Array(words[start..<start + termWords.count]) == termWords {
                 return nil
             }
         }
-        var best: Int?
-        for start in words.indices {
+        let allowed = target.count >= 8 ? 2 : target.count >= 5 ? 1 : 0
+        var best: Match?
+        for start in folded.keys.indices {
             var joined = ""
-            for end in start..<min(start + 3, words.count) {
-                joined = sound(joined + key(words[end]))
+            for end in start..<min(start + 3, folded.keys.count) {
+                joined = sound(joined + folded.keys[end])
                 if joined.count > target.count + 2 { break }
-                let allowed = target.count >= 8 ? 2 : target.count >= 5 ? 1 : 0
                 guard abs(joined.count - target.count) <= allowed else { continue }
                 let distance = levenshtein(joined, target)
-                if distance <= allowed, distance < (best ?? .max) { best = distance }
+                if distance <= allowed, distance < (best?.distance ?? .max) {
+                    best = Match(distance: distance, wordRange: folded.wordIndex[start]..<(folded.wordIndex[end] + 1))
+                }
             }
         }
         return best
