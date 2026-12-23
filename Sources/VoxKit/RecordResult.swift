@@ -53,6 +53,11 @@ public struct RecordResult: Codable, Sendable, Equatable {
     /// succeeded by that point, so a mode failure degrades the output rather
     /// than losing it. `nil` means the mode ran cleanly.
     public var modeError: VoxError?
+    /// Set when the dictation skipped work: `tooShort` (not transcribed,
+    /// nothing delivered), `noSpeech` (nothing delivered), `tooFewWords`
+    /// (the LLM was skipped; `transcript` is the local cleanup). `nil` when
+    /// everything ran.
+    public var skipReason: DictationSkipReason?
     /// Per-word times and confidences for `rawTranscript`'s words, when the
     /// engine reported tokens. Never encoded: `--output json` is unchanged;
     /// it goes to the session's words sidecar instead.
@@ -63,7 +68,7 @@ public struct RecordResult: Codable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case transcript, rawTranscript, mode, modeKind, model, llmModel, language, durationMs, audioDurationMs
-        case stopReason, startedAt, finishedAt, timings, modeError
+        case stopReason, startedAt, finishedAt, timings, modeError, skipReason
     }
 
     public init(
@@ -81,6 +86,7 @@ public struct RecordResult: Codable, Sendable, Equatable {
         finishedAt: Date,
         timings: RecordTimings,
         modeError: VoxError? = nil,
+        skipReason: DictationSkipReason? = nil,
         words: [TimedWord]? = nil,
         prompt: PromptBuilder.Prompt? = nil
     ) {
@@ -98,6 +104,7 @@ public struct RecordResult: Codable, Sendable, Equatable {
         self.finishedAt = finishedAt
         self.timings = timings
         self.modeError = modeError
+        self.skipReason = skipReason
         self.words = words
         self.prompt = prompt
     }

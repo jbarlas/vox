@@ -77,7 +77,7 @@ final class ModeRunnerTests: XCTestCase {
             model: "openai/gpt-4o-mini",
             temperature: 0.9
         )
-        let result = try await runner(client: client).run(transcript: "hello", mode: mode)
+        let result = try await runner(client: client).run(transcript: "hello there", mode: mode)
 
         let request = try XCTUnwrap(client.lastRequest)
         XCTAssertEqual(request.model, "openai/gpt-4o-mini")
@@ -97,7 +97,7 @@ final class ModeRunnerTests: XCTestCase {
         let client = RecordingClient()
 
         let sent = Box()
-        _ = try await runner(client: client).run(transcript: "hello", mode: .instructionPrompt) { sent.models.append($0) }
+        _ = try await runner(client: client).run(transcript: "hello there", mode: .instructionPrompt) { sent.models.append($0) }
         XCTAssertEqual(sent.models, [LLMConfig.default.effective(for: .instructionPrompt).model])
 
         let blank = Box()
@@ -110,7 +110,7 @@ final class ModeRunnerTests: XCTestCase {
 
         let setupFailed = Box()
         let failing = ModeRunner(llmConfig: .default, clientFactory: { _ in throw VoxError.llm("OPENAI_API_KEY is not set") })
-        _ = try? await failing.run(transcript: "hello", mode: .instructionPrompt) { setupFailed.models.append($0) }
+        _ = try? await failing.run(transcript: "hello there", mode: .instructionPrompt) { setupFailed.models.append($0) }
         XCTAssertEqual(setupFailed.models, [], "client setup failed before any request")
     }
 
@@ -118,7 +118,7 @@ final class ModeRunnerTests: XCTestCase {
         let client = RecordingClient()
         client.response = "  \n "
         do {
-            _ = try await runner(client: client).run(transcript: "hello", mode: .instructionPrompt)
+            _ = try await runner(client: client).run(transcript: "hello there", mode: .instructionPrompt)
             XCTFail("a blank reply must not replace the transcript with nothing")
         } catch let error as VoxError {
             XCTAssertEqual(LLMFailureKind.classify(error), .emptyResponse)
@@ -131,7 +131,7 @@ final class ModeRunnerTests: XCTestCase {
         let client = RecordingClient()
         client.error = VoxError.llm("connection refused")
         do {
-            _ = try await runner(client: client).run(transcript: "hello", mode: .instructionPrompt)
+            _ = try await runner(client: client).run(transcript: "hello there", mode: .instructionPrompt)
             XCTFail("expected an error")
         } catch {
             XCTAssertEqual((error as? VoxError)?.code, .llm)

@@ -414,8 +414,14 @@ public struct RecordingConfig: Codable, Sendable, Equatable {
     /// Bluetooth default input that is also the output, so playback does not
     /// drop out (see `InputDeviceSelection`). `nil` means on.
     public var preferBuiltInMic: Bool?
+    /// A microphone recording shorter than this is discarded without being
+    /// transcribed (a misclick): nothing is pasted and the HUD says "Too
+    /// short". `nil` means `DictationGate.defaultMinimumDurationSeconds`;
+    /// 0 turns it off.
+    public var minDurationSeconds: Double?
 
     public var preferBuiltInMicOverBluetooth: Bool { preferBuiltInMic ?? true }
+    public var minimumDurationSeconds: Double { minDurationSeconds ?? DictationGate.defaultMinimumDurationSeconds }
 
     public init(
         maxDurationSeconds: Double = 120,
@@ -443,6 +449,7 @@ public struct RecordingConfig: Codable, Sendable, Equatable {
         case silenceThresholdDB = "silenceThresholdDb"
         case inputDeviceUID = "inputDeviceUid"
         case preferBuiltInMic
+        case minDurationSeconds
     }
 
     public func validate() throws {
@@ -454,6 +461,9 @@ public struct RecordingConfig: Codable, Sendable, Equatable {
         }
         guard silenceThresholdDB < 0 else {
             throw VoxError.config("recording.silence_threshold_db must be negative (dBFS)")
+        }
+        if let minDurationSeconds, minDurationSeconds < 0 || minDurationSeconds >= maxDurationSeconds {
+            throw VoxError.config("recording.min_duration_seconds must be 0 or more and less than recording.max_duration_seconds")
         }
     }
 }
@@ -544,6 +554,14 @@ public struct LLMConfig: Codable, Sendable, Equatable {
     /// (`reasoning_effort: "none"`), which cleanup doesn't need and which can
     /// cost several seconds. `nil` means off.
     public var disableThinking: Bool?
+    /// An LLM mode sends a transcript with fewer words than this to no LLM:
+    /// the local cleanup is delivered instead (one word needs no rewrite,
+    /// and a slow model turns a stray "Okay." into seconds of waiting).
+    /// `nil` means `DictationGate.defaultMinimumLLMWords`; 0 or 1 sends any
+    /// transcript with a word in it.
+    public var minTranscriptWords: Int?
+
+    public var minimumTranscriptWords: Int { minTranscriptWords ?? DictationGate.defaultMinimumLLMWords }
 
     public init(
         baseURL: String = "http://127.0.0.1:4000/v1",
@@ -594,6 +612,7 @@ public struct LLMConfig: Codable, Sendable, Equatable {
         case warmOnHotkey
         case outputTokenFactor
         case disableThinking
+        case minTranscriptWords
     }
 
     /// The endpoint settings a single mode actually runs with, after its own

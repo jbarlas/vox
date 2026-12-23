@@ -176,6 +176,26 @@ public final class DictationPipeline {
             }
             audio = output.audio
             stopReason = output.stopReason
+            // A misclick: short and never above the silence threshold. Discard
+            // it without transcribing (nothing delivered, not kept as a
+            // recording or a session). A short clip with speech energy (a
+            // brisk "no") is still transcribed.
+            if DictationGate.isAccidental(
+                audioDurationMs: audio.durationMilliseconds,
+                peakLevelDB: DictationGate.peakLevelDB(of: audio.samples),
+                minimumSeconds: config.recording.minimumDurationSeconds,
+                silenceThresholdDB: config.recording.silenceThresholdDB
+            ) {
+                let finishedAt = Date()
+                timings.totalMs = Self.elapsedMs(since: startedAt, until: finishedAt)
+                onStage?(.finished)
+                return RecordResult(
+                    transcript: "", rawTranscript: "", mode: mode.name, modeKind: mode.kind, model: model.id,
+                    language: nil, durationMs: timings.totalMs, audioDurationMs: audio.durationMilliseconds,
+                    stopReason: stopReason, startedAt: startedAt, finishedAt: finishedAt, timings: timings,
+                    skipReason: .tooShort
+                )
+            }
             setCapturedAudio(audio)
         }
 
@@ -244,6 +264,7 @@ public final class DictationPipeline {
             finishedAt: finishedAt,
             timings: timings,
             modeError: modeError,
+            skipReason: modeResult.skipReason,
             words: transcription.words,
             prompt: prompt
         )

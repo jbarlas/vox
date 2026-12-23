@@ -95,6 +95,8 @@ public struct Delivery: Equatable, Sendable {
     public var usedLLM: Bool
     public var modeError: VoxError?
     public var modeElapsed: TimeInterval
+    /// Why the dictation skipped work; `tooShort` shows "Too short".
+    public var skipReason: DictationSkipReason?
 
     public init(
         destination: OutputConfig.Destination,
@@ -102,7 +104,8 @@ public struct Delivery: Equatable, Sendable {
         mode: String,
         usedLLM: Bool,
         modeError: VoxError? = nil,
-        modeElapsed: TimeInterval = 0
+        modeElapsed: TimeInterval = 0,
+        skipReason: DictationSkipReason? = nil
     ) {
         self.destination = destination
         self.transcriptIsEmpty = transcriptIsEmpty
@@ -110,6 +113,7 @@ public struct Delivery: Equatable, Sendable {
         self.usedLLM = usedLLM
         self.modeError = modeError
         self.modeElapsed = modeElapsed
+        self.skipReason = skipReason
     }
 }
 
@@ -195,6 +199,9 @@ public struct HUDStateMachine: Sendable {
             var failure = llmFailure(for: modeError, elapsed: delivery.modeElapsed)
             failure.fallbackNote = fallbackNote(for: delivery.destination)
             return .failed(failure)
+        }
+        if delivery.skipReason == .tooShort {
+            return .succeeded(HUDOutcome(style: .notice, title: "Too short"))
         }
         if delivery.transcriptIsEmpty {
             return .succeeded(HUDOutcome(style: .notice, title: "No speech detected"))
