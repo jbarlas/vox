@@ -345,10 +345,37 @@ public final class RecordingStore: @unchecked Sendable {
         return (try? FileLock.withLock(at: paths.recordingsLockFile, body)) ?? body()
     }
 
-    /// Every recording and partial write. Returns how many recordings went.
-    /// A save already in flight is dropped when it commits (see `commit`).
+    /// Every recording and partial write, and flagged issue audio
+    /// (`PrivateDataEraser`, after the recordings lock is released). Returns
+    /// how many recordings went. A save already in flight is dropped when it
+    /// commits (see `commit`).
     @discardableResult
     public func deleteAll() -> Int {
+        // Marked before anything is deleted: a crash before the eraser
+        // finishes leaves the marker, and the next sweep finishes the erase.
+        let eraser = PrivateDataEraser(paths: paths)
+        var marker: PrivateDataEraser.Marker?
+        do {
+            marker = try eraser.markPending(.recordingsDeleted)
+        } catch {
+            FileHandle.standardError.write(Data("vox: couldn't record the pending erase (\(error)); if Vox quits before it finishes, issue audio may stay.\n".utf8))
+        }
+        let count = deleteAllFiles()
+        lastEraseError = PrivateDataEraser.reporting {
+            try eraser.erase(.recordingsDeleted, markers: marker.map { [$0] } ?? [])
+        }
+        return count
+    }
+
+    /// Set when this instance's last erase of issue audio (`deleteAll()`, or
+    /// a recordings-off sweep) couldn't finish. It is retried at the next
+    /// sweep; the CLI and the app can say so.
+    public private(set) var lastEraseError: Error?
+
+    /// `deleteAll()` without the eraser: `SessionHistory.clear()` runs the
+    /// wider `.historyCleared` erase itself once its own lock is released.
+    @discardableResult
+    func deleteAllFiles() -> Int {
         let body = { () -> Int in
             self.bumpGeneration()
             let count = self.recordings().count
@@ -404,6 +431,12 @@ public final class RecordingStore: @unchecked Sendable {
     }
 
     private func sweep(retention: RecordingRetention?, now: Date, sessions: () -> [UUID: Date]?) -> SweepResult {
+        // Every launch, every `vox record` and the app's daily timer sweep:
+        // retry any erase a crash interrupted or that failed, once its
+        // backoff has passed (holding no lock yet).
+        if !PrivateDataEraser(paths: paths).pendingMarkers().isEmpty {
+            lastEraseError = PrivateDataEraser.reporting { try PrivateDataEraser(paths: paths).resumePending(now: now) }
+        }
         restrictExisting()
         var result = SweepResult()
         guard let retention, retention.isKnown else {
@@ -419,6 +452,16 @@ public final class RecordingStore: @unchecked Sendable {
                 result.partials = self.sweepPartials(now: now, all: true)
             }
             if (try? FileLock.withLock(at: paths.recordingsLockFile, body)) == nil { body() }
+            // Flagged issue audio goes too, but only when this sweep found
+            // something to delete (recordings, partials or issue audio): with
+            // recordings already off, every `vox record` sweeps, and bumping
+            // on a no-op would drop in-flight audio copies (review R2-B1).
+            // `.recordingsDeleted` bumps only the audio generation, so it
+            // never drops a history-derived write.
+            let eraser = PrivateDataEraser(paths: paths)
+            if result.total > 0 || eraser.hasData(for: .recordingsDeleted) {
+                lastEraseError = PrivateDataEraser.reporting { try eraser.erase(.recordingsDeleted) }
+            }
             return result
         }
         // The files are listed before history is read: a recording is only

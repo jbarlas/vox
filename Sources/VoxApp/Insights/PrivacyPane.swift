@@ -37,6 +37,9 @@ struct PrivacyPane: View {
             title: "Privacy & data",
             subtitle: "Everything here is stored only on this Mac. Stats keep no text; session history keeps what you dictated."
         ) {
+            if !model.eraseFailures.isEmpty {
+                eraseFailureNotice
+            }
             yourData
             categories
             sessionHistory
@@ -213,6 +216,46 @@ struct PrivacyPane: View {
                     .disabled(state.history.isEmpty)
             }
         }
+    }
+
+    /// An erase of data derived from history or recordings that kept
+    /// failing (a file Vox can't remove, a permission changed by hand).
+    /// Vox stopped retrying so it doesn't keep deleting; new data is saved
+    /// as usual meanwhile.
+    private var eraseFailureNotice: some View {
+        SettingsCard("Some deleted data is still on this Mac") {
+            Label(
+                "Vox couldn't finish deleting data it derived from your \(eraseFailureSubject) and stopped retrying. Left: \(eraseFailureItems). Check those files' permissions, then try again.",
+                systemImage: "exclamationmark.triangle"
+            )
+            .font(.callout)
+            .foregroundStyle(VoxTheme.warningText)
+            .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Button("Show in Finder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([state.sessionsFileURL.deletingLastPathComponent()])
+                }
+                .voxLink()
+                .font(.caption)
+                Spacer()
+                Button("Try again") { model.retryErase() }
+                    .voxButton(size: .small)
+            }
+        }
+    }
+
+    private var eraseFailureSubject: String {
+        let triggers = Set(model.eraseFailures.map(\.trigger))
+        switch (triggers.contains(.historyCleared), triggers.contains(.recordingsDeleted)) {
+        case (true, true): return "session history and recordings"
+        case (false, true): return "recordings"
+        default: return "session history"
+        }
+    }
+
+    private var eraseFailureItems: String {
+        let items = model.eraseFailures.flatMap(\.remaining)
+        return items.isEmpty ? "the erase marker (Vox couldn't record that the deletion finished)" : items.joined(separator: ", ")
     }
 
     /// A `sessions.json` that couldn't be read was set aside and a new

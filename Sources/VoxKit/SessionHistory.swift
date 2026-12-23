@@ -179,16 +179,44 @@ public final class SessionHistory {
     }
 
     /// Clears the history and deletes every kept recording with it, and any
-    /// corrupt history set aside earlier (it holds transcripts too).
+    /// corrupt history set aside earlier (it holds transcripts too). Then
+    /// `PrivateDataEraser` deletes what was derived from it (suggestions,
+    /// corrections, words, issues), after the history lock is released:
+    /// store locks never nest. A pending marker, written before anything is
+    /// deleted, makes the erase crash-safe: if the process dies before the
+    /// eraser finishes, the next store write or recordings sweep finishes it.
+    /// Throws `EraseIncompleteError` (history already cleared) when the erase
+    /// couldn't finish; what's left is retried with backoff at recordings
+    /// sweeps, then shown in Privacy & data. If clearing the history itself
+    /// fails, the marker is discarded and nothing derived is erased.
     public func clear() throws {
         lock.lock()
         defer { lock.unlock() }
-        try FileLock.withLock(at: paths.sessionsLockFile) {
-            try writeLocked([])
+        let eraser = PrivateDataEraser(paths: paths)
+        var marker: PrivateDataEraser.Marker?
+        // Through `StoreLock`, so the no-nesting assertion would catch the
+        // eraser (or anything else taking a store lock) moving inside.
+        try StoreLock.withLock(at: paths.sessionsLockFile) {
+            do {
+                marker = try eraser.markPending(.historyCleared)
+            } catch {
+                FileHandle.standardError.write(Data("vox: couldn't record the pending erase (\(error)); if Vox quits before it finishes, derived data may stay.\n".utf8))
+            }
+            do {
+                try writeLocked([])
+            } catch {
+                // History is intact: its derived data must not be erased
+                // later. Removed directly, without `erase.lock`: no lock
+                // nests inside `sessions.lock` (markPending takes none either).
+                if let marker { try? FileManager.default.removeItem(at: marker.url) }
+                throw error
+            }
             for backup in corruptBackups() { try? FileManager.default.removeItem(at: backup) }
-            recordings.deleteAll()
+            // `.historyCleared` below covers issue audio as well.
+            recordings.deleteAllFiles()
             words.deleteAll()
         }
+        try eraser.erase(.historyCleared, markers: marker.map { [$0] } ?? [])
     }
 
     /// Deletes every set-aside history file (Privacy & data's Delete, and

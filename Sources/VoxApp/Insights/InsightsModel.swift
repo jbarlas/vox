@@ -83,6 +83,9 @@ final class InsightsModel: ObservableObject {
     /// were set aside when a new history was started. They still hold
     /// transcripts, so Privacy & data lists them with a Delete button.
     @Published private(set) var historyBackups: [URL] = []
+    /// Erases of private data that stopped retrying (`PrivateDataEraser`):
+    /// Privacy & data says what's left and offers Try again.
+    @Published private(set) var eraseFailures: [PrivateDataEraser.PersistentFailure] = []
     /// Backups the History notice was dismissed for (by file name), so it
     /// shows once per set-aside file.
     @Published private var dismissedBackupNotices: Set<String> =
@@ -306,6 +309,15 @@ final class InsightsModel: ObservableObject {
         recordingsDidChange()
     }
 
+    /// Privacy & data's Try again: restarts given-up erases now.
+    func retryErase() {
+        let paths = paths
+        Task.detached(priority: .userInitiated) {
+            _ = try? PrivateDataEraser(paths: paths).retryAbandoned()
+            await MainActor.run { self.recordingsDidChange() }
+        }
+    }
+
     /// Re-reads which sessions have a recording and the installed models.
     func recordingsDidChange() {
         let store = recordingStore
@@ -314,8 +326,10 @@ final class InsightsModel: ObservableObject {
             let recordings = store.recordings()
             let models = Retranscriber.installedModels(paths: paths)
             let backups = SessionHistory(paths: paths, limit: nil).corruptBackups()
+            let eraseFailures = PrivateDataEraser(paths: paths).persistentFailures()
             await MainActor.run {
                 self.historyBackups = backups
+                self.eraseFailures = eraseFailures
                 self.recordedSessions = Set(recordings.map(\.id))
                 self.recordingUsage = RecordingStore.Usage(
                     count: recordings.count, bytes: recordings.reduce(0) { $0 + $1.bytes }
