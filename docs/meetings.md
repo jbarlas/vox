@@ -140,9 +140,12 @@ vox meeting models remove
   needs macOS 15, and offers neither the download nor a speaker count (the
   same `MeetingDiarizers.unsupportedHere` check the backend makes).
   Otherwise, while they're missing, a card explains it,
-  shows the size, and offers Download, which asks first and gives the source,
-  size and license. About Vox credits whisper.cpp, FluidAudio and the
-  CC-BY-4.0 weights.
+  shows the size, and offers Download, which asks first in a sheet: what it's
+  for, the size, and the models' CC BY 4.0 credits (title, creator, source
+  and license links, and that the files are modified). Details holds the
+  pinned revision, the SHA-256 check, the models folder and the same links
+  as buttons, so the keyboard reaches them. About Vox credits whisper.cpp,
+  FluidAudio and the CC-BY-4.0 weights.
 
 Offscreen checks (scratch `VOX_HOME` only):
 - `VoxApp --render-insights-snapshots DIR --meetings` renders the pane from

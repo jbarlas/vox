@@ -18,6 +18,11 @@ public struct DiarizationModels: Sendable {
     /// The Hugging Face commit every file below was hashed at.
     public static let revision = "7eab74f3463c736418d0eb10296261ae581146c9"
     public static let license = "CC-BY-4.0"
+    /// Where the credits link: the converted models, the upstream model
+    /// card, and the license.
+    public static let repositoryURL = URL(string: "https://huggingface.co/\(repository)")!
+    public static let upstreamURL = URL(string: "https://huggingface.co/pyannote/speaker-diarization-community-1")!
+    public static let licenseURL = URL(string: "https://creativecommons.org/licenses/by/4.0/")!
     public static let attribution = """
         Speaker detection uses pyannote's speaker-diarization-community-1 (with WeSpeaker \
         embeddings and BUT Speech@FIT PLDA parameters), converted to Core ML by Fluid \

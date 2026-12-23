@@ -46,6 +46,7 @@ final class TextColorLintTests: XCTestCase {
         "PillView.swift: glyph on the indigo fill",
         "PillView.swift: the idle hairline's resting opacity, no text",
         "PopoverView.swift: glyph on the indigo fill",
+        "SpeakerDetectionDownloadSheet.swift: link runs draw in the tint, set to the tested link colour",
         "RecentSessionsCard.swift: AttributedString's attribute, set to the tested colour",
         "RecentSessionsCard.swift: dashed border, not text",
         "RecentSessionsCard.swift: focus ring shown or hidden, not text",
