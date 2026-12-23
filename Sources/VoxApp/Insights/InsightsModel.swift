@@ -116,7 +116,7 @@ final class InsightsModel: ObservableObject {
     private let recordingStore: RecordingStore
     /// Re-transcribes a kept recording: (audio, model, config) → text, off
     /// the main actor. Replaceable so offscreen renders never load a model.
-    var retranscriber: @Sendable (URL, String, VoxConfig, WhisperEngine.CancelToken) async throws -> String
+    var retranscriber: @Sendable (URL, String, VoxConfig, WhisperEngine.CancelToken) async throws -> Retranscriber.Output
     /// The running re-transcription's own token: cancelling it stops that
     /// run only, even before it has reached whisper.cpp.
     private var retranscribeToken: WhisperEngine.CancelToken?
@@ -168,7 +168,9 @@ final class InsightsModel: ObservableObject {
         // the dictation model.
         let retranscriber = Retranscriber(paths: paths, engine: WhisperEngine())
         self.retranscriber = { url, model, config, token in
-            try await retranscriber.transcribe(audioAt: url, model: model, config: config, unloadAfter: true, cancel: token)
+            try await retranscriber.transcribe(
+                audioAt: url, model: model, config: config, prompt: .dictation, unloadAfter: true, cancel: token
+            )
         }
         let config = loadConfig()
         self.keepRecordingsSetting = config.output.keepRecordings
@@ -226,8 +228,11 @@ final class InsightsModel: ObservableObject {
     /// read deletes nothing: never the app's cached (or default) config.
     func sweepRecordings() async {
         let store = recordingStore
+        let paths = paths
         let swept = await Task.detached(priority: .utility) {
-            store.sweepPerConfig().map { $0.config.output.keepRecordings }
+            // Words sidecars an older binary's history trim left behind.
+            SessionHistory(paths: paths, limit: nil).sweepOrphanWords()
+            return store.sweepPerConfig().map { $0.config.output.keepRecordings }
         }.value
         if let setting = swept { keepRecordingsSetting = setting }
         recordingsDidChange()
@@ -789,11 +794,13 @@ final class InsightsModel: ObservableObject {
             do {
                 // Off the main actor: whisper runs on the engine's queue and
                 // nothing here waits on it from main.
-                let text = try await Task.detached(priority: .userInitiated) {
+                let output = try await Task.detached(priority: .userInitiated) {
                     try await run(url, model, config, token)
                 }.value
                 guard self.retranscriptions[id]?.model == model else { return }
-                self.retranscriptions[id] = Retranscription(model: model, state: .done(text))
+                self.retranscriptions[id] = Retranscription(
+                    model: model, state: .done(output.text), sidecar: output.sidecar
+                )
             } catch {
                 guard self.retranscriptions[id]?.model == model else { return }
                 let voxError = error as? VoxError
@@ -821,7 +828,9 @@ final class InsightsModel: ObservableObject {
             // What was pasted at the time (`transcript`), the model that
             // transcribed it, the stats row and any analysis stay as they
             // were: only whisper's text is replaced, and the entry says so.
-            let updated = try? SessionHistory(paths: paths, limit: nil).update(id: id) { entry in
+            // The words sidecar is rewritten for the new text in the same
+            // locked update.
+            let updated = try? SessionHistory(paths: paths, limit: nil).update(id: id, words: result.sidecar) { entry in
                 entry.rawTranscript = text
                 entry.retranscribedWith = result.model
                 entry.retranscribedAt = Date()
@@ -870,6 +879,8 @@ struct Retranscription: Equatable {
 
     var model: String
     var state: State
+    /// The new text's words sidecar, filed if the user replaces the original.
+    var sidecar: WordsSidecar? = nil
 }
 
 private final class PlayerDelegate: NSObject, AVAudioPlayerDelegate {

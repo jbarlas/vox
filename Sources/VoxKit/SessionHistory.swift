@@ -131,6 +131,9 @@ public final class SessionHistory {
     public let limit: Int?
     private let lock = NSLock()
     private let recordings: RecordingStore
+    /// Each entry's words sidecar: written, trimmed, cleared and rewritten
+    /// only inside this class's lock (see `WordsStore`).
+    private let words: WordsStore
     /// Set when this instance's last `append` found `sessions.json`
     /// unreadable, moved it here and started a new history (the CLI says so
     /// once, on stderr).
@@ -140,6 +143,7 @@ public final class SessionHistory {
         self.paths = paths
         self.limit = limit.map { max(1, $0) }
         self.recordings = RecordingStore(paths: paths)
+        self.words = WordsStore(paths: paths)
     }
 
     public func entries() throws -> [SessionEntry] {
@@ -148,8 +152,11 @@ public final class SessionHistory {
         return try loadLocked()
     }
 
-    /// Newest first, trimmed to `limit`.
-    public func append(_ entry: SessionEntry) throws {
+    /// Newest first, trimmed to `limit`. `words`, when given, is filed
+    /// under the entry in the same critical section, so a concurrent clear
+    /// or trim can't leave a sidecar behind for an erased entry. A failed
+    /// sidecar write never fails the append.
+    public func append(_ entry: SessionEntry, words sidecar: WordsSidecar? = nil) throws {
         lock.lock()
         defer { lock.unlock() }
         // Cross-process too: a hotkey dictation in the app and a `vox record`
@@ -165,7 +172,9 @@ public final class SessionHistory {
                 entries = Array(entries.prefix(limit))
             }
             try writeLocked(entries)
+            if let sidecar { try? words.write(sidecar, id: entry.id) }
             recordings.delete(dropped)
+            words.delete(dropped)
         }
     }
 
@@ -178,6 +187,7 @@ public final class SessionHistory {
             try writeLocked([])
             for backup in corruptBackups() { try? FileManager.default.removeItem(at: backup) }
             recordings.deleteAll()
+            words.deleteAll()
         }
     }
 
@@ -209,18 +219,43 @@ public final class SessionHistory {
 
     /// Rewrites one entry in place (re-transcription the user chose to keep).
     /// Returns false when no entry has that id.
+    ///
+    /// When `rawTranscript` changes, the entry's words sidecar is replaced
+    /// in the same critical section: by `words` if it describes the new
+    /// text, otherwise deleted (a stale one would be ignored anyway).
     @discardableResult
-    public func update(id: UUID, _ mutate: (inout SessionEntry) -> Void) throws -> Bool {
+    public func update(id: UUID, words sidecar: WordsSidecar? = nil, _ mutate: (inout SessionEntry) -> Void) throws -> Bool {
         lock.lock()
         defer { lock.unlock() }
         return try FileLock.withLock(at: paths.sessionsLockFile) {
             var entries = try loadLocked()
             guard let index = entries.firstIndex(where: { $0.id == id }) else { return false }
+            let previousRaw = entries[index].rawTranscript
             mutate(&entries[index])
             entries[index].id = id
             try writeLocked(entries)
+            let raw = entries[index].rawTranscript
+            if raw != previousRaw {
+                if let sidecar, let raw, sidecar.matches(raw: raw) {
+                    try? words.write(sidecar, id: id)
+                } else {
+                    words.delete([id])
+                }
+            }
             return true
         }
+    }
+
+    /// Deletes words sidecars with no entry in history (left by an older
+    /// binary that trimmed history), judged like the recordings sweep
+    /// (`orphanReferenceIfSafe`) and under the history lock, so an entry
+    /// being appended can't lose its sidecar. Returns how many went.
+    @discardableResult
+    public func sweepOrphanWords() -> Int {
+        let body = { () -> Int in
+            self.words.sweepOrphans(sessions: self.orphanReferenceIfSafe().map { Set($0.keys) })
+        }
+        return (try? FileLock.withLock(at: paths.sessionsLockFile, body)) ?? 0
     }
 
     /// The ids in the current `sessions.json`, or `nil` when it exists but

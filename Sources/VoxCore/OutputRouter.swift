@@ -40,6 +40,8 @@ public struct OutputRouter {
     ///   - source: where the dictation was started from.
     ///   - audio: the captured audio, kept under the history entry's id when
     ///     `recordings` is set and the entry went into history.
+    /// - Returns: whether the dictation went into history (and under which
+    ///   id), and what a `stdout`/`json` destination prints.
     @discardableResult
     public func deliver(
         result: RecordResult,
@@ -49,17 +51,24 @@ public struct OutputRouter {
         app: AppRef? = nil,
         source: InsightsSource? = nil,
         audio: PCMAudio? = nil
-    ) throws -> String? {
+    ) throws -> DeliveryReceipt {
         let entry = SessionEntry(result: result)
+        var persisted = false
         if let history, insights?.keepsSessionHistory(app: app) ?? true {
             // Best-effort: losing the session log must never fail a dictation.
-            // The recording is filed under the entry, so only an entry that
-            // was actually written gets one: an app excluded from history
-            // never keeps audio.
-            if (try? history.append(entry)) != nil, let recordings, let audio {
+            // The recording and the words sidecar are filed under the entry,
+            // so only an entry that was actually written gets them: an app
+            // excluded from history keeps neither. The sidecar is written
+            // inside the append's lock (no text in it, ~8 bytes a word).
+            let words = result.words != nil || result.prompt != nil
+                ? WordsSidecar(raw: result.rawTranscript, words: result.words ?? [], prompt: result.prompt)
+                : nil
+            persisted = (try? history.append(entry, words: words)) != nil
+            if persisted, let recordings, let audio {
                 recordings.keep(audio, id: entry.id, bundleID: app?.bundleID)
             }
         }
+        let receipt = { (output: String?) in DeliveryReceipt(entryID: entry.id, persisted: persisted, output: output) }
         // Same id as the history entry, which is how the analysis pass finds
         // the transcript later. Best-effort, like history.
         insights?.record(result: result, id: entry.id, app: app, source: source)
@@ -67,7 +76,7 @@ public struct OutputRouter {
         switch destination {
         case .clipboard:
             try copyToClipboard(result.transcript)
-            return nil
+            return receipt(nil)
         case .autoPaste:
             // Only read the old contents when they'll be put back: taking a
             // snapshot makes the owning app render every lazy representation.
@@ -79,7 +88,7 @@ public struct OutputRouter {
             // On failure the transcript stays on the clipboard, which is the
             // useful fallback, so nothing is restored.
             try OutputRouter.paste()
-            guard let previous else { return nil }
+            guard let previous else { return receipt(nil) }
             let pastedInto = target?.processIdentifier
             let restore = {
                 let decision = ClipboardRestorePolicy.decideAtRestore(
@@ -99,13 +108,13 @@ public struct OutputRouter {
                 Thread.sleep(forTimeInterval: delay)
                 restore()
             }
-            return nil
+            return receipt(nil)
         case .stdout:
-            return result.transcript
+            return receipt(result.transcript)
         case .json:
-            return try VoxJSON.string(RecordEnvelope(result: result), pretty: pretty)
+            return receipt(try VoxJSON.string(RecordEnvelope(result: result), pretty: pretty))
         case .none:
-            return nil
+            return receipt(nil)
         }
     }
 

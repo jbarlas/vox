@@ -140,6 +140,41 @@ public final class Retranscriber: @unchecked Sendable {
         return (model, url)
     }
 
+    /// The prompt a re-transcription runs with.
+    public enum PromptChoice: Sendable, Equatable {
+        /// What a dictation with the given config uses (`PromptBuilder`), so
+        /// the same model reproduces the dictation.
+        case dictation
+        /// No `initial_prompt` at all.
+        case none
+        /// Exactly this prompt (a session's stored prompt, or a variant of it).
+        case exact(String)
+    }
+
+    public struct Output: Sendable, Equatable {
+        public var text: String
+        /// Times are on the whole recording's timeline, even for a clip.
+        public var words: [TimedWord]?
+        public var prompt: PromptBuilder.Prompt
+
+        /// The words sidecar for this text, for "Replace original".
+        public var sidecar: WordsSidecar {
+            WordsSidecar(raw: text, words: words ?? [], prompt: prompt)
+        }
+    }
+
+    /// Raw text only, with the dictation prompt: Recent sessions' compare
+    /// view and `vox recordings eval`.
+    public func transcribe(
+        audioAt url: URL, model id: String, config: VoxConfig,
+        unloadAfter: Bool = false, cancel token: WhisperEngine.CancelToken = WhisperEngine.CancelToken()
+    ) async throws -> String {
+        try await transcribe(audioAt: url, model: id, config: config, prompt: .dictation, unloadAfter: unloadAfter, cancel: token).text
+    }
+
+    /// - Parameter prompt: `.dictation` builds the prompt from `config` and
+    ///   the cached corpus exactly as `DictationPipeline` does.
+    /// - Parameter clip: only this part of the recording, in milliseconds.
     /// - Parameter unloadAfter: release the model when done (the app's
     ///   re-transcriptions: the picked model must not stay resident next to
     ///   the dictation model). Queued behind the run on the engine's own
@@ -148,18 +183,28 @@ public final class Retranscriber: @unchecked Sendable {
     ///   the run starts, so a cancel is never lost: checked before decoding
     ///   the file, before whisper.cpp starts, and at each of its steps.
     public func transcribe(
-        audioAt url: URL, model id: String, config: VoxConfig,
+        audioAt url: URL, model id: String, config: VoxConfig, prompt choice: PromptChoice, clip: Range<Int>? = nil,
         unloadAfter: Bool = false, cancel token: WhisperEngine.CancelToken = WhisperEngine.CancelToken()
-    ) async throws -> String {
+    ) async throws -> Output {
         defer { if unloadAfter { (engine as? WhisperEngine)?.unloadModelWhenIdle() } }
         if token.isCancelled { throw VoxError(code: .cancelled, message: "Transcription was stopped") }
         let (_, modelPath) = try Self.installedModel(id, paths: paths)
-        let audio = try AudioNormalizer.pcm(fromFileAt: url)
+        var audio = try AudioNormalizer.pcm(fromFileAt: url)
+        if let clip {
+            let range = AudioClip.sampleRange(milliseconds: clip, sampleRate: PCMAudio.sampleRate, sampleCount: audio.samples.count)
+            audio = PCMAudio(samples: Array(audio.samples[range]))
+        }
+        let prompt: PromptBuilder.Prompt
+        switch choice {
+        case .dictation: prompt = PromptBuilder.dictationPrompt(config: config, paths: paths)
+        case .none: prompt = .none
+        case .exact(let text): prompt = PromptBuilder.Prompt(text: text, includedTerms: [], offeredTerms: 0)
+        }
         let request = TranscriptionRequest(
             audio: audio,
             modelPath: modelPath,
             language: config.language,
-            initialPrompt: VocabInjector.initialPrompt(vocabulary: config.vocabulary)
+            initialPrompt: prompt.text
         )
         let result: TranscriptionResult
         if let whisper = engine as? WhisperEngine {
@@ -168,6 +213,8 @@ public final class Retranscriber: @unchecked Sendable {
             if token.isCancelled { throw VoxError(code: .cancelled, message: "Transcription was stopped") }
             result = try await engine.transcribe(request)
         }
-        return result.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let offset = clip.map { max(0, $0.lowerBound) } ?? 0
+        return Output(text: text, words: result.words.map { AudioClip.shift($0, byMs: offset) }, prompt: prompt)
     }
 }

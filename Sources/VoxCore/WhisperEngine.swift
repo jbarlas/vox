@@ -53,9 +53,14 @@ public final class WhisperEngine: TranscriptionEngine {
     private let cache = ContextCache()
     private let queue = DispatchQueue(label: "ai.vox.whisper", qos: .userInitiated)
     private let useGPU: Bool
+    private let tokenTimestamps: Bool
 
-    public init(useGPU: Bool = true) {
+    /// - Parameter tokenTimestamps: per-token times and probabilities,
+    ///   grouped into `TranscriptionResult.words`. Off only to measure what
+    ///   it costs (`vox bench-words`).
+    public init(useGPU: Bool = true, tokenTimestamps: Bool = true) {
         self.useGPU = useGPU
+        self.tokenTimestamps = tokenTimestamps
     }
 
     deinit {
@@ -141,6 +146,11 @@ public final class WhisperEngine: TranscriptionEngine {
         params.print_timestamps = false
         params.print_special = false
         params.suppress_blank = true
+        // Per-token times and probabilities, grouped into words below (the
+        // words sidecar: click-to-seek and vocabulary scoring). Computed
+        // from the timestamp-token probabilities whisper.cpp already has,
+        // not by an extra decode (`vox bench-words` measures the cost).
+        params.token_timestamps = tokenTimestamps
         if let token {
             // `token` outlives the call: this function holds it.
             params.abort_callback = { data in
@@ -179,8 +189,27 @@ public final class WhisperEngine: TranscriptionEngine {
         requestedLanguage: String?
     ) -> TranscriptionResult {
         var segments: [TranscriptSegment] = []
+        var tokens: [WhisperToken] = []
         let count = whisper_full_n_segments(context)
         for index in 0..<count {
+            if tokenTimestamps {
+                for tokenIndex in 0..<whisper_full_n_tokens(context, index) {
+                    let data = whisper_full_get_token_data(context, index, tokenIndex)
+                    // Raw bytes, not `String(cString:)`: a BPE token can end
+                    // mid-character, and repairing it here would corrupt the
+                    // word it belongs to.
+                    var bytes: [UInt8] = []
+                    if let text = whisper_full_get_token_text(context, index, tokenIndex) {
+                        bytes = Array(UnsafeBufferPointer(start: UnsafeRawPointer(text).assumingMemoryBound(to: UInt8.self), count: strlen(text)))
+                    }
+                    tokens.append(WhisperToken(
+                        bytes: bytes, id: data.id, p: data.p,
+                        // whisper.cpp timestamps are in centiseconds.
+                        t0Ms: Int(data.t0) * 10, t1Ms: Int(data.t1) * 10,
+                        startsSegment: tokenIndex == 0
+                    ))
+                }
+            }
             guard let raw = whisper_full_get_segment_text(context, index) else { continue }
             let text = String(cString: raw).trimmingCharacters(in: .whitespaces)
             guard !text.isEmpty else { continue }
@@ -198,10 +227,14 @@ public final class WhisperEngine: TranscriptionEngine {
             language = languageID >= 0 ? whisper_lang_str(languageID).map { String(cString: $0) } : nil
         }
 
+        let text = segments.map(\.text).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
         return TranscriptionResult(
-            text: segments.map(\.text).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines),
+            text: text,
             segments: segments,
-            language: language
+            language: language,
+            words: tokenTimestamps
+                ? TranscriptWords.group(tokens: tokens, raw: text, eot: whisper_token_eot(context))
+                : nil
         )
     }
 }

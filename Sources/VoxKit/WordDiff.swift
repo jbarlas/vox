@@ -47,26 +47,115 @@ public enum WordDiff {
         }
     }
 
-    struct Token {
-        let display: String
-        let key: String
+    /// One word of a transcript, as `words(_:)` splits it.
+    public struct Word: Sendable, Equatable {
+        /// As written, punctuation included ("Zephyrine's,").
+        public let display: String
+        /// What words compare by: lowercased letters and digits, plus
+        /// apostrophes inside the word ("zephyrine's").
+        public let key: String
+        /// Where `display` sits in the transcript, in UTF-16 code units
+        /// (`NSString`/`NSRange` offsets), so a caller can highlight it.
+        public let utf16Range: Range<Int>
+
+        public init(display: String, key: String, utf16Range: Range<Int>) {
+            self.display = display
+            self.key = key
+            self.utf16Range = utf16Range
+        }
     }
 
-    static func tokens(_ text: String) -> [Token] {
-        text.split(whereSeparator: { $0.isWhitespace }).compactMap { word in
-            let display = String(word)
-            let key = display.lowercased().unicodeScalars
-                .filter { CharacterSet.alphanumerics.contains($0) || $0 == "'" }
-                .map(String.init).joined()
-                .trimmingCharacters(in: CharacterSet(charactersIn: "'"))
-            return key.isEmpty ? nil : Token(display: display, key: key)
+    /// The one tokenizer for transcript words: whitespace-separated runs,
+    /// dropping any run with no letter or digit (a lone "-" or "…"). Every
+    /// word index in Vox (alignment, the words sidecar, vocabulary matches)
+    /// is an index into this array.
+    public static func words(_ text: String) -> [Word] {
+        var result: [Word] = []
+        var offset = 0
+        var runStart: String.Index?
+        var runOffset = 0
+        func close(at end: String.Index, endOffset: Int) {
+            guard let start = runStart else { return }
+            let display = String(text[start..<end])
+            let key = Self.key(display)
+            if !key.isEmpty {
+                result.append(Word(display: display, key: key, utf16Range: runOffset..<endOffset))
+            }
+            runStart = nil
+        }
+        var index = text.startIndex
+        while index < text.endIndex {
+            let character = text[index]
+            if character.isWhitespace {
+                close(at: index, endOffset: offset)
+            } else if runStart == nil {
+                runStart = index
+                runOffset = offset
+            }
+            offset += character.utf16.count
+            index = text.index(after: index)
+        }
+        close(at: text.endIndex, endOffset: offset)
+        return result
+    }
+
+    static func key(_ display: String) -> String {
+        display.lowercased().unicodeScalars
+            .filter { CharacterSet.alphanumerics.contains($0) || $0 == "'" }
+            .map(String.init).joined()
+            .trimmingCharacters(in: CharacterSet(charactersIn: "'"))
+    }
+
+    /// An alignment step that says which words it is about: indices into
+    /// the reference's and the hypothesis's `words(_:)`.
+    public enum IndexedOp: Sendable, Equatable {
+        case same(reference: Int, hypothesis: Int)
+        case substitute(reference: Int, hypothesis: Int)
+        /// Only in the hypothesis.
+        case insert(hypothesis: Int)
+        /// Only in the reference.
+        case delete(reference: Int)
+
+        public var referenceIndex: Int? {
+            switch self {
+            case .same(let r, _), .substitute(let r, _), .delete(let r): return r
+            case .insert: return nil
+            }
+        }
+
+        public var hypothesisIndex: Int? {
+            switch self {
+            case .same(_, let h), .substitute(_, let h), .insert(let h): return h
+            case .delete: return nil
+            }
         }
     }
 
     /// Minimum-edit alignment of `hypothesis` against `reference`.
     public static func align(reference: String, hypothesis: String) -> [Op] {
-        let ref = tokens(reference)
-        let hyp = tokens(hypothesis)
+        let ref = words(reference)
+        let hyp = words(hypothesis)
+        return alignIndexed(reference: ref, hypothesis: hyp).map { op in
+            switch op {
+            case .same(_, let h): return .same(hyp[h].display)
+            case .substitute(let r, let h): return .substitute(ref[r].display, hyp[h].display)
+            case .insert(let h): return .insert(hyp[h].display)
+            case .delete(let r): return .delete(ref[r].display)
+            }
+        }
+    }
+
+    /// `align`, carrying word indices instead of text.
+    public static func alignIndexed(reference: String, hypothesis: String) -> [IndexedOp] {
+        alignIndexed(reference: words(reference), hypothesis: words(hypothesis))
+    }
+
+    /// Words compare by `key`.
+    public static func alignIndexed(reference ref: [Word], hypothesis hyp: [Word]) -> [IndexedOp] {
+        alignKeys(reference: ref.map(\.key), hypothesis: hyp.map(\.key))
+    }
+
+    static func alignKeys(reference ref: [String], hypothesis hyp: [String]) -> [IndexedOp] {
         let n = ref.count
         let m = hyp.count
         // cost[i][j]: edits to turn ref[..<i] into hyp[..<j].
@@ -76,7 +165,7 @@ public enum WordDiff {
         if n > 0, m > 0 {
             for i in 1...n {
                 for j in 1...m {
-                    let match = ref[i - 1].key == hyp[j - 1].key
+                    let match = ref[i - 1] == hyp[j - 1]
                     cost[i][j] = min(
                         cost[i - 1][j - 1] + (match ? 0 : 1),
                         cost[i - 1][j] + 1,
@@ -85,7 +174,7 @@ public enum WordDiff {
                 }
             }
         }
-        var ops: [Op] = []
+        var ops: [IndexedOp] = []
         var i = n
         var j = m
         // On a tie, an exact match first, then a lone deletion or insertion,
@@ -93,18 +182,18 @@ public enum WordDiff {
         // build today" vs "light switch build" reads as a split word plus a
         // dropped "today", not three substitutions.
         while i > 0 || j > 0 {
-            if i > 0, j > 0, ref[i - 1].key == hyp[j - 1].key, cost[i][j] == cost[i - 1][j - 1] {
-                ops.append(.same(hyp[j - 1].display))
+            if i > 0, j > 0, ref[i - 1] == hyp[j - 1], cost[i][j] == cost[i - 1][j - 1] {
+                ops.append(.same(reference: i - 1, hypothesis: j - 1))
                 i -= 1
                 j -= 1
             } else if i > 0, cost[i][j] == cost[i - 1][j] + 1 {
-                ops.append(.delete(ref[i - 1].display))
+                ops.append(.delete(reference: i - 1))
                 i -= 1
             } else if j > 0, cost[i][j] == cost[i][j - 1] + 1 {
-                ops.append(.insert(hyp[j - 1].display))
+                ops.append(.insert(hypothesis: j - 1))
                 j -= 1
             } else {
-                ops.append(.substitute(ref[i - 1].display, hyp[j - 1].display))
+                ops.append(.substitute(reference: i - 1, hypothesis: j - 1))
                 i -= 1
                 j -= 1
             }

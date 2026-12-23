@@ -18,11 +18,16 @@ public struct TranscriptionResult: Sendable, Equatable {
     public let segments: [TranscriptSegment]
     /// Detected language, or the pinned one when config forced it.
     public let language: String?
+    /// Per-word times and confidences for `text`'s words
+    /// (`WordDiff.words(text)`), from token-level timestamps. `nil` when
+    /// the engine doesn't report tokens.
+    public let words: [TimedWord]?
 
-    public init(text: String, segments: [TranscriptSegment], language: String?) {
+    public init(text: String, segments: [TranscriptSegment], language: String?, words: [TimedWord]? = nil) {
         self.text = text
         self.segments = segments
         self.language = language
+        self.words = words
     }
 }
 

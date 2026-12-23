@@ -262,9 +262,11 @@ struct RecordRunner {
             // now. A missing key or an unreadable file deletes nothing.
             if !isRerun {
                 RecordingStore(paths: paths).sweepPerConfig()
+                // Words sidecars an older binary's history trim left behind.
+                SessionHistory(paths: paths, limit: nil).sweepOrphanWords()
             }
         }
-        let rendered = try router.deliver(
+        let receipt = try router.deliver(
             result: result,
             destination: destination,
             pretty: options.pretty,
@@ -275,6 +277,7 @@ struct RecordRunner {
             source: .cli,
             audio: keepsRecording ? pipeline.capturedAudio : nil
         )
+        let rendered = receipt.output
         if let backup = history?.lastSetAside {
             // Once, when it happens: the new history works as usual.
             Stderr.write(

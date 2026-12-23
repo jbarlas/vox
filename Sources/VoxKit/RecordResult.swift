@@ -53,6 +53,18 @@ public struct RecordResult: Codable, Sendable, Equatable {
     /// succeeded by that point, so a mode failure degrades the output rather
     /// than losing it. `nil` means the mode ran cleanly.
     public var modeError: VoxError?
+    /// Per-word times and confidences for `rawTranscript`'s words, when the
+    /// engine reported tokens. Never encoded: `--output json` is unchanged;
+    /// it goes to the session's words sidecar instead.
+    public var words: [TimedWord]?
+    /// The `initial_prompt` the transcription used. Never encoded, like
+    /// `words`.
+    public var prompt: PromptBuilder.Prompt?
+
+    enum CodingKeys: String, CodingKey {
+        case transcript, rawTranscript, mode, modeKind, model, llmModel, language, durationMs, audioDurationMs
+        case stopReason, startedAt, finishedAt, timings, modeError
+    }
 
     public init(
         transcript: String,
@@ -68,7 +80,9 @@ public struct RecordResult: Codable, Sendable, Equatable {
         startedAt: Date,
         finishedAt: Date,
         timings: RecordTimings,
-        modeError: VoxError? = nil
+        modeError: VoxError? = nil,
+        words: [TimedWord]? = nil,
+        prompt: PromptBuilder.Prompt? = nil
     ) {
         self.transcript = transcript
         self.rawTranscript = rawTranscript
@@ -84,6 +98,8 @@ public struct RecordResult: Codable, Sendable, Equatable {
         self.finishedAt = finishedAt
         self.timings = timings
         self.modeError = modeError
+        self.words = words
+        self.prompt = prompt
     }
 }
 
