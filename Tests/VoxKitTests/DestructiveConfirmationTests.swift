@@ -72,4 +72,12 @@ final class DestructiveConfirmationTests: XCTestCase {
             XCTAssertEqual(CLIConfirmation.decide(yes: false, interactive: true, ask: ask(answer)), .declined, "\(String(describing: answer))")
         }
     }
+
+    func testDeletingEvaluationDataSaysWhatGoes() {
+        let confirmation = DestructiveConfirmation.deleteEvaluationData(outputs: 3, picks: 1)
+        XCTAssertTrue(confirmation.message.contains("3 scored outputs"))
+        XCTAssertTrue(confirmation.message.contains("1 blind pick"))
+        XCTAssertTrue(confirmation.message.contains("Ideal outputs and prompt versions are kept"))
+        XCTAssertEqual(confirmation.confirmTitle, "Delete")
+    }
 }

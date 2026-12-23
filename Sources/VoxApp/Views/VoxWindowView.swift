@@ -88,6 +88,10 @@ struct VoxWindowView: View {
             )
         case .general: GeneralPane(state: state)
         case .llm: LLMPane(state: state)
+        case .evaluation:
+            EvaluationPane(
+                state: state, model: state.insights.evaluationModel, scheduler: state.insights.evaluation, show: show
+            )
         case .output: OutputPane(state: state)
         case .privacy: PrivacyPane(
                 state: state, model: state.insights, showHistory: { show(.history) }, showApps: { show(.appModes) }

@@ -13,6 +13,7 @@ public enum VoxSection: String, CaseIterable, Codable, Hashable, Identifiable, S
     case snippets
     case general
     case llm
+    case evaluation
     case output
     case privacy
 
@@ -48,7 +49,7 @@ public enum VoxSection: String, CaseIterable, Codable, Hashable, Identifiable, S
         switch self {
         case .history, .meetings, .insights: return .activity
         case .vocabulary, .modes, .appModes, .snippets: return .writing
-        case .general, .llm, .output, .privacy: return .settings
+        case .general, .llm, .evaluation, .output, .privacy: return .settings
         }
     }
 
@@ -63,6 +64,7 @@ public enum VoxSection: String, CaseIterable, Codable, Hashable, Identifiable, S
         case .snippets: return "Snippets"
         case .general: return "General"
         case .llm: return "LLM"
+        case .evaluation: return "Evaluation"
         case .output: return "Output"
         case .privacy: return "Privacy & data"
         }
@@ -80,6 +82,7 @@ public enum VoxSection: String, CaseIterable, Codable, Hashable, Identifiable, S
         case .snippets: return "text.quote"
         case .general: return "gearshape"
         case .llm: return "cloud"
+        case .evaluation: return "checkmark.seal"
         case .output: return "doc.on.clipboard"
         case .privacy: return "hand.raised"
         }

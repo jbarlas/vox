@@ -706,13 +706,20 @@ error, an empty or invalid reply) counts at once.
 Everything stays on this Mac. A candidate whose endpoint isn't on this Mac (see
 "Which endpoints count as on this Mac") or isn't Ollama is skipped. Outputs
 are cached in `evals/outputs.json` (0600) and run summaries (no text) in
-`evals/runs.jsonl`; both are deleted with session history and by `vox eval
-reset`. Prompt versions live in `evals/prompts.json`.
+`evals/runs.jsonl`; both are deleted with session history, by `vox eval
+reset`, and by Delete in the Evaluation pane or in Privacy & data (which also
+deletes your blind picks). A batch still running when you delete drops what
+it would have written. Removing an ideal deletes its outputs and picks.
+Prompt versions live in `evals/prompts.json`.
 
 **Blind A/B.** Numbers miss things only you can judge. `vox eval compare`
 shows what you said and two candidates' outputs for it, in random order with
 no names. You pick A, B, a tie, or both wrong, then it says which was which.
-The Evaluation pane in the Vox window has the same card; press A, B, T, X or S.
+The Evaluation pane in the Vox window (Settings › Evaluation, under LLM) has
+the same card; press A, B, T, X or S. The pane also shows each mode's
+recommendation, a candidates table (match, errors per 10 ideals, typical
+time, your picks), the match over recent runs, the corpus, the schedule and
+Run Now.
 
 Only outputs already scored are shown, and pairs whose text is the same after
 normalizing are skipped. Picks rank candidates with Bradley–Terry; `vox eval`

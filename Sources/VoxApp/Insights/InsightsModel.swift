@@ -95,6 +95,9 @@ final class InsightsModel: ObservableObject {
     /// `gold.json` exists but this Vox can't use it (Privacy & data offers
     /// to delete it).
     @Published private(set) var idealsFileUnusable = false
+    /// The evaluation engine's outputs and your blind picks (Privacy & data).
+    @Published private(set) var evalOutputCount = 0
+    @Published private(set) var evalPickCount = 0
     /// Why the last ideal couldn't be saved, shown on the row.
     @Published var idealError: String?
     /// `sessions.corrupt-*.json`: history files that couldn't be read and
@@ -176,8 +179,14 @@ final class InsightsModel: ObservableObject {
     private(set) lazy var evaluation: EvaluationScheduler = {
         let scheduler = EvaluationScheduler(paths: paths, loadConfig: loadConfig, isDictating: isDictating)
         scheduler.isAnalysisRunning = { [weak self] in self?.queueState == .running }
+        scheduler.onResults = { [weak self] in
+            self?.evaluationModel.reload()
+            self?.recordingsDidChange()  // Privacy & data's counts
+        }
         return scheduler
     }()
+    /// What the Evaluation pane shows.
+    private(set) lazy var evaluationModel = EvaluationModel(paths: paths, loadConfig: loadConfig)
     /// False until `launch(backgroundAnalysis: true)`: renders and the
     /// moments before launch never schedule analysis.
     private var backgroundAnalysisAllowed = false
@@ -387,11 +396,15 @@ final class InsightsModel: ObservableObject {
             let goldStore = GoldStore(paths: paths)
             let gold = goldStore.cases()
             let goldUnusable = goldStore.hasUnusableFile
+            let evalOutputs = EvalResultsStore(paths: paths).allOutputs().count
+            let evalPicks = PickStore(paths: paths).picks().count
             await MainActor.run {
                 if self.previewIssues == nil { self.issues = issues }
                 self.flaggedClipUsage = clipUsage
                 self.ideals = Dictionary(gold.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
                 self.idealsFileUnusable = goldUnusable
+                self.evalOutputCount = evalOutputs
+                self.evalPickCount = evalPicks
                 self.historyBackups = backups
                 self.eraseFailures = eraseFailures
                 self.recordedSessions = Set(recordings.map(\.id))
@@ -851,7 +864,24 @@ final class InsightsModel: ObservableObject {
         let paths = paths
         Task.detached(priority: .userInitiated) {
             _ = try? GoldStore(paths: paths).removeAll()
-            await MainActor.run { self.recordingsDidChange() }
+            await MainActor.run {
+                self.recordingsDidChange()
+                self.evaluationModel.resultsDeleted()
+            }
+        }
+    }
+
+    /// Privacy & data's Delete: outputs, run log and picks. A batch still
+    /// running drops what it would write (`.evalResultsDeleted`).
+    func deleteEvaluationData() {
+        let paths = paths
+        Task.detached(priority: .userInitiated) {
+            try? EvalResultsStore(paths: paths).removeAll()
+            try? PickStore(paths: paths).removeAll()
+            await MainActor.run {
+                self.recordingsDidChange()
+                self.evaluationModel.resultsDeleted()
+            }
         }
     }
 

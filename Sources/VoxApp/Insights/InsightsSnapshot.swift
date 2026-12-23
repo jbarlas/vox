@@ -281,6 +281,25 @@ enum InsightsSnapshot {
             state.insights.recordingsDidChange()
             waitUntil(timeout: 5) { state.insights.flaggedClipUsage.count > 0 }
         }
+        // One ideal, a scored output and a blind pick (synthetic), so Ideal
+        // outputs and Evaluation results show.
+        if let item = state.insights.recent.first(where: { $0.text != nil }), let text = item.text {
+            let stamp = EraseGeneration(paths: paths).capture()
+            let gold = GoldCase(id: item.id, raw: text.original ?? text.pasted, ideal: text.pasted, source: .marked, mode: "smooth")
+            _ = try? GoldStore(paths: paths).save(gold, begunAt: stamp)
+            if let saved = GoldStore(paths: paths).cases().first {
+                let output = EvalOutput(
+                    candidateKey: "smooth|demo:1b|0", caseID: saved.id, caseRevision: saved.revision, output: text.pasted, error: nil,
+                    latencyMs: 900, score: nil, ranAt: Date()
+                )
+                _ = try? EvalResultsStore(paths: paths).record([output], keepingCases: [saved.id], begunAt: stamp)
+                _ = try? PickStore(paths: paths).add(
+                    ComparePick(caseID: saved.id, caseRevision: saved.revision, leftKey: "a", rightKey: "b", verdict: .left), begunAt: stamp
+                )
+            }
+            state.insights.recordingsDidChange()
+            waitUntil(timeout: 5) { state.insights.evalPickCount > 0 }
+        }
         VoxTheme.offscreenRender = true
         defer { VoxTheme.offscreenRender = false }
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
