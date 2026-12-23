@@ -166,6 +166,41 @@ public protocol BackgroundActivityScheduling: AnyObject {
     var shouldDefer: Bool { get }
 }
 
+/// A cancellable one-shot timer: the queue's own wake-ups (the end of a
+/// quiet period, a poke). Requested synchronously, so tests see each
+/// request the moment the queue makes it and fire it by hand.
+@MainActor
+public protocol WakeScheduling: AnyObject {
+    /// Calls `fire` after `seconds` unless the returned handle is cancelled first.
+    func schedule(after seconds: TimeInterval, _ fire: @escaping @MainActor () -> Void) -> WakeHandle
+}
+
+@MainActor
+public protocol WakeHandle: AnyObject {
+    func cancel()
+}
+
+/// The real timer: a task that sleeps.
+@MainActor
+public final class TaskWakeScheduler: WakeScheduling {
+    public init() {}
+
+    private final class Handle: WakeHandle {
+        var task: Task<Void, Never>?
+        func cancel() { task?.cancel() }
+    }
+
+    public func schedule(after seconds: TimeInterval, _ fire: @escaping @MainActor () -> Void) -> WakeHandle {
+        let handle = Handle()
+        handle.task = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            fire()
+        }
+        return handle
+    }
+}
+
 /// What the queue drains. `InsightsModel` in the app; a fake in tests.
 @MainActor
 public protocol InsightsAnalysisWork: AnyObject {
@@ -215,14 +250,14 @@ public final class InsightsAnalysisQueue {
     private let probe: OllamaLoadedModelsProbe
     private let scheduler: BackgroundActivityScheduling
     private let now: () -> Date
-    private let sleep: @Sendable (TimeInterval) async -> Void
+    private let wakes: WakeScheduling
 
     private var dictating = false
     private var lastDictationEnded: Date?
     private var memoryPressure: MemoryPressureLevel = .normal
     private var draining = false
     private var batchTask: Task<AnalysisBatchOutcome, Never>?
-    private var wakeTask: Task<Void, Never>?
+    private var pendingWake: WakeHandle?
 
     public init(
         work: InsightsAnalysisWork,
@@ -231,9 +266,7 @@ public final class InsightsAnalysisQueue {
         probe: OllamaLoadedModelsProbe,
         scheduler: BackgroundActivityScheduling,
         now: @escaping () -> Date = Date.init,
-        sleep: @escaping @Sendable (TimeInterval) async -> Void = { seconds in
-            try? await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000))
-        }
+        wakes: WakeScheduling? = nil
     ) {
         self.work = work
         self.policy = policy
@@ -241,7 +274,7 @@ public final class InsightsAnalysisQueue {
         self.probe = probe
         self.scheduler = scheduler
         self.now = now
-        self.sleep = sleep
+        self.wakes = wakes ?? TaskWakeScheduler()
     }
 
     // MARK: Lifecycle
@@ -265,8 +298,8 @@ public final class InsightsAnalysisQueue {
         guard isScheduled else { return }
         isScheduled = false
         scheduler.invalidate()
-        wakeTask?.cancel()
-        wakeTask = nil
+        pendingWake?.cancel()
+        pendingWake = nil
         batchTask?.cancel()
         state = .idle
     }
@@ -276,8 +309,8 @@ public final class InsightsAnalysisQueue {
     /// A dictation is starting: stop now and give it the GPU and memory.
     public func dictationWillStart() {
         dictating = true
-        wakeTask?.cancel()
-        wakeTask = nil
+        pendingWake?.cancel()
+        pendingWake = nil
         batchTask?.cancel()
         if work?.hasPendingAnalysis == true { state = .waiting([.dictating]) }
     }
@@ -420,14 +453,14 @@ public final class InsightsAnalysisQueue {
 
     private func wake(after seconds: TimeInterval) {
         guard isScheduled else { return }
-        wakeTask?.cancel()
-        let sleep = sleep
-        wakeTask = Task { @MainActor [weak self] in
-            await sleep(seconds)
-            guard !Task.isCancelled, let self else { return }
-            self.wakeTask = nil
-            await self.drain()
+        pendingWake?.cancel()
+        var handle: WakeHandle?
+        handle = wakes.schedule(after: seconds) { [weak self] in
+            guard let self, let handle, self.pendingWake === handle else { return }
+            self.pendingWake = nil
+            Task { @MainActor in await self.drain() }
         }
+        pendingWake = handle
     }
 
     private static func isDeferral(_ result: DrainResult) -> Bool {
