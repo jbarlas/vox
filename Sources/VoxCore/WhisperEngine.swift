@@ -78,6 +78,14 @@ public final class WhisperEngine: TranscriptionEngine {
         queue.sync { cache.release() }
     }
 
+    /// Loads `path`'s model now, off the caller's thread, so the first
+    /// transcription doesn't pay for it. The live preview calls this when the
+    /// hotkey is pressed, in parallel with the microphone opening. Errors are
+    /// left for the transcription that follows to report.
+    public func preload(modelAt path: URL) {
+        queue.async { [cache, useGPU] in _ = try? cache.context(forModelAt: path.path, useGPU: useGPU) }
+    }
+
     /// `unloadModel()` without waiting: runs after whatever is queued.
     public func unloadModelWhenIdle() {
         queue.async { [cache] in cache.release() }
@@ -140,7 +148,9 @@ public final class WhisperEngine: TranscriptionEngine {
         params.n_threads = Int32(request.threadCount)
         params.translate = false
         params.no_context = true
-        params.single_segment = false
+        params.single_segment = request.singleSegment
+        if request.singleSegment { params.no_timestamps = true }
+        if let audioContext = request.audioContext { params.audio_ctx = Int32(audioContext) }
         params.print_realtime = false
         params.print_progress = false
         params.print_timestamps = false

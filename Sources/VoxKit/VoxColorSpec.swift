@@ -122,6 +122,15 @@ public enum VoxColorSpec {
     public static let warningTextDark = RGB(1.0, 0.72, 0.40)
     public static let warningTextLight = RGB(0.54, 0.24, 0.0)
 
+    /// The pill's text bubble: an opaque card, so its text is tested on a
+    /// known colour whatever the desktop behind it. Final text is primary,
+    /// the live preview's settled words `secondaryText`, its volatile tail
+    /// this dimmer colour, and the cursor `accentText`.
+    public static let bubbleFillDark = RGB.grey(0.17)
+    public static let bubbleFillLight = RGB.grey(0.97)
+    public static let previewTailTextDark = (color: RGB.white, alpha: 0.60)
+    public static let previewTailTextLight = (color: RGB.black, alpha: 0.56)
+
     /// Backgrounds behind text: search matches and words a re-transcription
     /// added. Primary text on surface + fill is tested at 4.5:1.
     public static let highlightFillDark = (color: RGB(0.50, 0.36, 0.0), alpha: 0.50)

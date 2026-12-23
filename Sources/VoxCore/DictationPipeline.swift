@@ -30,6 +30,9 @@ public final class DictationPipeline {
     public enum Stage: Sendable {
         case recording
         case transcribing
+        /// The final transcription is ready (before any mode). UI only: the
+        /// live-text bubble swaps its frozen preview for this text.
+        case transcribed(String)
         case processingMode(String)
         /// An LLM mode's request is actually being sent — after the blank-
         /// transcript skip and the client's setup checks, either of which
@@ -44,6 +47,10 @@ public final class DictationPipeline {
     private let modeRunner: ModeRunner
     private let modelManager: ModelManager
     private let capture: AudioCapture
+    /// Menu bar app only; the CLI never passes one. Sees copies of the audio
+    /// while recording, is stopped (synchronously, never awaited) before the
+    /// final pass, and cannot influence `RecordResult`.
+    private let preview: LivePreviewRunner?
     /// User terms plus corpus-seeded ones, loaded once here from the cached
     /// `corpus.json` — a small JSON read, never an extraction.
     private let vocabulary: [VocabularyEntry]
@@ -74,10 +81,12 @@ public final class DictationPipeline {
         paths: VoxPaths = VoxPaths(),
         engine: TranscriptionEngine? = nil,
         modeRunner: ModeRunner? = nil,
-        modelManager: ModelManager? = nil
+        modelManager: ModelManager? = nil,
+        preview: LivePreviewRunner? = nil
     ) {
         self.config = config
         self.paths = paths
+        self.preview = preview
         self.engine = engine ?? WhisperEngine()
         self.modeRunner = modeRunner ?? ModeRunner(llmConfig: config.llm)
         self.modelManager = modelManager ?? ModelManager(paths: paths)
@@ -140,14 +149,27 @@ public final class DictationPipeline {
                 )
             }
             let clock = Date()
+            let preview = self.preview
+            let capture = self.capture
+            preview?.preload()
+            // Whatever ends the recording (stop, cancel, an error), the
+            // preview stops with it, before anything else happens.
+            defer { preview?.stop() }
             let output = try await capture.record(timeout: options.timeout) { event in
                 switch event {
                 case .level(let level): onLevel?(level)
                 // Only once the engine is running: a cue any earlier invites
                 // the user to start talking before anything is captured.
-                case .started: onStage?(.recording)
+                case .started:
+                    preview?.start { range in capture.samples(in: range) }
+                    onStage?(.recording)
+                case .audio(let total, let level):
+                    preview?.audioDidGrow(totalSamples: total, levelDB: level)
                 }
             }
+            // Synchronous: cancels any preview decode in flight so the final
+            // pass has the GPU. Never awaited (DESIGN.md §2).
+            preview?.stop()
             timings.recordingMs = Self.elapsedMs(since: clock)
             guard !cancelRequested.isSet else {
                 throw VoxError(code: .cancelled, message: "Recording was cancelled")
@@ -175,6 +197,7 @@ public final class DictationPipeline {
             )
         )
         timings.transcribeMs = Self.elapsedMs(since: transcribeClock)
+        onStage?(.transcribed(transcription.text))
 
         onStage?(.processingMode(mode.name))
         let modeClock = Date()

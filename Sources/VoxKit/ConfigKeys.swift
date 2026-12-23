@@ -30,6 +30,11 @@ public enum ConfigKeys {
         "feedback.done_sound",
         "feedback.error_sound",
         "feedback.show_overlay",
+        "feedback.show_pill",
+        "live_preview.enabled",
+        "live_preview.model",
+        "live_preview.interval_seconds",
+        "feedback.show_text_in_screen_capture",
         "llm.provider",
         "llm.base_url",
         "llm.model",
@@ -85,6 +90,11 @@ public enum ConfigKeys {
         case "feedback.done_sound": return config.feedback.doneSound ?? "off"
         case "feedback.error_sound": return config.feedback.errorSound ?? "off"
         case "feedback.show_overlay": return String(config.feedback.showOverlay)
+        case "feedback.show_pill": return String(config.feedback.showsPill)
+        case "live_preview.enabled": return String(config.livePreviewSettings.isEnabled)
+        case "live_preview.model": return config.livePreview?.model ?? "default"
+        case "live_preview.interval_seconds": return String(config.livePreviewSettings.interval)
+        case "feedback.show_text_in_screen_capture": return String(config.feedback.showsTextInScreenCapture)
         case "llm.provider": return config.llm.provider?.id ?? "custom"
         case "llm.base_url": return config.llm.baseURL
         case "llm.model": return config.llm.model
@@ -195,6 +205,29 @@ public enum ConfigKeys {
             config.feedback.errorSound = try soundName(value, key)
         case "feedback.show_overlay":
             config.feedback.showOverlay = try bool(value, key)
+        case "feedback.show_pill":
+            config.feedback.showPill = try bool(value, key)
+        case "live_preview.enabled":
+            var preview = config.livePreviewSettings
+            preview.enabled = try bool(value, key)
+            config.livePreview = preview
+        case "live_preview.model":
+            let model: String? = isUnset(value) ? nil : value
+            if let model, ModelCatalog.model(id: model) == nil {
+                throw VoxError.config("Unknown model '\(model)'", detail: "Known models: \(ModelCatalog.all.map(\.id).joined(separator: ", "))")
+            }
+            var preview = config.livePreviewSettings
+            preview.model = model
+            config.livePreview = preview
+        case "live_preview.interval_seconds":
+            guard let seconds = Double(value), (0.25...5).contains(seconds) else {
+                throw VoxError.config("live_preview.interval_seconds must be a number between 0.25 and 5")
+            }
+            var preview = config.livePreviewSettings
+            preview.intervalSeconds = seconds
+            config.livePreview = preview
+        case "feedback.show_text_in_screen_capture":
+            config.feedback.showTextInScreenCapture = try bool(value, key)
         // Sets the endpoint and the key variable that goes with it in one
         // step; the model is left alone, since no two providers share ids.
         case "llm.provider":

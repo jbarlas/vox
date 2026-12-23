@@ -20,6 +20,10 @@ public final class AudioCapture: NSObject {
         case level(Double)
         /// The audio engine is running: speech from here on is captured.
         case started
+        /// The buffer now holds `totalSamples` 16 kHz samples, the latest of
+        /// which had `levelDB`. Read them back with `samples(in:)`. Drives
+        /// the app's optional live preview.
+        case audio(totalSamples: Int, levelDB: Double)
     }
 
     private let config: RecordingConfig
@@ -76,6 +80,12 @@ public final class AudioCapture: NSObject {
     }
 
     public var isRecording: Bool { state.isRunning }
+
+    /// A copy of part of the recording in progress, clamped to what has been
+    /// captured so far. Empty once the recording has been drained.
+    public func samples(in range: Range<Int>) -> [Float] {
+        state.copy(range)
+    }
 
     /// Records until silence, the deadline, or `stop()`.
     ///
@@ -164,7 +174,7 @@ public final class AudioCapture: NSObject {
             }
             let level = PCMAudio.levelDB(of: converted[...])
             onEvent?(.level(level))
-            self.state.append(
+            let total = self.state.append(
                 samples: converted,
                 level: level,
                 silenceThreshold: silenceThreshold,
@@ -172,6 +182,7 @@ public final class AudioCapture: NSObject {
                 deadline: deadline,
                 deadlineReason: deadlineReason
             )
+            if let total { onEvent?(.audio(totalSamples: total, levelDB: level)) }
         }
 
         do {
@@ -327,6 +338,9 @@ private final class CaptureState: @unchecked Sendable {
         continuation = nil
     }
 
+    /// Returns the buffer's size after appending, or nil when the recording
+    /// is over and the samples were refused.
+    @discardableResult
     func append(
         samples newSamples: [Float],
         level: Double,
@@ -334,13 +348,14 @@ private final class CaptureState: @unchecked Sendable {
         silenceTimeout: Double?,
         deadline: Double,
         deadlineReason: StopReason
-    ) {
+    ) -> Int? {
         lock.lock()
         guard running, stopReason == nil else {
             lock.unlock()
-            return
+            return nil
         }
         samples.append(contentsOf: newSamples)
+        let total = samples.count
         let now = Date()
         if level > silenceThreshold {
             lastVoiceAt = now
@@ -358,6 +373,15 @@ private final class CaptureState: @unchecked Sendable {
         let resumed = reason.flatMap { finishLocked(reason: $0) }
         lock.unlock()
         resumed?()
+        return total
+    }
+
+    func copy(_ range: Range<Int>) -> [Float] {
+        lock.lock()
+        defer { lock.unlock() }
+        let lower = min(max(0, range.lowerBound), samples.count)
+        let upper = min(max(lower, range.upperBound), samples.count)
+        return Array(samples[lower..<upper])
     }
 
     func requestStop(reason: StopReason) {

@@ -40,6 +40,22 @@ final class VoxColorSpecTests: XCTestCase {
         assertText(Spec.secondaryTextLight.color, alpha: Spec.secondaryTextLight.alpha, on: Spec.lightSurfaces, "light secondary")
     }
 
+    /// The pill's bubble: every text colour on its opaque card, and the
+    /// volatile tail visibly dimmer than the settled words.
+    func testPillBubbleText() {
+        let dark = [Spec.bubbleFillDark], light = [Spec.bubbleFillLight]
+        assertText(.white, on: dark, "dark bubble final")
+        assertText(.black, on: light, "light bubble final")
+        assertText(Spec.secondaryTextDark.color, alpha: Spec.secondaryTextDark.alpha, on: dark, "dark bubble settled")
+        assertText(Spec.secondaryTextLight.color, alpha: Spec.secondaryTextLight.alpha, on: light, "light bubble settled")
+        assertText(Spec.previewTailTextDark.color, alpha: Spec.previewTailTextDark.alpha, on: dark, "dark bubble tail")
+        assertText(Spec.previewTailTextLight.color, alpha: Spec.previewTailTextLight.alpha, on: light, "light bubble tail")
+        assertText(Spec.accentTextDark, on: dark, "dark bubble cursor and Copy")
+        assertText(Spec.accentTextLight, on: light, "light bubble cursor and Copy")
+        XCTAssertLessThan(Spec.previewTailTextDark.alpha, Spec.secondaryTextDark.alpha)
+        XCTAssertLessThan(Spec.previewTailTextLight.alpha, Spec.secondaryTextLight.alpha)
+    }
+
     // Text on a control sits on the control's fill over the surface.
 
     private func layered(_ surfaces: [RGB], _ layers: [(RGB, Double)]) -> [RGB] {
