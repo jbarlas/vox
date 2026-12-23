@@ -17,6 +17,16 @@ final class TranscriptWordIndexTests: XCTestCase {
         }
     }
 
+    func testTokensShimMatchesWords() {
+        for text in ["", "  Ask 👩🏽‍💻 Zephyrine's,  café — ok\tnow", "'quoted' it's — … !", "Hello, - world. Ship it!"] {
+            let words = WordDiff.words(text)
+            let tokens = WordDiff.tokens(text)
+            XCTAssertEqual(tokens.map(\.display), words.map(\.display))
+            XCTAssertEqual(tokens.map(\.key), words.map(\.key))
+        }
+        XCTAssertEqual(WordDiff.tokens("'Quoted,' it's").map(\.key), ["quoted", "it's"])
+    }
+
     func testWordsOfEmptyOrBlankText() {
         XCTAssertEqual(WordDiff.words(""), [])
         XCTAssertEqual(WordDiff.words(" \n\t "), [])

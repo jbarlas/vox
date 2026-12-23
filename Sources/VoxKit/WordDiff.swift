@@ -99,6 +99,19 @@ public enum WordDiff {
         return result
     }
 
+    /// A word as `tokens(_:)` returns it: `display` and `key` only.
+    /// Kept for callers written before `words(_:)` (PR #65's pure logic).
+    struct Token {
+        let display: String
+        let key: String
+    }
+
+    /// Compatibility shim: exactly `words(_:)` without the ranges, so code
+    /// that predates the word-index API compiles and behaves as before.
+    static func tokens(_ text: String) -> [Token] {
+        words(text).map { Token(display: $0.display, key: $0.key) }
+    }
+
     static func key(_ display: String) -> String {
         display.lowercased().unicodeScalars
             .filter { CharacterSet.alphanumerics.contains($0) || $0 == "'" }
