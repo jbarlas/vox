@@ -270,4 +270,14 @@ final class AppProfilesTests: XCTestCase {
         XCTAssertEqual(nowhere?.title, "Not pasted or copied")
         XCTAssertEqual(nowhere?.detail, "Not kept: copy it from the menu bar")
     }
+
+    /// #76's pinned sends report `destination: .none` with `sentTo` or
+    /// `notSent`; those win over "Kept in History".
+    func testPinnedSendTitlesWinOverKeptInHistory() {
+        let sent = outcome(Delivery(destination: .none, transcriptIsEmpty: false, mode: "raw", usedLLM: false, sentTo: "vox · claude"))
+        XCTAssertEqual(sent?.title, "Sent to vox · claude")
+        let phase = HUDStateMachine.phase(for: Delivery(destination: .none, transcriptIsEmpty: false, mode: "raw", usedLLM: false, notSent: "vox · claude has closed"))
+        guard case .failed(let held) = phase else { return XCTFail("expected Not sent, got \(phase)") }
+        XCTAssertEqual(held.title, "Not sent")
+    }
 }
