@@ -213,44 +213,33 @@ private struct SpeakerDetectionUnavailableCard: View {
 
 private struct SpeakerDetectionCard: View {
     @ObservedObject var model: MeetingsModel
+    @State private var confirming = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Speaker detection").font(.system(size: 12.5, weight: .semibold))
-            Text("Without it, every meeting has one speaker. Download its models once (\(DiarizationModels.sizeDescription)); they run on this Mac.")
+            Text("Tell who's speaking. One-time \(DiarizationModels.sizeDescription) download; runs on this Mac.")
                 .font(.system(size: 11.5))
                 .foregroundStyle(VoxTheme.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
             if let fraction = model.modelDownload {
                 ProgressView(value: fraction).tint(VoxTheme.accent)
             } else {
-                Button("Download (\(DiarizationModels.sizeDescription))…") { confirmDownload() }
+                Button("Download (\(DiarizationModels.sizeDescription))…") { confirming = true }
                     .voxButton(size: .small)
             }
         }
         .padding(10)
         .voxCard(radius: 12)
-    }
-
-    private func confirmDownload() {
-        let alert = NSAlert()
-        alert.messageText = "Download speaker detection (\(DiarizationModels.sizeDescription))?"
-        alert.informativeText = """
-            Vox downloads \(DiarizationModels.sizeDescription) of Core ML models from Hugging Face \
-            (\(DiarizationModels.repository)), checks every file's checksum, and keeps them in \
-            Vox's models folder. They run on this Mac; no audio is sent anywhere.
-
-            \(DiarizationModels.attribution)
-            """
-        alert.addButton(withTitle: "Download")
-        alert.addButton(withTitle: "Cancel")
-        let handle = { (response: NSApplication.ModalResponse) in
-            if response == .alertFirstButtonReturn { model.downloadModels() }
-        }
-        if let window = NSApp.keyWindow {
-            alert.beginSheetModal(for: window, completionHandler: handle)
-        } else {
-            handle(alert.runModal())
+        .sheet(isPresented: $confirming) {
+            SpeakerDetectionDownloadSheet(
+                folder: model.models.directory,
+                download: {
+                    confirming = false
+                    model.downloadModels()
+                },
+                cancel: { confirming = false }
+            )
         }
     }
 }

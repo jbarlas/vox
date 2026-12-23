@@ -7,8 +7,9 @@ import VoxKit
 /// Offscreen renders of Vox window › Meetings from synthetic meetings
 /// (`InsightsSnapshot`'s `--meetings`): the list and a meeting with named
 /// and unnamed speakers, playback on one line, a transcription in progress,
-/// a one-speaker meeting with its warning, and the empty pane, light and
-/// dark. The demo "recording" is a sine tone; all text is made up.
+/// a one-speaker meeting with its warning, the empty pane, and the
+/// speaker-detection download sheet, light and dark. The demo
+/// "recording" is a sine tone; all text is made up.
 @MainActor
 enum MeetingsSnapshot {
     static func render(paths: VoxPaths, to output: URL) {
@@ -34,6 +35,24 @@ enum MeetingsSnapshot {
         // No meetings yet; speaker detection not installed.
         state.meetings.refresh()
         shoot("empty")
+
+        // Download… asks first: the size, what it's for, and the models'
+        // credits with their links; Details collapsed and open.
+        for expanded in [false, true] {
+            for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+                let scheme = appearance == .darkAqua ? "dark" : "light"
+                let url = output.appendingPathComponent("meetings-download-sheet\(expanded ? "-details" : "")-\(scheme).png")
+                // The owner's folder as it would read (shown, never touched),
+                // not the scratch home's /private/tmp path.
+                let folder = FileManager.default.homeDirectoryForCurrentUser
+                    .appendingPathComponent("Library/Application Support/Vox/models/diarization/speaker-diarization-coreml")
+                let sheet = SpeakerDetectionDownloadSheet(folder: folder, showsDetails: expanded, download: {}, cancel: {})
+                let probe = NSHostingView(rootView: sheet)
+                RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+                InsightsSnapshot.render(sheet, size: CGSize(width: 440, height: probe.fittingSize.height), appearance: appearance, to: url)
+                print(url.path)
+            }
+        }
 
         let main = seed(store: store, paths: paths)
         state.meetings.refresh()

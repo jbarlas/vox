@@ -51,7 +51,8 @@ VOX_HOME="$SCRATCH/demo" "$BIN" --render-insights-snapshots "$OUT" --check-hover
 # The whole Vox window on each section, and the menu bar popover. Real
 # Liquid Glass only draws on screen, so these show the macOS 13–15 fallback
 # look (VOX_NO_GLASS=1), over a synthetic wallpaper; plus Increase Contrast.
-# Meetings: synthetic meetings (a sine tone as the recording), light and dark.
+# Meetings: synthetic meetings (a sine tone as the recording), light and dark,
+# plus the speaker-detection download sheet (Details collapsed and open).
 VOX_HOME="$SCRATCH/meetings" "$BIN" --render-insights-snapshots "$OUT/meetings" --meetings
 VOX_HOME="$SCRATCH/demo" "$BIN" --render-insights-snapshots "$OUT/window" --window
 # The confirmations before a permanent delete (Clear history, Delete all
