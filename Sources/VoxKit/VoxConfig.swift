@@ -31,6 +31,10 @@ public struct VoxConfig: Codable, Sendable, Equatable {
     public var offeredBuiltInModes: [String]?
     /// Per-app modes (`AppModes.swift`). `nil` when there are none.
     public var appModes: [AppModeRule]?
+    /// Per-app output settings (`AppProfiles.swift`): paste, copy only or
+    /// neither, and restore clipboard. `nil` when there are none. The mode
+    /// stays in `appModes` and privacy in `insights.excludedApps`.
+    public var appProfiles: [AppOutputRule]?
     /// Whether vocabulary seeded from the user's notes may go to an LLM
     /// endpoint that isn't on this Mac (see `LLMGlossary`). `nil`/false sends
     /// them only to a loopback endpoint; hand-added terms are sent either way.
@@ -101,6 +105,7 @@ public struct VoxConfig: Codable, Sendable, Equatable {
         insights = try container.decodeIfPresent(InsightsConfig.self, forKey: .insights)
         // Never fails the config: a bad rule is dropped on its own.
         appModes = AppModeRule.decodeLeniently(from: container, forKey: .appModes)
+        appProfiles = AppOutputRule.decodeLeniently(from: container, forKey: .appProfiles)
         sendSeededVocabToRemoteLlm = try container.decodeIfPresent(Bool.self, forKey: .sendSeededVocabToRemoteLlm)
         livePreview = try container.decodeIfPresent(LivePreviewConfig.self, forKey: .livePreview)
         let offered = try container.decodeIfPresent([String].self, forKey: .offeredBuiltInModes)

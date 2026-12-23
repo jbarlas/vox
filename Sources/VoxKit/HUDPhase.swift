@@ -103,6 +103,12 @@ public struct Delivery: Equatable, Sendable {
     public var notSent: String?
     /// Why the dictation skipped work; `tooShort` shows "Too short".
     public var skipReason: DictationSkipReason?
+    /// The app whose profile changed the output from the default ("Copy
+    /// only" in Brave), named in the HUD; `nil` when it's the default.
+    public var appRule: String?
+    /// Not pasted, not copied and not in History: the menu bar's last
+    /// dictation is the only copy, so the HUD says where to find it.
+    public var keptNowhere: Bool
 
     public init(
         destination: OutputConfig.Destination,
@@ -113,7 +119,9 @@ public struct Delivery: Equatable, Sendable {
         modeElapsed: TimeInterval = 0,
         sentTo: String? = nil,
         notSent: String? = nil,
-        skipReason: DictationSkipReason? = nil
+        skipReason: DictationSkipReason? = nil,
+        appRule: String? = nil,
+        keptNowhere: Bool = false
     ) {
         self.sentTo = sentTo
         self.notSent = notSent
@@ -124,6 +132,8 @@ public struct Delivery: Equatable, Sendable {
         self.modeError = modeError
         self.modeElapsed = modeElapsed
         self.skipReason = skipReason
+        self.appRule = appRule
+        self.keptNowhere = keptNowhere
     }
 }
 
@@ -221,11 +231,24 @@ public struct HUDStateMachine: Sendable {
         if delivery.transcriptIsEmpty {
             return .succeeded(HUDOutcome(style: .notice, title: "No speech detected"))
         }
-        let detail = delivery.usedLLM
-            ? "Refined with \(delivery.mode) · \(formatSeconds(delivery.modeElapsed))"
-            : nil
-        let title = delivery.sentTo.map { "Sent to \($0)" } ?? deliveredTitle(for: delivery.destination)
-        return .succeeded(HUDOutcome(title: title, detail: detail))
+        var details: [String] = []
+        if delivery.usedLLM {
+            details.append("Refined with \(delivery.mode) · \(formatSeconds(delivery.modeElapsed))")
+        }
+        if delivery.keptNowhere {
+            details.append("Not kept: copy it from the menu bar")
+        } else if let app = delivery.appRule {
+            details.append("Set for \(app)")
+        }
+        // A pinned send reports `destination: .none` with `sentTo`: it went
+        // to the terminal, not only to History.
+        let title = delivery.sentTo.map { "Sent to \($0)" }
+            ?? (delivery.destination == .none ? "Kept in History" : deliveredTitle(for: delivery.destination))
+        return .succeeded(HUDOutcome(
+            style: delivery.keptNowhere ? .notice : .success,
+            title: delivery.keptNowhere ? "Not pasted or copied" : title,
+            detail: details.isEmpty ? nil : details.joined(separator: " · ")
+        ))
     }
 
     static func deliveredTitle(for destination: OutputConfig.Destination) -> String {

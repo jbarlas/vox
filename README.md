@@ -619,13 +619,31 @@ vox record --mode bullets
 
 ### App modes
 
-The Vox window's **App modes** pane picks a mode per app: Raw in Terminal, Email in Mail,
-and the default mode ("Any other app") everywhere else. **Add app** lists the
-apps you dictate in that have no rule yet, most-dictated first (from the
+The Vox window's **Apps** pane holds one profile per app. Each row sums up
+what's different there ("raw · Copy only · no History"); click it to open
+the app's settings:
+
+- **Mode**: Raw in Terminal, Email in Mail; Default follows "Any other app".
+- **After dictating**: Default, **Paste**, **Copy** (clipboard only, for a
+  browser where a paste could land in the wrong field) or **Neither** (kept
+  in History and the menu bar's last dictation). If the app also keeps no
+  History, a ⚠ says nothing else keeps the text: copy it from the menu bar.
+- **Restore clipboard** (only with Paste): Default, On or Off.
+- **Keep in History** and **Count in Insights**: the same per-app rules as
+  Privacy & data, which links here.
+
+**Reset to default** takes the app off the list. **Add app** lists the
+apps you dictate in that have no settings yet, most-dictated first (from the
 Insights log, last 30 days), then the apps open now, then **Choose another
-app…**. A new rule starts on the default mode; pick its mode in the row, or
-remove it with ⊖. Renaming a mode carries its rules along; deleting a mode
+app…**. A new app starts with everything on Default. Renaming a mode carries its rules along; deleting a mode
 drops its rules, so those apps go back to the default.
+
+Where it's stored: the mode stays in `app_modes` and privacy in
+`insights.excluded_apps`, as before, so an existing config needs no
+migration and older builds keep reading both. Output settings are a new
+top-level `app_profiles` list (`bundle_id`, `output`: `autoPaste`,
+`clipboard` or `none`, `restore_clipboard`). An older Vox keeps it on save
+but ignores it; a dictation in a CLI (`vox record`) never uses it.
 
 Which mode a dictation uses, in order:
 
@@ -657,7 +675,9 @@ app" row, or with `vox modes set-default <mode>`.
 ```bash
 vox modes app                              # list rules, then "Any other app"
 vox modes app set com.apple.Terminal raw   # bundle id, then mode
-vox modes app remove com.apple.Terminal
+vox modes app output com.brave.Browser copy                    # paste, copy, none or default
+vox modes app output com.apple.Terminal default --restore-clipboard off
+vox modes app remove com.apple.Terminal    # mode and output; privacy rules stay
 ```
 
 `vox record` and `vox transcribe` don't use app rules. From the CLI the app in

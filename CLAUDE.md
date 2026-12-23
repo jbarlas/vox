@@ -231,8 +231,17 @@ tiny/base/small.en into it).
   `save` writes the entries it skipped back unchanged so a typo doesn't cost
   the user the entry.
 
+- **One app's settings live in three places, on purpose.** The Apps pane
+  shows `AppProfile` (VoxKit), merged from `app_modes` (mode),
+  `app_profiles` (output, restore clipboard) and `insights.excluded_apps`
+  (privacy). Don't fold output into `app_modes` entries: an older build
+  drops nested unknown fields on save, so the first old `vox` to save would
+  erase every app's output. Don't move privacy either: an older build that
+  couldn't see the moved rule would keep that app's history.
+  `AppOutputRule.carryOver` keeps a newer build's fields in an entry and
+  the entries this build can't read.
 - **A dictation's app is resolved once (`DictationTarget`) and that one
-  app drives both its mode and its privacy rules.** `AppState.startDictation`
+  app drives its mode, its output and its privacy rules.** `AppState.startDictation`
   passes the same target to `finish`/`fail` (history, recording, stats row)
   that it used for `ModeResolution`. Passing the raw `app` (nil for a
   menu-bar start) gave an excluded app its mode but kept its transcript and

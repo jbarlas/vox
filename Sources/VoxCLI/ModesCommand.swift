@@ -185,15 +185,17 @@ struct Modes: AsyncParsableCommand {
     /// Per-app modes, as the app's App modes pane edits them.
     struct App: ParsableCommand {
         static let configuration = CommandConfiguration(
-            abstract: "List, set or remove per-app modes.",
+            abstract: "List, set or remove per-app modes and outputs.",
             discussion: """
                 When a dictation starts in the app (the hotkey, or the menu bar \
                 with the app in front), Vox uses the app's mode instead of the \
                 default one. `vox record` and `vox transcribe` don't use these: \
                 from the CLI the app in front is the terminal, so they keep \
-                --mode or default_mode.
+                --mode or default_mode. `vox modes app output` sets what the \
+                app does after dictating (paste, copy, none); the CLI's own \
+                --output and stdout/json are never changed by it.
                 """,
-            subcommands: [AppList.self, AppSet.self, AppRemove.self],
+            subcommands: [AppList.self, AppSet.self, AppOutputSet.self, AppRemove.self],
             defaultSubcommand: AppList.self
         )
     }
@@ -205,11 +207,19 @@ struct Modes: AsyncParsableCommand {
         func run() throws {
             do {
                 let config = try configOptions.loadConfig()
-                let width = max(18, config.appModeRules.map { ($0.appName ?? $0.bundleId).count }.max() ?? 0)
-                for rule in config.appModeRules {
-                    let missing = config.mode(named: rule.mode) == nil ? "  (mode missing: uses \(config.defaultMode))" : ""
-                    let name = (rule.appName ?? rule.bundleId).padding(toLength: width, withPad: " ", startingAt: 0)
-                    Stdout.write("\(name) \(rule.mode.padding(toLength: 14, withPad: " ", startingAt: 0)) \(rule.bundleId)\(missing)")
+                let width = max(18, config.appProfileList.map { $0.displayName.count }.max() ?? 0)
+                for profile in config.appProfileList {
+                    let mode = profile.mode ?? "(default)"
+                    let missing = profile.mode.map { config.mode(named: $0) == nil } == true
+                        ? "  (mode missing: uses \(config.defaultMode))" : ""
+                    var extras: [String] = []
+                    if let output = profile.output { extras.append("output=\(output.cliName)") }
+                    if let restore = profile.restoreClipboard { extras.append("restore-clipboard=\(restore ? "on" : "off")") }
+                    if profile.skipSessionHistory { extras.append("no-history") }
+                    if profile.excludeFromInsights { extras.append("no-insights") }
+                    let tail = extras.isEmpty ? "" : "  " + extras.joined(separator: " ")
+                    let name = profile.displayName.padding(toLength: width, withPad: " ", startingAt: 0)
+                    Stdout.write("\(name) \(mode.padding(toLength: 14, withPad: " ", startingAt: 0)) \(profile.bundleId)\(missing)\(tail)")
                 }
                 Stdout.write("Any other app".padding(toLength: width, withPad: " ", startingAt: 0) + " " + config.defaultMode)
             } catch {
@@ -248,8 +258,69 @@ struct Modes: AsyncParsableCommand {
         }
     }
 
+    struct AppOutputSet: ParsableCommand {
+        static let configuration = CommandConfiguration(
+            commandName: "output",
+            abstract: "Choose what happens after dictating in an app.",
+            discussion: "paste, copy (clipboard only), none (keep in History only), or default (follow output.destination)."
+        )
+        @OptionGroup var configOptions: ConfigOptions
+
+        @Argument(help: "The app's bundle id, e.g. com.brave.Browser.")
+        var bundleId: String
+
+        @Argument(help: "paste, copy, none or default.")
+        var output: String
+
+        @Option(help: "Put the clipboard back after pasting in this app: on, off or default.")
+        var restoreClipboard: String?
+
+        @Option(help: "Display name for the app (default: looked up from the bundle id).")
+        var name: String?
+
+        func run() throws {
+            do {
+                let choice: AppOutput?
+                if output.lowercased() == "default" {
+                    choice = nil
+                } else if let parsed = AppOutput(cliName: output) {
+                    choice = parsed
+                } else {
+                    throw VoxError.config("Unknown output '\(output)'", detail: "Use paste, copy, none or default.")
+                }
+                let restoreChoice: Bool??
+                switch restoreClipboard?.lowercased() {
+                case nil: restoreChoice = .none
+                case "default": restoreChoice = .some(nil)
+                case "on", "true", "yes": restoreChoice = .some(true)
+                case "off", "false", "no": restoreChoice = .some(false)
+                case let other?:
+                    throw VoxError.config("Unknown --restore-clipboard '\(other)'", detail: "Use on, off or default.")
+                }
+                let appName = name ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId)
+                    .map { FileManager.default.displayName(atPath: $0.path).replacingOccurrences(of: ".app", with: "") }
+                let updated = try configOptions.store.update { config in
+                    let existing = config.appOutputRule(for: bundleId)
+                    try config.setAppOutput(
+                        bundleId: bundleId, appName: appName, output: choice,
+                        restoreClipboard: restoreChoice ?? existing?.restoreClipboard
+                    )
+                }
+                let rule = updated.appOutputRule(for: bundleId)
+                let what = rule?.output?.title ?? "the default (\(updated.output.destination.rawValue))"
+                Stderr.write("\(rule?.appName ?? bundleId): after dictating, \(what).")
+            } catch {
+                voxError(from: error).printToStderr()
+                throw voxExitCode(for: error)
+            }
+        }
+    }
+
     struct AppRemove: ParsableCommand {
-        static let configuration = CommandConfiguration(commandName: "remove", abstract: "Remove an app's mode.")
+        static let configuration = CommandConfiguration(
+            commandName: "remove",
+            abstract: "Remove an app's mode and output settings (its privacy rules stay)."
+        )
         @OptionGroup var configOptions: ConfigOptions
 
         @Argument(help: "The app's bundle id.")
@@ -258,9 +329,9 @@ struct Modes: AsyncParsableCommand {
         func run() throws {
             do {
                 var removed = false
-                _ = try configOptions.store.update { config in removed = config.removeAppMode(bundleId: bundleId) }
-                guard removed else { throw VoxError.config("No app mode for '\(bundleId)'") }
-                Stderr.write("Removed; that app uses the default mode again.")
+                _ = try configOptions.store.update { config in removed = config.removeAppProfile(bundleId: bundleId) }
+                guard removed else { throw VoxError.config("No app settings for '\(bundleId)'") }
+                Stderr.write("Removed; that app uses the default mode and output again.")
             } catch {
                 voxError(from: error).printToStderr()
                 throw voxExitCode(for: error)

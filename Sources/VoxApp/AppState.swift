@@ -672,15 +672,19 @@ final class AppState: ObservableObject {
         do {
             // The app never routes to `json`/`stdout`: there is no stdout to
             // route to, so those fall back to the clipboard.
-            let destination: OutputConfig.Destination
+            let fallback: OutputConfig.Destination
             switch config.output.destination {
-            case .json, .stdout: destination = .clipboard
-            default: destination = config.output.destination
+            case .json, .stdout: fallback = .clipboard
+            default: fallback = config.output.destination
             }
+            // The same app that chose the mode and the privacy rules
+            // (`DictationTarget`) chooses paste, copy or neither.
+            let output = config.resolvedOutput(for: app?.bundleID, default: fallback)
+            let destination = output.destination
             _ = try router.deliver(
                 result: result,
                 destination: destination,
-                restoreClipboard: config.output.restoresClipboardAfterPaste
+                restoreClipboard: output.restoreClipboard
                     ? .afterDelay(OutputRouter.ClipboardRestore.pasteSettleDelay)
                     : .never,
                 app: app,
@@ -700,7 +704,10 @@ final class AppState: ObservableObject {
                 usedLLM: result.modeKind == .llm && result.llmModel != nil,
                 modeError: result.modeError,
                 modeElapsed: Double(result.timings.modeMs) / 1000,
-                skipReason: result.skipReason
+                skipReason: result.skipReason,
+                appRule: output.changedBy,
+                keptNowhere: destination == .none && !(config.output.keepSessionHistory
+                    && config.insightsSettings.keepsSessionHistory(for: app?.bundleID))
             )))
             if let modeError = result.modeError {
                 // Whisper still succeeded and its output was already
