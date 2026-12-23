@@ -341,13 +341,27 @@ enum PillSnapshot {
         defer { defaults.removePersistentDomain(forName: suite) }
         let host = RecordingHost()
         let pill = PillController(host: host, defaults: defaults, ordersFront: false)
+        // Exercise the real pointer watcher (mouse-moved monitors) too.
+        pill.watchesPointerInChecks = true
+        expect(!PointerWatcher.shared.isRunning, "pointer watcher off before the pill is on")
         pill.setEnabled(true)
+        expect(PointerWatcher.shared.isRunning, "pill shown (hairline): pointer watched, for the 80 pt brightening")
         expectFlags(pill.panel, "pill")
         expect(pill.panel?.ignoresMouseEvents == false, "pill: clickable (not click-through)")
         expectNoActivation("pill shown", [pill.panel])
 
         let anchorRect = CGRect(x: 600, y: 90, width: 280, height: 44)
         let bubble = LiveTextBubbleController(ordersFront: false) { (anchorRect, .bottom, CGRect(x: 0, y: 80, width: 1440, height: 800)) }
+        bubble.watchesPointerInChecks = true
+        func pointer(_ where: String) {
+            guard let frame = bubble.panel?.frame else { return expect(false, "no bubble panel") }
+            let room = LiveBubbleCard.shadowRoom
+            switch `where` {
+            case "card": bubble.simulatePointer(at: NSPoint(x: frame.midX, y: frame.midY))
+            case "margin": bubble.simulatePointer(at: NSPoint(x: frame.minX + room / 2, y: frame.midY))
+            default: bubble.simulatePointer(at: NSPoint(x: frame.maxX + 40, y: frame.midY))
+            }
+        }
 
         // Every HUD phase, with the bubble alongside.
         let steps: [(String, () -> Void)] = [
@@ -371,8 +385,8 @@ enum PillSnapshot {
                 pill.send(.delivered(Delivery(destination: .autoPaste, transcriptIsEmpty: false, mode: "Smooth", usedLLM: true, modeElapsed: 1)))
                 bubble.send(.delivered(text: smoothed))
             }),
-            ("bubble hover", { bubble.send(.hoverChanged(true)) }),
-            ("bubble unhover", { bubble.send(.hoverChanged(false)) }),
+            ("bubble hover", { pointer("card") }),
+            ("bubble unhover", { pointer("away") }),
             ("failed", {
                 pill.begin()
                 pill.send(.failed(VoxError(code: .microphone, message: "Could not start the audio engine")))
@@ -393,28 +407,42 @@ enum PillSnapshot {
                 // there; it takes the mouse (to scroll) only with the
                 // pointer over the card, not over its shadow margin.
                 expect(bubble.panel?.ignoresMouseEvents == true, "long live text: click-through with the pointer away")
-                if let frame = bubble.panel?.frame {
-                    let room = LiveBubbleCard.shadowRoom
-                    bubble.simulatePointer(at: NSPoint(x: frame.midX, y: frame.midY))
-                    expect(bubble.panel?.ignoresMouseEvents == false, "long live text: pointer over the card, takes the scroll wheel")
-                    expectFlags(bubble.panel, "scrolling bubble")
-                    bubble.simulatePointer(at: NSPoint(x: frame.minX + room / 2, y: frame.midY))
-                    expect(bubble.panel?.ignoresMouseEvents == true, "long live text: pointer on the shadow margin, click-through")
-                    bubble.simulatePointer(at: NSPoint(x: frame.midX, y: frame.midY))
-                    bubble.simulatePointer(at: NSPoint(x: frame.maxX + 40, y: frame.midY))
-                    expect(bubble.panel?.ignoresMouseEvents == true, "long live text: pointer gone, click-through again")
-                    bubble.simulatePointer(at: NSPoint(x: frame.midX, y: frame.midY))
-                }
+                expect(PointerWatcher.shared.isRunning, "long live text: pointer watched")
+                pointer("card")
+                expect(bubble.panel?.ignoresMouseEvents == false, "long live text: pointer over the card, takes the scroll wheel")
+                expectFlags(bubble.panel, "scrolling bubble")
+                pointer("margin")
+                expect(bubble.panel?.ignoresMouseEvents == true, "long live text: pointer on the shadow margin, click-through")
+                pointer("card")
+                pointer("away")
+                expect(bubble.panel?.ignoresMouseEvents == true, "long live text: pointer gone, click-through again")
+                pointer("card")
             }
             if name == "live text again" {
                 expect(!bubble.model.viewport.scrolls && bubble.panel?.ignoresMouseEvents == true, "short live text: click-through again")
+                // Pill busy, short live text: nobody needs the pointer.
+                expect(!PointerWatcher.shared.isRunning, "short live text while recording: pointer watcher stopped")
             }
             if name == "delivered" {
-                expect(bubble.panel?.ignoresMouseEvents == false, "delivered: the bubble takes the mouse (hover, Copy, ×)")
+                expect(PointerWatcher.shared.isRunning, "delivered: pointer watched")
+                pointer("away")
+                expect(bubble.panel?.ignoresMouseEvents == true, "delivered: a click beside the card reaches the app beneath")
+                pointer("margin")
+                expect(bubble.panel?.ignoresMouseEvents == true && !bubble.model.hovered, "delivered: the shadow margin passes clicks on and doesn't hold it")
+                pointer("card")
+                expect(bubble.panel?.ignoresMouseEvents == false, "delivered: over the card, it takes the mouse (hover, Copy, ×)")
+                expect(bubble.model.hovered, "delivered: over the card, held, Copy and × shown")
                 expectFlags(bubble.panel, "bubble")
+                // Hovered, the card grows (Copy row) under a still pointer:
+                // still over the card, still taking the mouse.
+                expect(bubble.panel?.ignoresMouseEvents == false, "delivered: still takes the mouse after growing")
+                pointer("away")
             }
             if name == "bubble hover" {
-                expect(bubble.content.isVisible, "bubble hover: held")
+                expect(bubble.content.isVisible && bubble.model.hovered, "bubble hover: held")
+            }
+            if name == "bubble unhover" {
+                expect(!bubble.model.hovered && bubble.panel?.ignoresMouseEvents == true, "bubble unhover: click-through")
             }
         }
 
@@ -445,7 +473,9 @@ enum PillSnapshot {
         expectNoActivation("rebuilt bubble", [pill.panel, bubble.panel])
         bubble.hidesFromCapture = true
         expect(bubble.panel?.sharingType == NSWindow.SharingType.none, "opting out again excludes it")
+        bubble.send(.close)
         pill.setEnabled(false)
+        expect(!PointerWatcher.shared.isRunning, "pill off, bubble gone: pointer watcher stopped")
         expectNoActivation("pill hidden", [pill.panel, bubble.panel])
 
         print(ok

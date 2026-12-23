@@ -69,7 +69,8 @@ enum PillGeometryCheck {
                     bubble.send(.preview(LivePreviewSnapshot(stable: text)))
                     bubble.send(.recordingStopped)
                     bubble.send(.delivered(text: text))
-                    bubble.send(.hoverChanged(true))
+                    // Hovered (Copy and × shown): the pointer over the card.
+                    if let frame = bubble.panel?.frame { bubble.simulatePointer(at: NSPoint(x: frame.midX, y: frame.midY)) }
                     RunLoop.main.run(until: Date().addingTimeInterval(0.05))
                     if let frame = bubble.panel?.frame {
                         let card = frame.insetBy(dx: LiveBubbleCard.shadowRoom, dy: LiveBubbleCard.shadowRoom)
