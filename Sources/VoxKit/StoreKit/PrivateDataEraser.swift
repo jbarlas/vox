@@ -24,7 +24,7 @@ public struct EraseIncompleteError: Error, CustomStringConvertible, Equatable {
 /// | Trigger | Erases | Keeps |
 /// |---|---|---|
 /// | `.historyCleared` | `vocab/suggestions.json`, `vocab/corrections.jsonl`, `vocab/decisions.jsonl`, `vocab/rule-stats.json`, all of `issues/` | `vocab/rules.json` (owner decision) |
-/// | `.recordingsDeleted` | `issues/audio/` | |
+/// | `.recordingsDeleted`, `.flaggedClipsDeleted` | `issues/audio/` | |
 ///
 /// `words/` is not a target: `SessionHistory.clear()` deletes the sidecars
 /// itself, inside the history lock, atomically with the history (`WordsStore`).
@@ -61,12 +61,14 @@ public struct PrivateDataEraser: Sendable {
     public enum Trigger: String, Sendable, CaseIterable, Codable {
         case historyCleared
         case recordingsDeleted
+        /// Privacy & data's (or `vox issues`') Delete flagged clips.
+        case flaggedClipsDeleted
 
         /// The erase generations this trigger bumps.
         public var scopes: Set<EraseScope> {
             switch self {
             case .historyCleared: [.history, .audio]
-            case .recordingsDeleted: [.audio]
+            case .recordingsDeleted, .flaggedClipsDeleted: [.audio]
             }
         }
     }
@@ -161,7 +163,7 @@ public struct PrivateDataEraser: Sendable {
                 Target(kind: .file(files.ruleStatsFile), lock: files.ruleStatsLockFile),
                 Target(kind: .contents(of: files.issuesDirectory), lock: files.issuesLockFile),
             ]
-        case .recordingsDeleted:
+        case .recordingsDeleted, .flaggedClipsDeleted:
             return [Target(kind: .contents(of: files.issuesAudioDirectory), lock: files.issuesLockFile)]
         }
     }

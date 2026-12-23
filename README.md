@@ -779,6 +779,34 @@ of B with A as the reference, over all sessions and per session, with diffs in
 `[-only in A-]{+only in B+}` form. Neither model is ground truth, so the number
 measures how much they disagree; the diffs show where.
 
+### Flagging a dictation as wrong
+
+When Vox gets one wrong, flag it: in History, expand the row and click **Flag**
+(or right-click › Flag as Wrong…), or run `vox issues flag`. A flag keeps a
+copy of what Vox heard, what was pasted, the mode, model, app and the exact
+vocabulary prompt in `issues/issues.json`, and checks right away whether Smooth
+dropped four or more words with no "scratch that"-style cue. "What did you
+say?" is optional; it is kept as what you meant and never changes your
+vocabulary. With a kept recording, the clip is copied to `issues/audio/` and
+kept until you unflag it, even after the recordings period; deleting all
+recordings, turning recordings off, **Delete flagged clips** (Privacy & data)
+and clearing session history delete it. Everything stays on this Mac.
+
+```bash
+vox issues flag last --said "what I actually said"   # or a session id prefix
+vox issues list                                       # newest first; smooth? / clip / said marks
+vox issues show 3f2a9c1e                              # you said / Vox heard / pasted / the check
+vox issues unflag 3f2a9c1e                            # removes the flag and its clip
+vox issues delete-clips --yes                         # every flagged clip; the flags stay
+vox issues export ~/vox-issues                        # manifest.jsonl + audio/, owner-only, in a new folder
+```
+
+`vox issues export` refuses a folder inside a git work tree (`--allow-repo`)
+and a synced one: iCloud Drive, `~/Library/CloudStorage` (Dropbox, OneDrive,
+Google Drive), or Desktop and Documents while iCloud syncs them
+(`--allow-synced`). Each manifest line is `{id, audio, said, heard, pasted,
+mode, model, flagged_at, smooth_suspect, note}`.
+
 Insights keeps its own files next to it: `insights.jsonl` (one row of counts
 per dictation, no text) and `insights-analysis.jsonl` (LLM categories, topics,
 summaries, and the categories you moved by hand). On first run it backfills stats from `sessions.json`

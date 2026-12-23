@@ -58,6 +58,9 @@ struct RecentSessionsCard: View {
             }
             footer
         }
+        .sheet(item: $model.flagging) { item in
+            FlagSheet(model: model, item: item) { model.flagging = nil }
+        }
     }
 
     private var footer: some View {
@@ -91,6 +94,9 @@ private struct RecentSessionRow: View {
     @State private var copied = false
 
     private var expanded: Bool { model.expandedSession == item.id }
+    private var flagged: FlaggedIssue? { model.issues[item.id] }
+    /// Only a session still in history can be flagged (FR-7.1).
+    private var canFlag: Bool { item.text != nil }
     private var hovered: Bool { hovering || model.previewHover == item.id }
 
     /// The search hits only whisper's original (a word the mode changed).
@@ -121,7 +127,7 @@ private struct RecentSessionRow: View {
                     .font(.caption)
                     .foregroundStyle(VoxTheme.secondaryText)
                 }
-                SessionMeta(item: item)
+                SessionMeta(item: item, flagged: flagged != nil)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(GeometryReader { proxy in
@@ -171,6 +177,13 @@ private struct RecentSessionRow: View {
             if text.showsSwitch { Button("Copy Original Transcript") { copy(text.text(for: .original)) } }
         }
         Button(expanded ? "Collapse" : "Show Details") { toggle() }
+        if flagged != nil {
+            Divider()
+            Button("Unflag") { model.unflag(item.id) }
+        } else if canFlag {
+            Divider()
+            Button("Flag as Wrong…") { model.flagging = item }
+        }
     }
 
     // MARK: Expanded
@@ -185,15 +198,31 @@ private struct RecentSessionRow: View {
     private var expandedBody: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .center, spacing: 10) {
-                SessionMeta(item: item).frame(maxWidth: .infinity, alignment: .leading)
+                SessionMeta(item: item, flagged: flagged != nil).frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
                     .onTapGesture { toggle() }
+                // Left of Copy, so Copy keeps the hover slot; the meta line
+                // truncates to make room.
+                if flagged == nil, canFlag {
+                    Button {
+                        model.flagging = item
+                    } label: {
+                        Label("Flag", systemImage: "flag")
+                    }
+                    .voxButton(.secondary, size: .small)
+                    .fixedSize()
+                    .help("Flag as wrong: keep a copy of this dictation to see what went wrong.")
+                    .accessibilityLabel("Flag as wrong")
+                }
                 copySlot(visible: true)
             }
             if let text = item.text {
                 textBlock(text)
             } else {
                 notKept
+            }
+            if let flagged {
+                FlaggedIssueBox(flagged: flagged) { model.unflag(item.id) }
             }
             if model.recordedSessions.contains(item.id) {
                 RecordingControls(item: item, model: model)
@@ -540,9 +569,15 @@ private struct RetranscriptionBox: View {
 /// time · app · mode · category dot (or why there's no category).
 private struct SessionMeta: View {
     let item: InsightsSessionItem
+    var flagged = false
 
     var body: some View {
         HStack(spacing: 5) {
+            if flagged {
+                Label("Flagged", systemImage: "flag.fill")
+                    .foregroundStyle(VoxTheme.warningText)
+                Text("·")
+            }
             Text(parts.joined(separator: " · "))
             if let category = item.category {
                 Text("·")
