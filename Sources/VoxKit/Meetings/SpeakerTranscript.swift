@@ -148,11 +148,23 @@ public struct MeetingNotes: Codable, Sendable, Equatable {
     public var mode: String
     public var llmModel: String?
     public var createdAt: Date
+    /// Each speaker's label when the notes were written (the notes use
+    /// them), so a later rename can say the notes are out of date.
+    public var speakerLabels: [String: String]?
 
-    public init(text: String, mode: String, llmModel: String?, createdAt: Date) {
+    public init(text: String, mode: String, llmModel: String?, createdAt: Date, speakerLabels: [String: String]? = nil) {
         self.text = text
         self.mode = mode
         self.llmModel = llmModel
         self.createdAt = createdAt
+        self.speakerLabels = speakerLabels
+    }
+
+    /// Whether a speaker was renamed since these notes were written.
+    public func isStale(for transcript: SpeakerTranscript) -> Bool {
+        guard let speakerLabels else { return false }
+        return transcript.speakers.contains { speaker in
+            speakerLabels[speaker.id].map { $0 != speaker.label } ?? false
+        }
     }
 }

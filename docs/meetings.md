@@ -77,6 +77,7 @@ vox meeting transcribe call.m4a --speakers 2 --format json --out call.json
 vox meeting transcribe call.m4a --label 'Speaker 1=Alex' --label '2=Sam'
 vox meeting relabel call.json --label 'Speaker 2=Sam' --out call.json   # rename later, no re-transcription
 vox meeting relabel call.json --format txt           # convert
+vox meeting notes call.json --save                   # local LLM summary into the JSON
 vox meeting models                                   # status: backend, revision, size, folder
 vox meeting models download                          # 21.6 MB, checksummed
 vox meeting models remove
@@ -150,6 +151,50 @@ Offscreen checks (scratch `VOX_HOME` only):
 - `VoxApp --render-insights-snapshots DIR --check-meetings-import FILE` drives
   the real `MeetingsModel` through import, transcription, rename, both exports
   and delete. It needs the configured whisper model in that `VOX_HOME`.
+
+## Meeting notes
+
+An optional summary (Summary plus Action items) that is kept apart from the
+transcript:
+- In the pane, the Meeting notes card has **Write Notes**, Copy Notes,
+  Rewrite and Delete Notes.
+- On the CLI: `vox meeting notes call.json [--save]`.
+
+How notes are written:
+- `MeetingNotesWriter` runs the built-in `meeting-notes` mode through
+  `ModeRunner`, with the transcript in `<transcript>` tags and the output
+  guard off, since a summary is meant to be short.
+- A mode named `meeting-notes` in config.json replaces the prompt. It is not
+  a dictation mode and never appears in the mode menus.
+- **Local only:** the endpoint is resolved once (the global LLM after the
+  `meeting-notes` mode's overrides), and every request, part or merge, goes
+  to it. Each request is checked before it is sent. If the endpoint isn't on
+  this Mac, notes are refused, because a meeting holds other people's words.
+  The check is #78's `EndpointLocality` (`LLMConfig.keepsDataOnDevice`), the
+  rule for everything private: Ollama and LM Studio on this Mac, or a local
+  server listed in `llm.on_device_endpoints`, count as on this Mac. A loopback
+  proxy (the default LiteLLM on 127.0.0.1:4000), an Ollama cloud model
+  (`…-cloud`, `:cloud`) and a `*.localhost` name don't.
+- **Budgets:**
+  - A long meeting is summarized in parts of about 2,000 estimated tokens.
+    The estimate counts characters as well as words, so text without spaces
+    (Chinese, Japanese) is budgeted too. A longer turn is split, each piece
+    keeping its time and speaker.
+  - The parts' notes are merged in bounded rounds of at most about 2,000
+    tokens each, until one set remains. No request outgrows a small model's
+    context, which matters because Ollama truncates silently.
+- The request timeout is at least 300 s. **Stop** cancels a run and keeps
+  the previous notes.
+- **A failure never touches the transcript** or the saved JSON.
+  `vox meeting notes --save` also refuses to save if the file changed while
+  the notes were being written (a relabel, say). The notes are still printed.
+- Notes record the speaker names they used. After a rename, the card says
+  so and offers Rewrite.
+- Notes are stored in `notes` in the JSON. They are never part of the txt
+  export.
+
+Phase 2 (Start meeting with microphone plus system audio, then live) is
+designed in [meetings-phase2.md](meetings-phase2.md).
 
 ## Speaker transcript format (version 1)
 

@@ -362,6 +362,9 @@ private struct MeetingDetail: View {
     private var exportMenu: some View {
         Menu {
             Button("Copy Transcript") { model.copy(record) }
+            if record.transcript.notes != nil {
+                Button("Copy Notes") { model.copyNotes(record) }
+            }
             Divider()
             Button("Save as Text (.txt)…") { model.save(record, as: .txt) }
             Button("Save as JSON (.json)…") { model.save(record, as: .json) }
@@ -502,11 +505,101 @@ private struct TranscriptRow: View {
     }
 }
 
-/// Hooks later pieces of the detail plug into (Meeting notes).
+/// The detail's optional pieces, between the speakers and the transcript.
 enum MeetingExtras {
     @ViewBuilder
     static func notes(model: MeetingsModel, record: MeetingRecord) -> some View {
-        EmptyView()
+        MeetingNotesCard(model: model, record: record)
+    }
+}
+
+/// Meeting notes: a summary and action items from the local LLM, clearly
+/// apart from the transcript (its own card, its own Copy, never in the
+/// labeled-text export).
+private struct MeetingNotesCard: View {
+    @ObservedObject var model: MeetingsModel
+    let record: MeetingRecord
+
+    var body: some View {
+        let writer = model.notesWriter
+        let running = model.notesJob?.id == record.id
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text("Meeting notes").font(VoxTheme.sectionFont).foregroundStyle(VoxTheme.headerText)
+                Text(subtitle(writer))
+                    .font(.caption)
+                    .foregroundStyle(VoxTheme.secondaryText)
+                    .lineLimit(1)
+                Spacer()
+            }
+            .padding(.horizontal, 4)
+            VStack(alignment: .leading, spacing: 10) {
+                if let notes = record.transcript.notes, !running {
+                    if notes.isStale(for: record.transcript) {
+                        Text("A speaker was renamed after these notes were written. Rewrite to use the new names.")
+                            .font(.system(size: 12))
+                            .foregroundStyle(VoxTheme.secondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Text(notes.text)
+                        .font(.system(size: 13))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .textSelection(.enabled)
+                    HStack(spacing: 8) {
+                        Button("Copy Notes") { model.copyNotes(record) }
+                        Button("Rewrite") { model.writeNotes(record) }
+                            .disabled(model.notesJob != nil)
+                        Spacer()
+                        Button("Delete Notes") {
+                            DestructiveAlert.confirm(.deleteMeetingNotes) { model.deleteNotes(record.id) }
+                        }
+                        .voxButton(.destructive, size: .small)
+                    }
+                } else if running {
+                    ProgressView(value: model.notesJob?.progress ?? 0).tint(VoxTheme.accent)
+                    HStack {
+                        Text("Writing notes with \(writer.endpoint.model)…")
+                            .font(.system(size: 12))
+                            .foregroundStyle(VoxTheme.secondaryText)
+                        Spacer()
+                        Button("Stop") { model.cancelNotes() }
+                            .voxButton(size: .small)
+                    }
+                } else {
+                    Text(writer.isLocal
+                        ? "A short summary and the action items, written by your LLM on this Mac. The transcript stays as it is."
+                        : "Meeting notes only use an LLM on this Mac, and these would go to \(writer.endpoint.destinationDescription). Choose a model on this Mac (LLM settings), such as Ollama, to write notes.")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(VoxTheme.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Write Notes") { model.writeNotes(record) }
+                        .voxButton(.primary, size: .small)
+                        .disabled(!writer.isLocal || model.notesJob != nil || record.transcript.segments.isEmpty)
+                }
+                if let error = model.notesErrors[record.id] {
+                    HStack(alignment: .top, spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(VoxTheme.warningText)
+                        Text("Couldn't write notes: \(error)")
+                            .font(.system(size: 12))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                    }
+                }
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .voxCard()
+        }
+    }
+
+    /// "local model · phi4-mini · Meeting notes mode"
+    private func subtitle(_ writer: MeetingNotesWriter) -> String {
+        if let notes = record.transcript.notes {
+            return ["local model", notes.llmModel, notes.createdAt.formatted(.dateTime.month(.abbreviated).day().hour().minute())]
+                .compactMap { $0 }.joined(separator: " · ")
+        }
+        return writer.isLocal ? "local model · \(writer.endpoint.model)" : "needs a local model"
     }
 }
 

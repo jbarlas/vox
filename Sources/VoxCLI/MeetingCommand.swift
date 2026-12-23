@@ -13,7 +13,7 @@ struct Meeting: AsyncParsableCommand {
             diarizer for who spoke when. Nothing is sent anywhere, and nothing \
             is written to session history, Insights or recordings.
             """,
-        subcommands: [Transcribe.self, Relabel.self, Models.self],
+        subcommands: [Transcribe.self, Relabel.self, Notes.self, Models.self],
         defaultSubcommand: Transcribe.self
     )
 }
@@ -179,6 +179,60 @@ extension Meeting {
                 var transcript = try SpeakerTranscriptFile.read(Data(contentsOf: url))
                 try SpeakerLabels.apply(assignments, to: &transcript)
                 try output.emit(transcript, updating: url)
+            } catch {
+                let voxError = voxError(from: error)
+                voxError.printToStderr()
+                throw ExitCode(voxError.exitCode)
+            }
+        }
+    }
+
+    struct Notes: AsyncParsableCommand {
+        static let configuration = CommandConfiguration(
+            commandName: "notes",
+            abstract: "Write meeting notes (summary and action items) for a saved JSON transcript with your local LLM.",
+            discussion: """
+                Uses the "meeting-notes" mode (built in; a mode of that name in \
+                config.json replaces its prompt) through the configured LLM, \
+                which must be on this Mac: a meeting holds other people's words. \
+                Prints the notes. --save also stores them in the JSON file's \
+                "notes", kept apart from the transcript, unless the file changed \
+                while they were written. A failure changes nothing.
+                """
+        )
+
+        @Argument(help: "A speaker transcript JSON file.")
+        var file: String
+
+        @Flag(help: "Store the notes in the JSON file too.")
+        var save = false
+
+        @OptionGroup var configOptions: ConfigOptions
+
+        @Flag(name: .shortAndLong, help: "Suppress progress messages on stderr.")
+        var quiet = false
+
+        func run() async throws {
+            do {
+                let url = URL(fileURLWithPath: (file as NSString).expandingTildeInPath)
+                let original = try Data(contentsOf: url)
+                var transcript = try SpeakerTranscriptFile.read(original)
+                let writer = MeetingNotesWriter(config: try configOptions.loadConfig())
+                guard writer.isLocal else { throw writer.notLocalError }
+                if !quiet { Stderr.write("Writing notes with \(writer.endpoint.model)…") }
+                let notes = try await writer.write(transcript)
+                Stdout.write(notes.text)
+                if save {
+                    // Writing notes takes minutes: if the file changed
+                    // meanwhile (a relabel, say), saving the copy read at the
+                    // start would undo it. The notes are printed above either way.
+                    guard (try? Data(contentsOf: url)) == original else {
+                        throw VoxError(code: .output, message: "\(url.lastPathComponent) changed while the notes were being written, so they weren't saved", detail: "The notes are printed above; run again to save them.")
+                    }
+                    transcript.notes = notes
+                    try Data(try SpeakerTranscriptFormat.json.render(transcript).utf8).write(to: url, options: .atomic)
+                    if !quiet { Stderr.write("Saved to \(url.path).") }
+                }
             } catch {
                 let voxError = voxError(from: error)
                 voxError.printToStderr()
