@@ -79,6 +79,8 @@ struct PopoverView: View {
                         Text("Open Vox").foregroundStyle(Color.primary)
                         Text("⌘O").foregroundStyle(VoxTheme.secondaryText)
                     }
+                    .lineLimit(1)
+                    .fixedSize()
                 }
                 .buttonStyle(.plain)
                 .keyboardShortcut("o")
@@ -88,11 +90,15 @@ struct PopoverView: View {
                 Button { state.setPillShown(!state.config.feedback.showsPill) } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "capsule").foregroundStyle(VoxTheme.secondaryText)
-                        Text(state.config.feedback.showsPill ? "Hide Vox pill" : "Show Vox pill")
+                        Text(state.config.feedback.showsPill ? "Hide pill" : "Show pill")
                             .foregroundStyle(Color.primary)
                     }
+                    .lineLimit(1)
+                    .fixedSize()
                 }
                 .buttonStyle(.plain)
+                .help(state.config.feedback.showsPill ? "Hide the Vox pill" : "Show the Vox pill")
+                .accessibilityLabel(state.config.feedback.showsPill ? "Hide Vox pill" : "Show Vox pill")
                 Spacer(minLength: 4)
                 Button { NSApp.terminate(nil) } label: {
                     HStack(spacing: 6) {
