@@ -25,4 +25,32 @@ public enum SidebarChrome {
         }
         return true
     }
+
+    /// The floating sidebar panel's frame in the window (top-left origin):
+    /// `VoxSidebar` pads it 8 pt from the window's top, left and bottom.
+    public static let panelInset: CGFloat = 8
+
+    /// How far the traffic lights sit inside the panel's top-left corner,
+    /// as in macOS 26's own floating-sidebar windows: clear of the 16 pt
+    /// corner, on the glass.
+    public static let lightsInset: CGFloat = 12
+
+    /// Where each traffic light goes (top-left origins, window coordinates
+    /// with a top-left origin): in a row from the panel's corner, inset by
+    /// `lightsInset`, keeping AppKit's own size and spacing for each button.
+    /// `sizes` and `spacing` come from the window's real buttons.
+    public static func lightOrigins(panel: CGRect, sizes: [CGSize], spacing: CGFloat, inset: CGFloat = lightsInset) -> [CGPoint] {
+        var x = panel.minX + inset
+        let rowHeight = sizes.map(\.height).max() ?? 0
+        return sizes.map { size in
+            defer { x += size.width + spacing }
+            return CGPoint(x: x, y: panel.minY + inset + (rowHeight - size.height) / 2)
+        }
+    }
+
+    /// The panel's frame for a window content of `size`, when it hasn't
+    /// been laid out yet.
+    public static func defaultPanel(width: CGFloat, height: CGFloat) -> CGRect {
+        CGRect(x: panelInset, y: panelInset, width: width, height: max(0, height - 2 * panelInset))
+    }
 }

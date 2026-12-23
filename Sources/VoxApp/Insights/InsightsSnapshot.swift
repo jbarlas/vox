@@ -618,6 +618,10 @@ enum InsightsSnapshot {
                 return CGRect(x: r.minX, y: content.bounds.height - r.maxY, width: r.width, height: r.height)
             }
         let lights = buttons.reduce(CGRect.null) { $0.union($1) }
+        let clickable = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton]
+            .compactMap { window.standardWindowButton($0) }
+            .allSatisfy { button in button.superview.map { $0.bounds.contains(button.frame) } ?? false }
+        expect(clickable, "every traffic light lies inside its title bar, so it draws whole and takes clicks")
         let panel = VoxSidebar.measuredFrame
         let actual = content.bounds.size
         print("traffic lights \(lights), sidebar panel \(panel) in a \(Int(actual.width))×\(Int(actual.height)) window (asked \(Int(size.width))×\(Int(size.height)))")
@@ -626,6 +630,13 @@ enum InsightsSnapshot {
         expect(
             SidebarChrome.contains(panel: panel, radius: VoxSidebar.radius, lights, margin: 4),
             "traffic lights \(lights) on the sidebar panel \(panel) at \(size)"
+        )
+        // Placed by TrafficLightPlacer, not left at AppKit's spot: the row
+        // starts SidebarChrome.lightsInset inside the panel's corner.
+        let inset = SidebarChrome.lightsInset
+        expect(
+            abs(lights.minX - (panel.minX + inset)) < 1 && abs(lights.minY - (panel.minY + inset)) < 1.5,
+            "traffic lights \(lights) start \(inset) pt inside the panel's corner \(panel.origin) at \(size)"
         )
     }
 

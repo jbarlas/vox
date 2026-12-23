@@ -140,6 +140,26 @@ final class VoxColorSpecTests: XCTestCase {
 }
 
 final class SidebarChromeTests: XCTestCase {
+    func testLightsSitInsideThePanelCorner() {
+        let panel = SidebarChrome.defaultPanel(width: 212, height: 640)
+        XCTAssertEqual(panel, CGRect(x: 8, y: 8, width: 212, height: 624))
+        let sizes = Array(repeating: CGSize(width: 14, height: 16), count: 3)
+        let origins = SidebarChrome.lightOrigins(panel: panel, sizes: sizes, spacing: 6)
+        XCTAssertEqual(origins, [CGPoint(x: 20, y: 20), CGPoint(x: 40, y: 20), CGPoint(x: 60, y: 20)])
+        let row = zip(origins, sizes).map { CGRect(origin: $0, size: $1) }.reduce(CGRect.null) { $0.union($1) }
+        XCTAssertTrue(SidebarChrome.contains(panel: panel, radius: 16, row, margin: 4))
+        // AppKit's default spot, the window's own corner, is off the panel.
+        XCTAssertFalse(SidebarChrome.contains(panel: panel, radius: 16, CGRect(x: 7, y: 6, width: 54, height: 16)))
+    }
+
+    func testLightsKeepEachButtonsSizeAndCentreTheRow() {
+        let panel = CGRect(x: 8, y: 8, width: 200, height: 400)
+        let origins = SidebarChrome.lightOrigins(
+            panel: panel, sizes: [CGSize(width: 14, height: 16), CGSize(width: 12, height: 12), CGSize(width: 14, height: 16)], spacing: 8
+        )
+        XCTAssertEqual(origins, [CGPoint(x: 20, y: 20), CGPoint(x: 42, y: 22), CGPoint(x: 62, y: 20)])
+    }
+
     private let panel = CGRect(x: 8, y: 8, width: 212, height: 624)
 
     func testLightsInsetOnThePanel() {

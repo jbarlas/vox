@@ -99,10 +99,11 @@ final class VoxWindowController: NSObject, NSWindowDelegate {
     }
 
     /// Hidden title bar: the content runs to the top edge. An empty unified
-    /// toolbar makes macOS lay the traffic lights out inset from the window
-    /// corner, on the floating sidebar's glass, as in its own Liquid Glass
-    /// apps; with no toolbar they sit in the window's corner, outside the
-    /// inset panel. The offscreen renders use the same chrome.
+    /// toolbar gives the title bar the height for the traffic lights to sit
+    /// inset on the floating sidebar's glass, and `TrafficLightPlacer` puts
+    /// them there (`SidebarChrome.lightOrigins`): left to AppKit they can
+    /// stay in the window's corner, outside the inset panel (seen on macOS
+    /// 27). The offscreen renders use the same chrome.
     static func applyChrome(to window: NSWindow) {
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
@@ -113,6 +114,7 @@ final class VoxWindowController: NSObject, NSWindowDelegate {
         // No line or band under the (empty) toolbar on macOS 13–15, where
         // a unified toolbar can draw one over content scrolled beneath it.
         window.titlebarSeparatorStyle = .none
+        TrafficLightPlacer.install(in: window)
     }
 
     // Full screen hides the traffic lights, so the toolbar band would only
@@ -122,7 +124,13 @@ final class VoxWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowDidExitFullScreen(_ notification: Notification) {
-        (notification.object as? NSWindow)?.toolbar?.isVisible = true
+        guard let window = notification.object as? NSWindow else { return }
+        window.toolbar?.isVisible = true
+        TrafficLightPlacer.place(in: window)
+    }
+
+    func windowDidResize(_ notification: Notification) {
+        (notification.object as? NSWindow).map(TrafficLightPlacer.place(in:))
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -144,5 +152,76 @@ final class VoxWindowController: NSObject, NSWindowDelegate {
             case .closeAuxiliaryWindows: host.closeAuxiliaryWindows()
             }
         }
+    }
+}
+
+/// Moves the window's traffic lights onto the floating sidebar panel, at
+/// `SidebarChrome.lightOrigins`. AppKit lays the title bar out again (on a
+/// resize, a key change, a full-screen exit) and puts them back in its own
+/// spot, so each button's frame changes are watched and the lights are
+/// re-placed after every move AppKit makes.
+@MainActor
+enum TrafficLightPlacer {
+    static let buttonTypes: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
+    private static var observerKey: UInt8 = 0
+    /// Set while the lights move: each move posts a frame change, which must
+    /// not start another placement part-way through this one.
+    private static var placing = false
+
+    static func install(in window: NSWindow) {
+        defer { place(in: window) }
+        guard objc_getAssociatedObject(window, &observerKey) == nil else { return }
+        let observers = Observers()
+        // AppKit's own spacing between the buttons, read before any move.
+        let initial = buttonTypes.compactMap { window.standardWindowButton($0) }
+        if initial.count == buttonTypes.count {
+            observers.spacing = max(0, initial[1].frame.minX - initial[0].frame.maxX)
+        }
+        for button in buttonTypes.compactMap({ window.standardWindowButton($0) }) {
+            button.postsFrameChangedNotifications = true
+            observers.tokens.append(NotificationCenter.default.addObserver(
+                forName: NSView.frameDidChangeNotification, object: button, queue: .main
+            ) { [weak window] _ in
+                MainActor.assumeIsolated { window.map(place(in:)) }
+            })
+        }
+        observers.tokens.append(NotificationCenter.default.addObserver(
+            forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main
+        ) { [weak window] _ in
+            MainActor.assumeIsolated { window.map(place(in:)) }
+        })
+        objc_setAssociatedObject(window, &observerKey, observers, .OBJC_ASSOCIATION_RETAIN)
+    }
+
+    static func place(in window: NSWindow) {
+        guard !placing, !window.styleMask.contains(.fullScreen), let content = window.contentView else { return }
+        let buttons = buttonTypes.compactMap { window.standardWindowButton($0) }
+        guard buttons.count == buttonTypes.count, let titlebar = buttons[0].superview else { return }
+        let height = content.bounds.height
+        let measured = VoxSidebar.measuredFrame
+        let panel = measured.isNull || measured.isEmpty
+            ? SidebarChrome.defaultPanel(width: VoxWindowView.sidebarWidth, height: height)
+            : measured
+        let spacing = (objc_getAssociatedObject(window, &observerKey) as? Observers)?.spacing ?? 6
+        placing = true
+        defer { placing = false }
+        let origins = SidebarChrome.lightOrigins(panel: panel, sizes: buttons.map(\.frame.size), spacing: spacing)
+        for (button, origin) in zip(buttons, origins) {
+            // Top-left window coordinates to the title bar's own.
+            let inWindow = NSRect(x: origin.x, y: height - origin.y - button.frame.height, width: button.frame.width, height: button.frame.height)
+            var target = titlebar.convert(inWindow, from: nil).origin
+            // Never outside the title bar: a button there draws clipped and
+            // takes no clicks. A short title bar gets them as low as it allows.
+            target.y = min(max(target.y, titlebar.bounds.minY), titlebar.bounds.maxY - button.frame.height)
+            if abs(button.frame.minX - target.x) > 0.25 || abs(button.frame.minY - target.y) > 0.25 {
+                button.setFrameOrigin(target)
+            }
+        }
+    }
+
+    private final class Observers {
+        var tokens: [NSObjectProtocol] = []
+        var spacing: CGFloat = 6
+        deinit { tokens.forEach(NotificationCenter.default.removeObserver) }
     }
 }

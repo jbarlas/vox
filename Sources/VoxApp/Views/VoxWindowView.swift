@@ -36,6 +36,7 @@ struct VoxWindowView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .background { backdrop }
+        .modifier(GlassWindowChrome())
         .tint(VoxTheme.accent)
         // No SwiftUI minimum here: it would apply below the toolbar band
         // and grow the window's real minimum by its height. The window's
@@ -263,5 +264,24 @@ struct ConfigErrorBanner: View {
         .voxEdge(RoundedRectangle(cornerRadius: 12, style: .continuous), contrast.voxIncreased ? VoxTheme.warningTint : nil)
         .padding(.horizontal, 24)
         .padding(.top, 12)
+    }
+}
+
+/// The empty toolbar (`VoxWindowController.applyChrome`) is there only to
+/// put the traffic lights on the sidebar's glass. Its band and the top
+/// scroll-edge blur would lay an opaque strip across the window, so both
+/// are hidden: the backdrop and the floating glass run to the top edge, as
+/// in #58.
+private struct GlassWindowChrome: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 26, *) {
+            content
+                .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+                .scrollEdgeEffectHidden(true, for: .top)
+        } else if #available(macOS 15, *) {
+            content.toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        } else {
+            content
+        }
     }
 }
