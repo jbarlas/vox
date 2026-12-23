@@ -205,6 +205,9 @@ extension Stats {
         @Flag(help: "Only delete topics and summaries, keep the stats.")
         var summariesOnly = false
 
+        @Flag(help: "Delete without asking (required when not run from a terminal).")
+        var yes = false
+
         func validate() throws {
             let chosen = [all, before != nil, app != nil].filter { $0 }.count
             if summariesOnly && chosen == 0 { return }
@@ -213,8 +216,17 @@ extension Stats {
             }
         }
 
+        /// What this run deletes, for the prompt.
+        private var confirmation: DestructiveConfirmation {
+            if summariesOnly { return .deleteSummaries }
+            if all { return .deleteInsightsData }
+            if let before { return .forgetBefore(before) }
+            return .forgetApp(app ?? "this app")
+        }
+
         func run() async throws {
             let store = InsightsStore(paths: configOptions.paths)
+            try confirmDestructive(confirmation, yes: yes)
             if summariesOnly && !all && before == nil && app == nil {
                 try store.forgetAnalyses()
                 Stdout.write("Deleted all topics and summaries.")

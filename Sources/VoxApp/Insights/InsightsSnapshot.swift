@@ -338,7 +338,13 @@ enum InsightsSnapshot {
         var ok = true
         let cases: [(String, DestructiveConfirmation)] = [
             ("clear-history", .clearHistory(entries: 42, recordings: 7)),
+            ("trim-history", .trimHistory(limit: 40, entries: 42)),
             ("delete-recordings", .deleteRecordings(count: 7, bytes: 210_000)),
+            ("stop-keeping-recordings", .stopKeepingRecordings(count: 7, bytes: 210_000)),
+            ("delete-insights", .deleteInsightsData),
+            ("delete-summaries", .deleteSummaries),
+            ("delete-history-backups", .deleteHistoryBackups),
+            ("forget-app", .forgetApp("Slack")),
         ]
         for (name, confirmation) in cases {
             let alert = DestructiveAlert.make(confirmation)
@@ -351,6 +357,18 @@ enum InsightsSnapshot {
             expect(buttons.first?.title == DestructiveConfirmation.cancelTitle && buttons.first?.keyEquivalent == "\r", "Cancel is the default button")
             expect(buttons.last?.title == confirmation.confirmTitle && buttons.last?.hasDestructiveAction == true, "destructive button")
             expect(buttons.last?.keyEquivalent != "\r", "destructive button isn't the default")
+            // Escape (and ⌘.) cancel; Return isn't taken by the monitor (it
+            // goes to Cancel, the default button).
+            func key(_ characters: String, code: UInt16, flags: NSEvent.ModifierFlags = []) -> NSEvent? {
+                NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+                    windowNumber: alert.window.windowNumber, context: nil,
+                    characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code
+                )
+            }
+            expect(key("\u{1b}", code: 53).flatMap { DestructiveAlert.escapeResponse(to: $0, in: alert) } == .alertFirstButtonReturn, "Escape cancels")
+            expect(key(".", code: 47, flags: .command).flatMap { DestructiveAlert.escapeResponse(to: $0, in: alert) } == .alertFirstButtonReturn, "⌘. cancels")
+            expect(key("\r", code: 36).flatMap { DestructiveAlert.escapeResponse(to: $0, in: alert) } == nil, "Return left to the default button")
             for appearance in [NSAppearance.Name.aqua, .darkAqua] {
                 alert.window.appearance = NSAppearance(named: appearance)
                 alert.layout()
@@ -358,12 +376,23 @@ enum InsightsSnapshot {
                     let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)
                 else { continue }
                 view.cacheDisplay(in: view.bounds, to: bitmap)
+                // Flatten onto the panel colour: the content view draws no
+                // window background, so dark text would sit on transparency.
+                guard let flat = view.bitmapImageRepForCachingDisplay(in: view.bounds),
+                    let context = NSGraphicsContext(bitmapImageRep: flat)
+                else { continue }
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = context
+                NSColor(white: appearance == .darkAqua ? 0.19 : 0.96, alpha: 1).setFill()
+                NSRect(origin: .zero, size: flat.size).fill()
+                bitmap.draw(in: NSRect(origin: .zero, size: flat.size), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+                NSGraphicsContext.restoreGraphicsState()
                 let url = output.appendingPathComponent("alert-\(name)-\(appearance == .darkAqua ? "dark" : "light").png")
-                try? bitmap.representation(using: .png, properties: [:])?.write(to: url)
+                try? flat.representation(using: .png, properties: [:])?.write(to: url)
                 print(url.path)
             }
         }
-        print(ok ? "destructive alerts: critical, Cancel default, destructive button styled" : "destructive alerts: FAILED")
+        print(ok ? "destructive alerts: \(cases.count) alerts critical, Cancel default, Escape cancels, destructive button styled" : "destructive alerts: FAILED")
         return ok
     }
 
