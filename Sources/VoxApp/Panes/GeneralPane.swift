@@ -366,7 +366,7 @@ private struct HotkeyRecorderButton: View {
                 }
             }
             if let warning {
-                Text(warning).font(.caption).foregroundStyle(.orange)
+                Text(warning).font(.caption).foregroundStyle(VoxTheme.warningText)
             }
         }
         .onDisappear { stopRecording() }

@@ -53,7 +53,7 @@ struct AppModesPane: View {
                 unreadableNote
             }
             if let error {
-                Text(error).font(.caption).foregroundStyle(.orange)
+                Text(error).font(.caption).foregroundStyle(VoxTheme.warningText)
             }
         }
         .onAppear { unreadable = loadUnreadable() }
@@ -80,7 +80,7 @@ struct AppModesPane: View {
                 Group {
                     if missing {
                         Text("Mode '\(rule.mode)' no longer exists; uses \(config.defaultMode)")
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(VoxTheme.warningText)
                     } else if let count {
                         Text("\(count) \(count == 1 ? "dictation" : "dictations") in the last 30 days")
                     } else {
@@ -200,7 +200,7 @@ struct AppModesPane: View {
                     : "\(count) entries in config.json's app_modes can't be read",
                 systemImage: "exclamationmark.triangle"
             )
-            .foregroundStyle(.orange)
+            .foregroundStyle(VoxTheme.warningText)
             Text("Vox ignores \(count == 1 ? "it" : "them") and keeps \(count == 1 ? "it" : "them") in the file unchanged. Fix or remove \(count == 1 ? "it" : "them") there: \(unreadable.map(\.message).joined(separator: "; ")).")
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

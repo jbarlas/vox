@@ -392,6 +392,31 @@ enum InsightsSnapshot {
             expect(window.styleMask.contains(.fullSizeContentView), "full-size content")
             expect(window.contentMinSize == VoxWindow.minimumSize, "minimum size")
             expect(window.delegate === controller, "window delegate")
+            // The traffic lights sit on the sidebar's glass, clear of its
+            // rounded corner.
+            if let content = window.contentView {
+                // An unshown window's SwiftUI content only updates when drawn.
+                content.layoutSubtreeIfNeeded()
+                if let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds) {
+                    content.cacheDisplay(in: content.bounds, to: bitmap)
+                }
+                RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+                let buttons = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton]
+                    .compactMap { window.standardWindowButton($0) }
+                    .map { button -> CGRect in
+                        // Window coordinates, flipped to top-left like SwiftUI's.
+                        let r = button.convert(button.bounds, to: nil)
+                        return CGRect(x: r.minX, y: content.bounds.height - r.maxY, width: r.width, height: r.height)
+                    }
+                let lights = buttons.reduce(CGRect.null) { $0.union($1) }
+                let panel = VoxSidebar.measuredFrame
+                print("traffic lights \(lights), sidebar panel \(panel)")
+                expect(buttons.count == 3 && !panel.isEmpty, "traffic lights and sidebar measured")
+                expect(
+                    SidebarChrome.contains(panel: panel, radius: VoxSidebar.radius, lights, margin: 4),
+                    "traffic lights \(lights) on the sidebar panel \(panel)"
+                )
+            }
         } else {
             expect(false, "window created")
         }
@@ -520,10 +545,7 @@ enum InsightsSnapshot {
             backing: .buffered,
             defer: false
         )
-        if hiddenTitleBar {
-            window.titleVisibility = .hidden
-            window.titlebarAppearsTransparent = true
-        }
+        if hiddenTitleBar { VoxWindowController.applyChrome(to: window) }
         window.appearance = NSAppearance(named: appearance)
         let host = NSHostingView(rootView: view.frame(width: size.width, height: size.height))
         host.frame = NSRect(origin: .zero, size: size)
@@ -554,7 +576,7 @@ enum InsightsSnapshot {
             }
         }
         image.draw(in: bounds)
-        if desktop { drawTrafficLights(in: bounds) }
+        if desktop { drawTrafficLights(of: window, in: bounds) }
         NSGraphicsContext.restoreGraphicsState()
         try? flattened.representation(using: .png, properties: [:])?.write(to: url)
     }
@@ -573,11 +595,17 @@ enum InsightsSnapshot {
 
     /// The window's close / minimise / zoom buttons, which an offscreen
     /// hosting view doesn't draw, at their usual spot.
-    private static func drawTrafficLights(in bounds: NSRect) {
+    /// Stand-ins for the traffic lights, where the window lays the real
+    /// ones out (they don't draw into a cached view).
+    private static func drawTrafficLights(of window: NSWindow, in bounds: NSRect) {
         let colors = [NSColor(srgbRed: 1, green: 0.37, blue: 0.34, alpha: 1), NSColor(srgbRed: 1, green: 0.74, blue: 0.18, alpha: 1), NSColor(srgbRed: 0.16, green: 0.79, blue: 0.25, alpha: 1)]
-        for (index, color) in colors.enumerated() {
+        let buttons = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].compactMap { window.standardWindowButton($0) }
+        for (button, color) in zip(buttons, colors) {
+            // Window coordinates (bottom-left), the same as the bitmap's.
+            let frame = button.convert(button.bounds, to: nil)
+            let side = min(frame.width, frame.height, 14) - 1
             color.setFill()
-            NSBezierPath(ovalIn: NSRect(x: 20 + CGFloat(index) * 20, y: bounds.height - 20 - 6, width: 12, height: 12)).fill()
+            NSBezierPath(ovalIn: NSRect(x: frame.midX - side / 2, y: frame.midY - side / 2, width: side, height: side)).fill()
         }
     }
 

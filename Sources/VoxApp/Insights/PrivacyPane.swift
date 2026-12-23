@@ -331,7 +331,7 @@ struct PrivacyPane: View {
                 "Transcript text is sent to \(llm.endpointHost) (\(llm.model)) for analysis. That host is not on this Mac.",
                 systemImage: "exclamationmark.triangle.fill"
             )
-            .foregroundStyle(.orange)
+            .foregroundStyle(VoxTheme.warningText)
             .font(.callout)
         } else {
             Label("Runs on this Mac: \(llm.baseURL) · \(llm.model)", systemImage: "lock.fill")
@@ -437,11 +437,11 @@ struct PrivacyPane: View {
             if model.configUnreadable {
                 Label("Vox can't read config.json, so this shows Off rather than your setting. Until the file is fixed, nothing new is recorded and nothing is deleted.", systemImage: "exclamationmark.triangle")
                     .font(.callout)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(VoxTheme.warningText)
             } else if model.keepRecordings == .notSet {
                 Label("Not set: an older version of Vox may have removed this setting. The \(recordingCount) below are kept and don't expire, and nothing new is recorded. Pick a period, or Off to delete them.", systemImage: "exclamationmark.triangle")
                     .font(.callout)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(VoxTheme.warningText)
             } else if !model.keepRecordings.isKnown {
                 Label("Set by a newer version of Vox. This version doesn't record and deletes nothing until you pick a period.", systemImage: "info.circle")
                     .font(.callout)
@@ -450,7 +450,7 @@ struct PrivacyPane: View {
             if model.keepRecordings.isOn, !model.keepsHistory {
                 Label("Session history is off, so no audio is kept: each recording is filed under its history entry.", systemImage: "exclamationmark.triangle")
                     .font(.callout)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(VoxTheme.warningText)
             }
             LabeledContent {
                 HStack {

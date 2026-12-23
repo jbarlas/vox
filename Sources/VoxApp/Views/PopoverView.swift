@@ -43,7 +43,7 @@ struct PopoverView: View {
                     HStack {
                         Text("Pasting needs Accessibility access.")
                             .font(.caption)
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(VoxTheme.warningText)
                         Button("Grant…") { state.requestAccessibility() }
                             .voxLink()
                             .font(.caption)
@@ -51,7 +51,7 @@ struct PopoverView: View {
                     if state.grantRequested.contains(.accessibility) {
                         Text(PermissionSettingsPane.accessibility.alreadyListedHint)
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(VoxTheme.secondaryText)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }

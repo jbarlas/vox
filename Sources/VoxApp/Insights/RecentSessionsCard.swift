@@ -311,7 +311,7 @@ private struct RecentSessionRow: View {
             if let failure = text.modeFailure {
                 Label("\(failure). Vox delivered the original transcript instead.", systemImage: "exclamationmark.triangle")
                     .font(.caption)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(VoxTheme.warningText)
             } else if !text.showsSwitch {
                 Text(item.row.modeKind == .raw || item.row.mode == "raw"
                     ? "Raw mode pastes the transcript as is."
@@ -466,7 +466,7 @@ private struct RetranscriptionBox: View {
             case .failed(let message):
                 Label(message, systemImage: "exclamationmark.triangle")
                     .font(.caption)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(VoxTheme.warningText)
             case .done(let text):
                 Text(Self.diff(reference: original, hypothesis: text))
                     .lineSpacing(2)
@@ -558,7 +558,7 @@ private struct SessionMeta: View {
             if item.text?.modeFailure != nil {
                 Text("·")
                 Label("mode failed", systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(VoxTheme.warningText)
             }
         }
         .font(.caption)

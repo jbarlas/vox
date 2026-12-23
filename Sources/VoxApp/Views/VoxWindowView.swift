@@ -97,7 +97,11 @@ struct VoxSidebar: View {
     let select: (VoxSection) -> Void
     @Environment(\.colorScheme) private var scheme
 
-    private static let radius: CGFloat = 16
+    static let radius: CGFloat = 16
+    /// The panel's frame in the window's content (top-left origin), as
+    /// last laid out; `--check-window-presence` checks the traffic lights
+    /// against it.
+    nonisolated(unsafe) static var measuredFrame = CGRect.null
 
     var body: some View {
         ScrollView(showsIndicators: false) {
@@ -105,7 +109,7 @@ struct VoxSidebar: View {
                 ForEach(VoxSection.Group.allCases) { group in
                     Text(group.title)
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(VoxTheme.headerText)
                         .padding(.leading, 10)
                         .padding(.top, 12)
                         .padding(.bottom, 3)
@@ -122,6 +126,12 @@ struct VoxSidebar: View {
         }
         .frame(maxHeight: .infinity)
         .modifier(SidebarPanel(radius: Self.radius))
+        .background(GeometryReader { geometry in
+            let frame = geometry.frame(in: .global)
+            Color.clear
+                .onAppear { VoxSidebar.measuredFrame = frame }
+                .onChange(of: frame) { VoxSidebar.measuredFrame = $0 }
+        })
         .voxArrowKeys { direction in
             let order = VoxSection.Group.allCases.flatMap(\.sections)
             guard let index = order.firstIndex(of: selection) else { return }
@@ -216,7 +226,7 @@ struct ConfigErrorBanner: View {
         VStack(alignment: .leading, spacing: 6) {
             Label("Vox can't read its settings file", systemImage: "exclamationmark.triangle.fill")
                 .font(.callout.weight(.semibold))
-                .foregroundStyle(.orange)
+                .foregroundStyle(VoxTheme.warningText)
             Text(state.usingFallbackConfig
                 ? "Until it's fixed, Vox uses default settings with history, Insights, recordings and analysis turned off, and won't save changes over the file. Fix it, then reload."
                 : "Vox keeps the settings it last read, and won't save changes over the file until it's fixed. Fix it, then reload.")

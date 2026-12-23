@@ -27,13 +27,13 @@ struct OutputPane: View {
                     HStack {
                         Text("Auto-paste needs Accessibility permission.")
                             .font(.caption)
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(VoxTheme.warningText)
                         Button("Grant…") { state.requestAccessibility() }
                     }
                     if state.grantRequested.contains(.accessibility) {
                         Text(PermissionSettingsPane.accessibility.alreadyListedHint)
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(VoxTheme.secondaryText)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }

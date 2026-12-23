@@ -87,7 +87,7 @@ struct ModesPane: View {
                         maxWidth: .infinity, maxHeight: .infinity)
                 }
                 if let error {
-                    Text(error).font(.caption).foregroundStyle(.orange).padding(12)
+                    Text(error).font(.caption).foregroundStyle(VoxTheme.warningText).padding(12)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

@@ -91,7 +91,7 @@ extension VocabularyPane {
                     systemImage: "network"
                 )
                 .font(.caption)
-                .foregroundStyle(.orange)
+                .foregroundStyle(VoxTheme.warningText)
                 .fixedSize(horizontal: false, vertical: true)
                 Toggle(isOn: Binding(
                     get: { state.config.sendsSeededVocabToRemoteLLM },
@@ -146,7 +146,7 @@ private struct CorpusVocabularySection: View {
                                         .help("\(source.path)\nAdded \(source.addedAt.formatted(date: .abbreviated, time: .shortened))")
                                     if corpus.missingSources.contains(source.path) {
                                         Image(systemName: "exclamationmark.triangle")
-                                            .foregroundStyle(.orange)
+                                            .foregroundStyle(VoxTheme.warningText)
                                             .help("Not found at last sync; skipped")
                                             .accessibilityLabel("Missing source")
                                     }
@@ -204,7 +204,7 @@ private struct CorpusVocabularySection: View {
                         Text("\(corpus.sources.count) \(corpus.sources.count == 1 ? "folder" : "folders") · \(corpus.activeTerms.count) terms")
                         if !corpus.missingSources.isEmpty {
                             Label("\(corpus.missingSources.count) missing", systemImage: "exclamationmark.triangle")
-                                .foregroundStyle(.orange)
+                                .foregroundStyle(VoxTheme.warningText)
                                 .help("Expand to see which folders were missing at the last sync.")
                         }
                     }
@@ -220,7 +220,7 @@ private struct CorpusVocabularySection: View {
             }
 
             if let error {
-                Text(error).font(.caption).foregroundStyle(.orange)
+                Text(error).font(.caption).foregroundStyle(VoxTheme.warningText)
             }
         }
         .onAppear { corpus = try? store.load() }

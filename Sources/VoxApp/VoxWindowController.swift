@@ -84,10 +84,7 @@ final class VoxWindowController: NSObject, NSWindowDelegate {
             defer: false
         )
         window.title = "Vox"
-        // Hidden title bar: the traffic lights sit over the sidebar and the
-        // content runs to the top edge.
-        window.titleVisibility = .hidden
-        window.titlebarAppearsTransparent = true
+        Self.applyChrome(to: window)
         window.isReleasedWhenClosed = false
         window.delegate = self
         // Content first: a hosting controller resizes the window to its own
@@ -99,6 +96,20 @@ final class VoxWindowController: NSObject, NSWindowDelegate {
         if !window.setFrameUsingName(Self.autosaveName) { window.center() }
         self.window = window
         return window
+    }
+
+    /// Hidden title bar: the content runs to the top edge. An empty unified
+    /// toolbar makes macOS lay the traffic lights out inset from the window
+    /// corner, on the floating sidebar's glass, as in its own Liquid Glass
+    /// apps; with no toolbar they sit in the window's corner, outside the
+    /// inset panel. The offscreen renders use the same chrome.
+    static func applyChrome(to window: NSWindow) {
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        let toolbar = NSToolbar(identifier: "VoxWindow")
+        toolbar.displayMode = .iconOnly
+        window.toolbar = toolbar
+        window.toolbarStyle = .unified
     }
 
     func windowWillClose(_ notification: Notification) {

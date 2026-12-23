@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import VoxKit
 
 /// The Vox look: one accent, Liquid Glass cards and pills where the OS has
 /// them (macOS 26+, through SwiftUI's own `glassEffect`), and a quiet
@@ -8,16 +9,44 @@ enum VoxTheme {
     /// Soft indigo. Distinct from system blue, so Vox's own controls don't
     /// read as generic links; calm next to the coloured category dots; and
     /// it keeps contrast on light and dark glass alike.
-    static let accent = Color(red: 0.36, green: 0.35, blue: 0.93)
+    /// Fills and icons only; text in indigo is `accentText`, and only links
+    /// use it. Values and their contrast tests: `VoxColorSpec` (VoxKit).
+    static let accent = color(VoxColorSpec.accent)
 
-    /// The accent for text and glyphs (links, the selected pill, sidebar
-    /// icons): the same indigo in light mode, a lighter one in dark mode so
-    /// it stays legible on dark glass (≥ 4.5:1 on the dark card fill).
-    static let accentText = Color(nsColor: NSColor(name: "VoxAccentText") { appearance in
-        appearance.bestMatch(from: [.darkAqua, .vibrantDark, .accessibilityHighContrastDarkAqua]) != nil
-            ? NSColor(srgbRed: 0.66, green: 0.66, blue: 1.0, alpha: 1)
-            : NSColor(srgbRed: 0.33, green: 0.31, blue: 0.86, alpha: 1)
-    })
+    /// Link text and accent glyphs: a pale indigo in dark mode, a deep one
+    /// in light mode, ≥ 4.5:1 on any glass Vox draws over
+    /// (`VoxColorSpec.darkSurfaces` / `lightSurfaces`). Labels, headers and
+    /// pill text use primary colours instead: the owner found indigo text
+    /// on glass hard to read.
+    static let accentText = dynamic("VoxAccentText", dark: VoxColorSpec.accentTextDark, light: VoxColorSpec.accentTextLight)
+
+    /// Section and sidebar group headers: solid (not vibrant, which lets the
+    /// wallpaper's colour through glass), ≥ 4.5:1 on any surface.
+    static let headerText = dynamic(
+        "VoxHeaderText",
+        dark: VoxColorSpec.headerTextDark.color, darkAlpha: VoxColorSpec.headerTextDark.alpha,
+        light: VoxColorSpec.headerTextLight.color, lightAlpha: VoxColorSpec.headerTextLight.alpha
+    )
+
+    /// Destructive button text.
+    static let destructiveText = dynamic("VoxDestructiveText", dark: VoxColorSpec.destructiveTextDark, light: VoxColorSpec.destructiveTextLight)
+
+    /// Warning text and glyphs, in place of system orange.
+    static let warningText = dynamic("VoxWarningText", dark: VoxColorSpec.warningTextDark, light: VoxColorSpec.warningTextLight)
+
+    private static func color(_ rgb: VoxColorSpec.RGB) -> Color {
+        Color(.sRGB, red: rgb.red, green: rgb.green, blue: rgb.blue)
+    }
+
+    private static func dynamic(
+        _ name: String, dark: VoxColorSpec.RGB, darkAlpha: Double = 1, light: VoxColorSpec.RGB, lightAlpha: Double = 1
+    ) -> Color {
+        Color(nsColor: NSColor(name: NSColor.Name(name)) { appearance in
+            let isDark = appearance.bestMatch(from: [.darkAqua, .vibrantDark, .accessibilityHighContrastDarkAqua, .accessibilityHighContrastVibrantDark]) != nil
+            let (rgb, alpha) = isDark ? (dark, darkAlpha) : (light, lightAlpha)
+            return NSColor(srgbRed: rgb.red, green: rgb.green, blue: rgb.blue, alpha: alpha)
+        })
+    }
 
     /// Offscreen renders set `VOX_NO_GLASS=1`: real glass only draws in a
     /// window on screen, so a render shows the fallback instead of blanks.
@@ -329,9 +358,11 @@ struct VoxButtonModifier: ViewModifier {
         case .primary:
             content.buttonStyle(.glassProminent).buttonBorderShape(.capsule).tint(VoxTheme.accent)
         case .secondary:
-            content.buttonStyle(.glass).buttonBorderShape(.capsule)
+            // Primary text: a tinted glass button would draw its label in
+            // indigo, hard to read on glass.
+            content.buttonStyle(.glass).buttonBorderShape(.capsule).tint(nil).foregroundStyle(Color.primary)
         case .destructive:
-            content.buttonStyle(.glass).buttonBorderShape(.capsule).foregroundStyle(.red)
+            content.buttonStyle(.glass).buttonBorderShape(.capsule).tint(nil).foregroundStyle(VoxTheme.destructiveText)
         }
     }
 }
@@ -376,8 +407,8 @@ struct VoxCapsuleButtonStyle: ButtonStyle {
         switch kind {
         case .primary: return .white
         case .secondary: return .primary
-        // systemRed is ~4:1 on a light card; the darker red keeps 4.5:1.
-        case .destructive: return scheme == .dark ? Color(red: 1, green: 0.45, blue: 0.42) : Color(red: 0.75, green: 0.1, blue: 0.1)
+        // systemRed is ~4:1 on a light card; this one keeps 4.5:1.
+        case .destructive: return VoxTheme.destructiveText
         }
     }
 
@@ -675,7 +706,7 @@ struct SettingsCard<Content: View, Footer: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let title {
-                Text(title).font(VoxTheme.sectionFont).foregroundStyle(.secondary).padding(.leading, 4)
+                Text(title).font(VoxTheme.sectionFont).foregroundStyle(VoxTheme.headerText).padding(.leading, 4)
             }
             VStack(alignment: .leading, spacing: 12) { content }
                 .labeledContentStyle(VoxRowStyle())
@@ -774,7 +805,9 @@ struct PillPicker<Value: Hashable>: View {
                 } label: {
                     Text(item.title)
                         .font(.system(size: 12, weight: selected ? .semibold : .regular))
-                        .foregroundStyle(selected ? VoxTheme.accentText : Color.primary.opacity(palette.increased ? 0.9 : 0.62))
+                        // Primary text, selected or not: the raised pill marks
+                        // the selection (indigo text was hard to read on glass).
+                        .foregroundStyle(Color.primary.opacity(selected || palette.increased ? 1 : VoxColorSpec.quietTextAlpha))
                         .padding(.horizontal, 11)
                         .padding(.vertical, 4)
                         .background(selectedBackground(selected, palette: palette))

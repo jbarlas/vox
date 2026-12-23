@@ -33,7 +33,7 @@ struct HistoryPane: View {
                 }
                 if model.showsHistoryBackupNotice {
                     HStack(alignment: .top, spacing: 10) {
-                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(VoxTheme.warningText)
                         Text("Vox couldn't read your session history, so it set the file aside and started a new one. Dictation and recordings work as usual. The old file still holds your earlier transcripts: delete it in Privacy & data › Session history.")
                             .font(.callout)
                             .fixedSize(horizontal: false, vertical: true)

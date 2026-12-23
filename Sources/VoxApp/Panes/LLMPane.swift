@@ -45,7 +45,7 @@ struct LLMPane: View {
                 keyStatus
                 HStack {
                     if let error {
-                        Text(error).font(.caption).foregroundStyle(.orange)
+                        Text(error).font(.caption).foregroundStyle(VoxTheme.warningText)
                     }
                     Spacer()
                     Button("Apply") { apply() }
@@ -108,7 +108,7 @@ struct LLMPane: View {
                 }
                 Text(modelListFooter(source: source, host: host))
                     .font(.caption)
-                    .foregroundStyle(source == .examples && isLocalEndpoint ? Color.orange : Color.secondary)
+                    .foregroundStyle(source == .examples && isLocalEndpoint ? VoxTheme.warningText : Color.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -184,7 +184,7 @@ struct LLMPane: View {
                     + "start Vox from a shell that exports it."
             )
             .font(.caption)
-            .foregroundStyle(.orange)
+            .foregroundStyle(VoxTheme.warningText)
         }
     }
 
