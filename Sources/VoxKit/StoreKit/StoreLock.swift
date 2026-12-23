@@ -62,6 +62,10 @@ public enum StoreLock {
                 Thread.current.threadDictionary[threadKey] = held
             }
         }
+        // Never `flock` (or create) a lock file through a symbolic link.
+        if SecureFile.isSymlink(url) {
+            throw SecureFile.Failure(path: url.path, operation: "refuse symbolic link", code: ELOOP)
+        }
         return try FileLock.withLock(at: url, body)
     }
 }

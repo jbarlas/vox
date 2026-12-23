@@ -53,6 +53,7 @@ public enum SecureFile {
             guard rename(temporary.path, url.path) == 0 else {
                 throw Failure(path: url.path, operation: "rename", code: errno)
             }
+            syncDirectory(directory)
         } catch {
             unlink(temporary.path)
             throw error
@@ -61,12 +62,14 @@ public enum SecureFile {
 
     /// Appends `data` to `url` (created at 0600 if missing; an existing file
     /// is tightened to 0600) and `fsync`s it. The caller holds the file's lock.
+    /// Refuses a symbolic link at `url` (`O_NOFOLLOW`): it never writes to, or
+    /// chmods, a file outside the store.
     public static func append(_ data: Data, to url: URL) throws {
         let directory = url.deletingLastPathComponent()
         if !FileManager.default.fileExists(atPath: directory.path) {
             try createDirectory(at: directory)
         }
-        let descriptor = open(url.path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, filePermissions)
+        let descriptor = open(url.path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NOFOLLOW, filePermissions)
         guard descriptor >= 0 else { throw Failure(path: url.path, operation: "open", code: errno) }
         defer { close(descriptor) }
         guard fchmod(descriptor, filePermissions) == 0 else {
@@ -88,6 +91,40 @@ public enum SecureFile {
             attributes: [.posixPermissions: Int(directoryPermissions)]
         )
         try FileManager.default.setAttributes([.posixPermissions: Int(directoryPermissions)], ofItemAtPath: url.path)
+    }
+
+    /// Throws if any path component from just below `root` down to `url`
+    /// (inclusive) is a symbolic link. `root` (the support directory) is the
+    /// trust boundary: it may itself be a link (`VOX_HOME` pointing elsewhere),
+    /// but nothing Vox writes or deletes below it goes through one.
+    public static func requireNoSymlinks(below root: URL, to url: URL) throws {
+        if let link = firstSymlink(below: root, to: url) {
+            throw Failure(path: link.path, operation: "refuse symbolic link", code: ELOOP)
+        }
+    }
+
+    /// The first path component from just below `root` down to `url`
+    /// (inclusive) that is a symbolic link, or nil. A `url` outside `root` is
+    /// checked component by component from the filesystem root.
+    static func firstSymlink(below root: URL, to url: URL) -> URL? {
+        let rootParts = root.standardizedFileURL.pathComponents
+        let parts = url.standardizedFileURL.pathComponents
+        let start = parts.starts(with: rootParts) ? rootParts.count : 1
+        guard start < parts.count else { return nil }
+        var current = URL(fileURLWithPath: NSString.path(withComponents: Array(parts.prefix(start))))
+        for part in parts[start...] {
+            current.appendPathComponent(part)
+            if isSymlink(current) { return current }
+        }
+        return nil
+    }
+
+    /// Best effort: makes a `rename` into `directory` durable.
+    static func syncDirectory(_ directory: URL) {
+        let descriptor = open(directory.path, O_RDONLY | O_CLOEXEC)
+        guard descriptor >= 0 else { return }
+        fsync(descriptor)
+        close(descriptor)
     }
 
     /// Where `writeAtomically` stages a write: `.<name>.<uuid>.tmp` next to

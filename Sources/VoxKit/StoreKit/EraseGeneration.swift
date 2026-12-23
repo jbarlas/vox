@@ -52,13 +52,22 @@ public struct EraseGeneration: Sendable {
         self.files = PrivateDataFiles(paths: paths)
     }
 
-    /// One scope's generation; 0 when no erase of it has run. Read without
-    /// the lock: the file is replaced atomically.
+    /// Stands for a counter file that exists but can't be read. No write
+    /// stamped with it is ever permitted (fail closed); the next bump
+    /// replaces the file.
+    public static let unreadable = -1
+
+    /// One scope's generation; 0 when no erase of it has run, `unreadable`
+    /// when the file exists but can't be read. Read without the lock: the
+    /// file is replaced atomically.
     public func current(_ scope: EraseScope) -> Int {
-        guard let data = try? Data(contentsOf: files.eraseGenerationFile(scope)),
-            let text = String(data: data, encoding: .utf8)
-        else { return 0 }
-        return Int(text.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+        let url = files.eraseGenerationFile(scope)
+        guard FileManager.default.fileExists(atPath: url.path) else { return 0 }
+        guard let data = try? Data(contentsOf: url),
+            let text = String(data: data, encoding: .utf8),
+            let value = Int(text.trimmingCharacters(in: .whitespacesAndNewlines)), value >= 0
+        else { return Self.unreadable }
+        return value
     }
 
     /// Every scope's generation, to capture when work begins.
@@ -69,7 +78,7 @@ public struct EraseGeneration: Sendable {
     /// Whether a write that began at `stamp`, and depends on `scopes`, may
     /// still commit. Call it under the store's own lock.
     public func permitsWrite(begunAt stamp: EraseStamp, scopes: Set<EraseScope>) -> Bool {
-        scopes.allSatisfy { current($0) == stamp[$0] }
+        scopes.allSatisfy { stamp[$0] != Self.unreadable && current($0) == stamp[$0] }
     }
 
     /// Increments each of `scopes` under `erase.lock`; returns the new stamp.
@@ -77,7 +86,7 @@ public struct EraseGeneration: Sendable {
     public func bump(_ scopes: Set<EraseScope>) throws -> EraseStamp {
         try StoreLock.withLock(at: files.eraseLockFile) {
             for scope in EraseScope.allCases where scopes.contains(scope) {
-                let next = current(scope) &+ 1
+                let next = max(current(scope), 0) &+ 1
                 try SecureFile.writeAtomically(Data("\(next)\n".utf8), to: files.eraseGenerationFile(scope))
             }
             return capture()

@@ -381,9 +381,16 @@ final class JSONLLogTests: StoreKitTestCase {
         XCTAssertEqual(try log.rotate(keepingNewest: 4), 0)
     }
 
-    func testAppendWithMaxLinesRotatesInTheSameLockScope() throws {
-        for index in 0..<5 { try log.append(Event(action: "accept", candidate: "c\(index)"), begunAt: EraseStamp(), maxLines: 3) }
-        XCTAssertEqual(log.entries().map(\.candidate), ["c2", "c3", "c4"])
+    func testAnOverCapAppendRotatesToEightyPercentInTheSameLockScope() throws {
+        let capped = JSONLLog<Event>(file: files.decisionsLog, lockFile: files.decisionsLockFile, paths: paths, maxLines: 10)
+        XCTAssertEqual(capped.rotationTarget, 8)
+        for index in 0..<10 { try capped.append(Event(action: "accept", candidate: "c\(index)"), begunAt: EraseStamp()) }
+        XCTAssertEqual(capped.entries().count, 10)
+        try capped.append(Event(action: "accept", candidate: "c10"), begunAt: EraseStamp())
+        XCTAssertEqual(capped.entries().map(\.candidate), (3...10).map { "c\($0)" })
+        // At 8 lines, the next two appends don't rewrite: no rotation until past the cap again.
+        try capped.append(Event(action: "accept", candidate: "c11"), begunAt: EraseStamp())
+        XCTAssertEqual(capped.entries().count, 9)
         XCTAssertTrue(violations.isEmpty)
     }
 
@@ -398,7 +405,7 @@ final class JSONLLogTests: StoreKitTestCase {
     func testEraseDropsAnAppendThatBeganBefore() throws {
         let begunAt = EraseGeneration(paths: paths).capture()
         try log.append(Event(action: "accept", candidate: "kubectl"), begunAt: begunAt)
-        PrivateDataEraser(paths: paths).erase(.historyCleared)
+        try PrivateDataEraser(paths: paths).erase(.historyCleared)
         let outcome = try log.append(Event(action: "dismiss", candidate: "PyTorch"), begunAt: begunAt)
         XCTAssertFalse(outcome.didWrite)
         XCTAssertFalse(FileManager.default.fileExists(atPath: files.decisionsLog.path))
@@ -419,9 +426,8 @@ final class PrivateDataEraserTests: StoreKitTestCase {
     private func populate() throws {
         for url in [
             files.suggestionsFile, files.rulesFile, files.ruleStatsFile, files.decisionsLog, files.correctionsLog,
-            files.wordsDirectory.appendingPathComponent("\(UUID().uuidString).json"),
             files.issuesFile, files.issuesAudioDirectory.appendingPathComponent("\(UUID().uuidString).aac"),
-            files.suggestionsLockFile, files.rulesLockFile, files.wordsLockFile, files.issuesLockFile,
+            files.suggestionsLockFile, files.rulesLockFile, files.issuesLockFile,
         ] {
             try write("synthetic", to: url)
         }
@@ -437,7 +443,7 @@ final class PrivateDataEraserTests: StoreKitTestCase {
 
     func testHistoryClearedErasesDerivedDataButKeepsRulesAndLocks() throws {
         try populate()
-        let result = PrivateDataEraser(paths: paths).erase(.historyCleared)
+        let result = try PrivateDataEraser(paths: paths).erase(.historyCleared)
         XCTAssertEqual(result.generation, EraseStamp(history: 1, audio: 1))
         for gone in [files.suggestionsFile, files.ruleStatsFile, files.decisionsLog, files.correctionsLog, files.issuesFile, files.issuesAudioDirectory] {
             XCTAssertFalse(exists(gone), gone.lastPathComponent)
@@ -445,11 +451,10 @@ final class PrivateDataEraserTests: StoreKitTestCase {
         func nonLocks(_ directory: URL) throws -> [String] {
             try FileManager.default.contentsOfDirectory(atPath: directory.path).filter { !$0.hasSuffix(".lock") }.sorted()
         }
-        XCTAssertEqual(try nonLocks(files.wordsDirectory), [])
         XCTAssertEqual(try nonLocks(files.issuesDirectory), [])
         XCTAssertEqual(try nonLocks(files.vocabDirectory), ["rules.json"])
         // Lock files are never deleted (another process may hold one).
-        for lock in [files.suggestionsLockFile, files.rulesLockFile, files.wordsLockFile, files.issuesLockFile] {
+        for lock in [files.suggestionsLockFile, files.rulesLockFile, files.issuesLockFile] {
             XCTAssertTrue(exists(lock), lock.lastPathComponent)
         }
         XCTAssertTrue(violations.isEmpty)
@@ -457,7 +462,7 @@ final class PrivateDataEraserTests: StoreKitTestCase {
 
     func testRecordingsDeletedErasesOnlyIssueAudio() throws {
         try populate()
-        PrivateDataEraser(paths: paths).erase(.recordingsDeleted)
+        try PrivateDataEraser(paths: paths).erase(.recordingsDeleted)
         XCTAssertTrue(audioFiles().isEmpty)
         for kept in [files.suggestionsFile, files.issuesFile, files.decisionsLog, files.rulesFile] {
             XCTAssertTrue(exists(kept), kept.lastPathComponent)
@@ -465,11 +470,11 @@ final class PrivateDataEraserTests: StoreKitTestCase {
         XCTAssertEqual(EraseGeneration(paths: paths).capture(), EraseStamp(history: 0, audio: 1))
     }
 
-    func testEveryCallBumpsEvenWithNothingToErase() {
+    func testEveryCallBumpsEvenWithNothingToErase() throws {
         let eraser = PrivateDataEraser(paths: paths)
         XCTAssertFalse(eraser.hasData(for: .historyCleared))
-        eraser.erase(.historyCleared)
-        eraser.erase(.recordingsDeleted)
+        try eraser.erase(.historyCleared)
+        try eraser.erase(.recordingsDeleted)
         XCTAssertEqual(EraseGeneration(paths: paths).capture(), EraseStamp(history: 1, audio: 2))
         // Nothing to delete doesn't create the store directories.
         XCTAssertFalse(exists(files.vocabDirectory))
@@ -479,9 +484,9 @@ final class PrivateDataEraserTests: StoreKitTestCase {
     func testASymlinkedDirectoryIsRemovedNotFollowed() throws {
         let outside = home.appendingPathComponent("outside")
         try write("keep me", to: outside.appendingPathComponent("a.txt"))
-        try FileManager.default.createSymbolicLink(at: files.wordsDirectory, withDestinationURL: outside)
-        PrivateDataEraser(paths: paths).erase(.historyCleared)
-        XCTAssertFalse(SecureFile.isSymlink(files.wordsDirectory))
+        try FileManager.default.createSymbolicLink(at: files.issuesDirectory, withDestinationURL: outside)
+        try PrivateDataEraser(paths: paths).erase(.historyCleared)
+        XCTAssertFalse(SecureFile.isSymlink(files.issuesDirectory))
         XCTAssertTrue(exists(outside.appendingPathComponent("a.txt")))
     }
 
@@ -495,9 +500,6 @@ final class PrivateDataEraserTests: StoreKitTestCase {
         XCTAssertFalse(exists(files.issuesFile))
         XCTAssertTrue(audioFiles().isEmpty)
         XCTAssertTrue(exists(files.rulesFile))
-        XCTAssertTrue(((try? FileManager.default.contentsOfDirectory(atPath: files.wordsDirectory.path)) ?? []).isEmpty)
-        // Words sidecars are written and deleted inside the history lock (`WordsStore`).
-        XCTAssertEqual(files.wordsLockFile, paths.sessionsLockFile)
         // One erase: the history clear covers issue audio itself.
         XCTAssertEqual(EraseGeneration(paths: paths).capture(), EraseStamp(history: 1, audio: 1))
         XCTAssertTrue(violations.isEmpty)
@@ -610,8 +612,285 @@ final class PrivateDataEraserTests: StoreKitTestCase {
     func testErasingWhileHoldingAStoreLockIsAViolation() throws {
         try populate()
         _ = try StoreLock.withLock(at: files.rulesLockFile) {
-            PrivateDataEraser(paths: paths).erase(.historyCleared)
+            try PrivateDataEraser(paths: paths).erase(.historyCleared)
         }
         XCTAssertFalse(violations.isEmpty)
+    }
+}
+
+// MARK: - Adversarial review fixes (#66)
+
+private struct Rule: Codable, Equatable, Identifiable {
+    var id: String
+    var heard: String
+    var note: String?
+}
+
+final class StoreKitHardeningTests: StoreKitTestCase {
+    private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
+    private var suggestions: VersionedStore<Candidate> {
+        VersionedStore(file: files.suggestionsFile, lockFile: files.suggestionsLockFile, version: 1, paths: paths)
+    }
+    private var eraser: PrivateDataEraser { PrivateDataEraser(paths: paths) }
+
+    // 1. Crash safety and surfaced failures
+
+    /// A crash between `clear()` emptying history and the eraser finishing
+    /// leaves the marker; the next store write finishes the erase first.
+    func testAnInterruptedEraseIsFinishedByTheNextStoreWrite() throws {
+        try write("{\"version\":1,\"entries\":[]}", to: files.suggestionsFile)
+        try write("synthetic\n", to: files.correctionsLog)
+        let begunAt = EraseGeneration(paths: paths).capture()
+        _ = try eraser.markPending(.historyCleared)  // ...and then the process dies.
+        XCTAssertEqual(eraser.pendingMarkers().map(\.trigger), [.historyCleared])
+
+        let outcome = try suggestions.update(begunAt: begunAt) { $0.append(Candidate(heard: "a", meant: "b")) }
+        guard case .droppedAfterErase = outcome else { return XCTFail("expected droppedAfterErase, got \(outcome)") }
+        XCTAssertFalse(exists(files.suggestionsFile))
+        XCTAssertFalse(exists(files.correctionsLog))
+        XCTAssertTrue(eraser.pendingMarkers().isEmpty)
+        XCTAssertTrue(violations.isEmpty)
+    }
+
+    func testAnInterruptedEraseIsFinishedByTheNextRecordingsSweep() throws {
+        try write("synthetic", to: files.issuesAudioDirectory.appendingPathComponent("\(UUID().uuidString).aac"))
+        _ = try eraser.markPending(.recordingsDeleted)
+        RecordingStore(paths: paths).sweep(retention: .forever, sessions: [:])
+        XCTAssertFalse(eraser.hasData(for: .recordingsDeleted))
+        XCTAssertTrue(eraser.pendingMarkers().isEmpty)
+    }
+
+    func testAFinishedClearLeavesNoMarker() throws {
+        let history = SessionHistory(paths: paths, limit: nil)
+        try history.append(SessionEntry(transcript: "synthetic", mode: "Raw", model: "base.en"))
+        try history.clear()
+        RecordingStore(paths: paths).deleteAll()
+        XCTAssertTrue(eraser.pendingMarkers().isEmpty)
+        XCTAssertFalse((try FileManager.default.contentsOfDirectory(atPath: home.path)).contains { $0.hasPrefix("erase.pending.") })
+    }
+
+    func testAnEraseRemovesOnlyItsOwnMarker() throws {
+        let mine = try eraser.markPending(.historyCleared)
+        let theirs = try eraser.markPending(.historyCleared)
+        try eraser.erase(.historyCleared, markers: [mine])
+        XCTAssertEqual(eraser.pendingMarkers(), [theirs])
+    }
+
+    /// The counter can't be written: everything is still deleted, the
+    /// marker stays, the error surfaces, and writes fail closed.
+    func testAFailedBumpThrowsKeepsTheMarkerAndFailsClosed() throws {
+        try write("synthetic", to: files.suggestionsFile)
+        // A non-empty directory where the counter file goes: rename fails, and it reads as unreadable.
+        try write("x", to: files.eraseGenerationFile(.history).appendingPathComponent("block"))
+        let marker = try eraser.markPending(.historyCleared)
+        XCTAssertThrowsError(try eraser.erase(.historyCleared, markers: [marker])) { error in
+            XCTAssertEqual((error as? EraseIncompleteError)?.trigger, .historyCleared)
+        }
+        XCTAssertFalse(exists(files.suggestionsFile))
+        XCTAssertEqual(eraser.pendingMarkers(), [marker])
+        let stamp = EraseGeneration(paths: paths).capture()
+        XCTAssertEqual(stamp.history, EraseGeneration.unreadable)
+        XCTAssertFalse(try suggestions.update(begunAt: stamp) { $0.append(Candidate(heard: "a", meant: "b")) }.didWrite)
+    }
+
+    func testClearSurfacesAFailedEraseAfterClearingHistory() throws {
+        let history = SessionHistory(paths: paths, limit: nil)
+        try history.append(SessionEntry(transcript: "synthetic", mode: "Raw", model: "base.en"))
+        try write("x", to: files.eraseGenerationFile(.history).appendingPathComponent("block"))
+        XCTAssertThrowsError(try history.clear()) { XCTAssertTrue($0 is EraseIncompleteError) }
+        XCTAssertTrue(try history.entries().isEmpty)
+        XCTAssertEqual(eraser.pendingMarkers().map(\.trigger), [.historyCleared])
+    }
+
+    func testDeleteAllRecordsAFailedErase() throws {
+        try write("x", to: files.eraseGenerationFile(.audio).appendingPathComponent("block"))
+        let store = RecordingStore(paths: paths)
+        store.deleteAll()
+        XCTAssertTrue(store.lastEraseError is EraseIncompleteError)
+        XCTAssertEqual(eraser.pendingMarkers().map(\.trigger), [.recordingsDeleted])
+    }
+
+    func testAnUnreadableCounterFailsClosedUntilTheNextBump() throws {
+        try write("garbage", to: files.eraseGenerationFile(.history))
+        let generation = EraseGeneration(paths: paths)
+        let stamp = generation.capture()
+        XCTAssertEqual(stamp.history, EraseGeneration.unreadable)
+        XCTAssertFalse(generation.permitsWrite(begunAt: stamp, scopes: [.history]))
+        XCTAssertEqual(try generation.bump([.history]).history, 1)
+        XCTAssertTrue(generation.permitsWrite(begunAt: generation.capture(), scopes: [.history]))
+    }
+
+    // 2. Symbolic links
+
+    func testAppendRefusesASymlinkedLogAndLeavesItsTargetAlone() throws {
+        let outside = home.appendingPathComponent("outside.txt")
+        try write("keep\n", to: outside)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: outside.path)
+        try SecureFile.createDirectory(at: files.vocabDirectory)
+        try FileManager.default.createSymbolicLink(at: files.correctionsLog, withDestinationURL: outside)
+        let log = JSONLLog<Candidate>(file: files.correctionsLog, lockFile: files.correctionsLockFile, paths: paths)
+        XCTAssertThrowsError(try log.append(Candidate(heard: "a", meant: "b"), begunAt: EraseStamp()))
+        XCTAssertEqual(try String(contentsOf: outside, encoding: .utf8), "keep\n")
+        XCTAssertEqual(mode(outside), 0o644)
+    }
+
+    func testStoreWritesRefuseASymlinkedStoreDirectory() throws {
+        let outside = home.appendingPathComponent("outside")
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: files.vocabDirectory, withDestinationURL: outside)
+        XCTAssertThrowsError(try suggestions.update(begunAt: EraseStamp()) { $0.append(Candidate(heard: "a", meant: "b")) })
+        let log = JSONLLog<Candidate>(file: files.decisionsLog, lockFile: files.decisionsLockFile, paths: paths)
+        XCTAssertThrowsError(try log.append(Candidate(heard: "a", meant: "b"), begunAt: EraseStamp()))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: outside.path), [])
+    }
+
+    func testStoreLockRefusesASymlinkedLockFile() throws {
+        let outside = home.appendingPathComponent("outside.lock")
+        try write("", to: outside)
+        try SecureFile.createDirectory(at: files.vocabDirectory)
+        try FileManager.default.createSymbolicLink(at: files.rulesLockFile, withDestinationURL: outside)
+        XCTAssertThrowsError(try StoreLock.withLock(at: files.rulesLockFile) {})
+    }
+
+    /// Devin: with `issues` linked elsewhere, clearing recordings must not
+    /// delete that folder's `audio/` contents.
+    func testTheEraserNeverDeletesThroughALinkedParentDirectory() throws {
+        let outside = home.appendingPathComponent("project")
+        let memo = outside.appendingPathComponent("audio/memo.aac")
+        let notes = outside.appendingPathComponent("suggestions.json")
+        try write("not Vox's", to: memo)
+        try write("not Vox's", to: notes)
+        try FileManager.default.createSymbolicLink(at: files.issuesDirectory, withDestinationURL: outside)
+        try FileManager.default.createSymbolicLink(at: files.vocabDirectory, withDestinationURL: outside)
+        try eraser.erase(.recordingsDeleted)
+        XCTAssertTrue(exists(memo))
+        try eraser.erase(.historyCleared)
+        XCTAssertTrue(exists(notes))
+        XCTAssertTrue(exists(memo))
+    }
+
+    func testFirstSymlinkTrustsTheRootItself() throws {
+        let real = home.appendingPathComponent("real")
+        try FileManager.default.createDirectory(at: real.appendingPathComponent("vocab"), withIntermediateDirectories: true)
+        let linkedRoot = home.appendingPathComponent("linked-home")
+        try FileManager.default.createSymbolicLink(at: linkedRoot, withDestinationURL: real)
+        XCTAssertNil(SecureFile.firstSymlink(below: linkedRoot, to: linkedRoot.appendingPathComponent("vocab/x.json")))
+        try FileManager.default.createSymbolicLink(at: real.appendingPathComponent("issues"), withDestinationURL: real)
+        XCTAssertEqual(
+            SecureFile.firstSymlink(below: linkedRoot, to: linkedRoot.appendingPathComponent("issues/audio"))?.lastPathComponent, "issues")
+    }
+
+    // 3. Unknown fields of known entries
+
+    func testUnknownFieldsOfAnIdentifiableEntrySurviveARewrite() throws {
+        let rules = VersionedStore<Rule>(file: files.rulesFile, lockFile: files.rulesLockFile, version: 1, paths: paths)
+        try write("""
+            {"version":1,"entries":[
+              {"id":"a","heard":"cube control","note":"x","new_field":"keep me","weights":{"p":0.5}},
+              {"id":"b","heard":"pie torch"}]}
+            """, to: files.rulesFile)
+        try rules.update(begunAt: EraseStamp()) { entries in
+            entries[0].heard = "cube ctl"
+            entries[0].note = nil  // a known field cleared: must not come back
+            entries.reverse()
+        }
+        let top = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: files.rulesFile)) as? [String: Any])
+        let entries = try XCTUnwrap(top["entries"] as? [[String: Any]])
+        let a = try XCTUnwrap(entries.first { $0["id"] as? String == "a" })
+        XCTAssertEqual(a["heard"] as? String, "cube ctl")
+        XCTAssertEqual(a["new_field"] as? String, "keep me")
+        XCTAssertEqual((a["weights"] as? [String: Any])?["p"] as? Double, 0.5)
+        XCTAssertNil(a["note"])
+        XCTAssertEqual(entries.first { $0["id"] as? String == "b" }?.count, 2)
+    }
+
+    /// Documented: without `Identifiable`, a new field needs a version bump.
+    func testANonIdentifiableEntryDoesNotCarryUnknownFields() throws {
+        try write(#"{"version":1,"entries":[{"heard":"a","meant":"b","new_field":1}]}"#, to: files.suggestionsFile)
+        try suggestions.update(begunAt: EraseStamp()) { _ in }
+        XCTAssertFalse(try String(contentsOf: files.suggestionsFile, encoding: .utf8).contains("new_field"))
+    }
+
+    // 4. Logs are bounded by default
+
+    func testLogsHaveADefaultCap() {
+        let log = JSONLLog<Candidate>(file: files.decisionsLog, lockFile: files.decisionsLockFile, paths: paths)
+        XCTAssertEqual(log.maxLines, 2_000)
+        XCTAssertEqual(log.rotationTarget, 1_600)
+        XCTAssertEqual(JSONLLog<Candidate>(file: files.decisionsLog, lockFile: files.decisionsLockFile, paths: paths, maxLines: 0).maxLines, 1)
+    }
+
+    func testRotationKeepsInvalidUTF8LinesByteForByte() throws {
+        var bytes = Data("{\"heard\":\"a\",\"meant\":\"b\"}\n".utf8)
+        let invalid = Data([0x7B, 0xFF, 0xFE, 0x7D])
+        bytes.append(invalid)
+        bytes.append(0x0A)
+        try write("", to: files.decisionsLog)
+        try bytes.write(to: files.decisionsLog)
+        let log = JSONLLog<Candidate>(file: files.decisionsLog, lockFile: files.decisionsLockFile, paths: paths)
+        try log.append(Candidate(heard: "c", meant: "d"), begunAt: EraseStamp())
+        XCTAssertEqual(try log.rotate(keepingNewest: 2), 1)
+        let data = try Data(contentsOf: files.decisionsLog)
+        XCTAssertTrue(data.starts(with: invalid + Data([0x0A])))
+    }
+
+    // 5. Migration hook
+
+    func testAnOlderFileGoesThroughTheMigrationHook() throws {
+        try write(#"{"version":1,"entries":[{"heard_text":"cube control","meant":"kubectl"}]}"#, to: files.suggestionsFile)
+        var calls: [Int] = []
+        let v2 = VersionedStore<Candidate>(
+            file: files.suggestionsFile, lockFile: files.suggestionsLockFile, version: 2, paths: paths,
+            migrate: { from, entries in
+                calls.append(from)
+                return try entries.map { data in
+                    var object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+                    object["heard"] = object.removeValue(forKey: "heard_text")
+                    return try JSONSerialization.data(withJSONObject: object)
+                }
+            })
+        XCTAssertEqual(v2.entries(), [Candidate(heard: "cube control", meant: "kubectl")])
+        try v2.update(begunAt: EraseStamp()) { _ in }
+        XCTAssertEqual(calls, [1, 1])
+        // Now at version 2: the hook no longer runs.
+        XCTAssertEqual(v2.entries().count, 1)
+        XCTAssertEqual(calls, [1, 1])
+        let top = try JSONSerialization.jsonObject(with: Data(contentsOf: files.suggestionsFile)) as? [String: Any]
+        XCTAssertEqual(top?["version"] as? Int, 2)
+    }
+
+    func testTheMigrationHookNeverRunsForTheSameOrNewerVersion() throws {
+        var ran = false
+        let store = VersionedStore<Candidate>(
+            file: files.suggestionsFile, lockFile: files.suggestionsLockFile, version: 2, paths: paths,
+            migrate: { _, entries in ran = true; return entries })
+        for version in [2, 3] {
+            try write(#"{"version":\#(version),"entries":[{"heard":"a","meant":"b"}]}"#, to: files.suggestionsFile)
+            XCTAssertEqual(store.entries().count, 1)
+        }
+        XCTAssertFalse(ran)
+    }
+
+    func testAFailingMigrationLeavesTheFileUnwritten() throws {
+        struct Boom: Error {}
+        let text = #"{"version":1,"entries":[{"heard":"a","meant":"b"}]}"#
+        try write(text, to: files.suggestionsFile)
+        let store = VersionedStore<Candidate>(
+            file: files.suggestionsFile, lockFile: files.suggestionsLockFile, version: 2, paths: paths,
+            migrate: { _, _ in throw Boom() })
+        XCTAssertThrowsError(try store.update(begunAt: EraseStamp()) { _ in }) { XCTAssertTrue($0 is UnreadableStoreError) }
+        XCTAssertEqual(try String(contentsOf: files.suggestionsFile, encoding: .utf8), text)
+    }
+
+    // 6. words/ is not the eraser's
+
+    /// A sidecar saved after `clear()` released the history lock (a `vox record`
+    /// finishing during the clear) belongs to a live session and survives.
+    func testTheEraserLeavesWordsSidecarsAlone() throws {
+        let sidecar = paths.wordsDirectory.appendingPathComponent("\(UUID().uuidString.lowercased()).json")
+        try write("{}", to: sidecar)
+        try eraser.erase(.historyCleared)
+        XCTAssertTrue(exists(sidecar))
+        XCTAssertFalse(eraser.targets(for: .historyCleared).contains { $0.url.path.hasPrefix(paths.wordsDirectory.path) })
     }
 }

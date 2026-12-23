@@ -182,20 +182,27 @@ public final class SessionHistory {
     /// corrupt history set aside earlier (it holds transcripts too). Then
     /// `PrivateDataEraser` deletes what was derived from it (suggestions,
     /// corrections, words, issues), after the history lock is released:
-    /// store locks never nest.
+    /// store locks never nest. A pending marker, written before anything is
+    /// deleted, makes the erase crash-safe: if the process dies before the
+    /// eraser finishes, the next store write or recordings sweep finishes it.
+    /// Throws `EraseIncompleteError` (history already cleared) when the erase
+    /// couldn't finish; it is retried later.
     public func clear() throws {
         lock.lock()
         defer { lock.unlock() }
+        let eraser = PrivateDataEraser(paths: paths)
+        var marker: PrivateDataEraser.Marker?
         // Through `StoreLock`, so the no-nesting assertion would catch the
         // eraser (or anything else taking a store lock) moving inside.
         try StoreLock.withLock(at: paths.sessionsLockFile) {
+            marker = try? eraser.markPending(.historyCleared)
             try writeLocked([])
             for backup in corruptBackups() { try? FileManager.default.removeItem(at: backup) }
             // `.historyCleared` below covers issue audio as well.
             recordings.deleteAllFiles()
             words.deleteAll()
         }
-        PrivateDataEraser(paths: paths).erase(.historyCleared)
+        try eraser.erase(.historyCleared, markers: marker.map { [$0] } ?? [])
     }
 
     /// Deletes every set-aside history file (Privacy & data's Delete, and

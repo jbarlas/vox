@@ -36,16 +36,34 @@ public struct UnreadableStoreError: Error, CustomStringConvertible, Equatable {
 ///
 /// - Entries decode leniently, one by one (snake_case, ISO-8601 dates via
 ///   `VoxJSON`). An entry that doesn't decode is skipped, kept as raw JSON,
-///   and written back unchanged; so are top-level keys this build doesn't know.
+///   and written back unchanged (after the known entries); so are top-level
+///   keys this build doesn't know.
+/// - **Unknown fields of a known entry** are kept too when `Entry` is
+///   `Identifiable`: a key in the file that this build's `Entry` doesn't
+///   decode is written back on the entry with the same `id`. (Top-level keys
+///   of the entry only; nested unknown keys are not kept.) For an `Entry`
+///   that isn't `Identifiable`, a new field needs a `version` bump, or an
+///   older build rewriting the file drops it.
 /// - A file whose `version` is higher than `version` is **read-only**: used if
 ///   its entries decode, never written.
+/// - A file whose `version` is lower goes through `migrate` (if given) before
+///   its entries decode, and is written back at `version`.
 /// - Every write is a read-modify-write under the store's own lock
 ///   (`StoreLock`, so it never nests), generation-checked against
 ///   `EraseGeneration`, and written with `SecureFile.writeAtomically` (0600).
+///   It first finishes any erase a crash interrupted (`PrivateDataEraser.resumePending()`).
 /// - Reads take no lock: the file is only ever replaced by `rename`.
 /// - The file's directory is the store's own (`vocab/`, `issues/`): a write
-///   creates it, or tightens it, to 0700.
+///   creates it, or tightens it, to 0700, and refuses to write through a
+///   symbolic link anywhere below the support directory.
+/// - Numbers in raw (kept) JSON are re-serialized, so `1.0` may come back as `1`.
 public struct VersionedStore<Entry: Codable> {
+    /// Converts entries written at `fromVersion` (raw JSON, one `Data` per
+    /// entry) to this build's shape. Runs only when the file's version is
+    /// lower than `version`. Throwing leaves the file unwritten.
+    public typealias Migration = (_ fromVersion: Int, _ entries: [Data]) throws -> [Data]
+
+    public let paths: VoxPaths
     public let file: URL
     public let lockFile: URL
     /// The schema version this build writes.
@@ -54,13 +72,19 @@ public struct VersionedStore<Entry: Codable> {
     /// The erase scopes this store's data derives from; a write is dropped
     /// if any of them was erased after it began.
     public let eraseScopes: Set<EraseScope>
+    public let migrate: Migration?
 
-    public init(file: URL, lockFile: URL, version: Int, paths: VoxPaths, eraseScopes: Set<EraseScope> = [.history]) {
+    public init(
+        file: URL, lockFile: URL, version: Int, paths: VoxPaths,
+        eraseScopes: Set<EraseScope> = [.history], migrate: Migration? = nil
+    ) {
+        self.paths = paths
         self.file = file
         self.lockFile = lockFile
         self.version = version
         self.generation = EraseGeneration(paths: paths)
         self.eraseScopes = eraseScopes
+        self.migrate = migrate
     }
 
     public struct Contents {
@@ -75,13 +99,15 @@ public struct VersionedStore<Entry: Codable> {
         public let isReadOnly: Bool
         /// Top-level keys other than `version` and `entries`, kept on write.
         let extraKeys: [String: Any]
+        /// Per `Identifiable` entry id: the fields this build doesn't know.
+        let unknownFields: [AnyHashable: [String: Any]]
     }
 
     /// The store's contents. A missing file is empty. Throws
     /// `UnreadableStoreError` for a file that can't be parsed at all.
     public func load() throws -> Contents {
         guard FileManager.default.fileExists(atPath: file.path) else {
-            return Contents(entries: [], unknownEntries: [], fileVersion: version, isReadOnly: false, extraKeys: [:])
+            return Contents(entries: [], unknownEntries: [], fileVersion: version, isReadOnly: false, extraKeys: [:], unknownFields: [:])
         }
         return try parse(Data(contentsOf: file))
     }
@@ -101,14 +127,19 @@ public struct VersionedStore<Entry: Codable> {
     ///   that can't be parsed, and anything `body` throws (without writing).
     @discardableResult
     public func update<Value>(begunAt: EraseStamp, _ body: (inout [Entry]) throws -> Value) throws -> StoreWriteOutcome<Value> {
+        // Holding no lock yet: finish an erase a crash interrupted.
+        _ = try? PrivateDataEraser(paths: paths).resumePending()
+        let directory = file.deletingLastPathComponent()
+        try SecureFile.requireNoSymlinks(below: paths.supportDirectory, to: directory)
         // Before the lock: `FileLock` would otherwise create the directory
         // with default permissions to hold the lock file.
-        try SecureFile.createDirectory(at: file.deletingLastPathComponent())
+        try SecureFile.createDirectory(at: directory)
         return try StoreLock.withLock(at: lockFile) {
             guard generation.permitsWrite(begunAt: begunAt, scopes: eraseScopes) else { return .droppedAfterErase }
             var contents = try load()
             guard !contents.isReadOnly else { return .readOnly }
             let value = try body(&contents.entries)
+            try SecureFile.requireNoSymlinks(below: paths.supportDirectory, to: file)
             try SecureFile.writeAtomically(try serialize(contents), to: file)
             return .written(value)
         }
@@ -123,23 +154,41 @@ public struct VersionedStore<Entry: Codable> {
         guard let fileVersion = Self.integer(top["version"]) else {
             throw UnreadableStoreError(path: file.path, reason: "no integer \"version\"")
         }
-        let rawEntries: [Any]
+        var rawEntries: [Any]
         switch top["entries"] {
         case nil, is NSNull: rawEntries = []
         case let list as [Any]: rawEntries = list
         default: throw UnreadableStoreError(path: file.path, reason: "\"entries\" is not a list")
         }
+        if fileVersion < version, let migrate {
+            do {
+                let encoded = try rawEntries.map { try JSONSerialization.data(withJSONObject: $0, options: [.fragmentsAllowed, .sortedKeys]) }
+                rawEntries = try migrate(fileVersion, encoded).map { try JSONSerialization.jsonObject(with: $0, options: [.fragmentsAllowed]) }
+            } catch {
+                throw UnreadableStoreError(path: file.path, reason: "migration from version \(fileVersion) failed: \(error)")
+            }
+        }
         let decoder = VoxJSON.decoder()
+        let encoder = VoxJSON.encoder()
         var entries: [Entry] = []
         var unknown: [Data] = []
+        var unknownFields: [AnyHashable: [String: Any]] = [:]
         for raw in rawEntries {
             guard let encoded = try? JSONSerialization.data(withJSONObject: raw, options: [.fragmentsAllowed, .sortedKeys]) else {
                 continue
             }
-            if let entry = try? decoder.decode(Entry.self, from: encoded) {
-                entries.append(entry)
-            } else {
+            guard let entry = try? decoder.decode(Entry.self, from: encoded) else {
                 unknown.append(encoded)
+                continue
+            }
+            entries.append(entry)
+            // Keys in the file that don't survive decode → encode are fields
+            // this build doesn't know; keep them for this entry's id.
+            if let id = Self.identity(of: entry), let original = raw as? [String: Any],
+                let projected = (try? encoder.encode(entry)).flatMap({ try? JSONSerialization.jsonObject(with: $0) as? [String: Any] })
+            {
+                let extra = original.filter { projected[$0.key] == nil }
+                if !extra.isEmpty { unknownFields[id] = extra }
             }
         }
         var extra = top
@@ -147,7 +196,7 @@ public struct VersionedStore<Entry: Codable> {
         extra.removeValue(forKey: "entries")
         return Contents(
             entries: entries, unknownEntries: unknown, fileVersion: fileVersion,
-            isReadOnly: fileVersion > version, extraKeys: extra
+            isReadOnly: fileVersion > version, extraKeys: extra, unknownFields: unknownFields
         )
     }
 
@@ -155,7 +204,12 @@ public struct VersionedStore<Entry: Codable> {
         let encoder = VoxJSON.encoder()
         var list: [Any] = []
         for entry in contents.entries {
-            list.append(try JSONSerialization.jsonObject(with: encoder.encode(entry), options: [.fragmentsAllowed]))
+            var object = try JSONSerialization.jsonObject(with: encoder.encode(entry), options: [.fragmentsAllowed])
+            if let id = Self.identity(of: entry), let kept = contents.unknownFields[id], var fields = object as? [String: Any] {
+                for (key, value) in kept where fields[key] == nil { fields[key] = value }
+                object = fields
+            }
+            list.append(object)
         }
         for raw in contents.unknownEntries {
             list.append(try JSONSerialization.jsonObject(with: raw, options: [.fragmentsAllowed]))
@@ -167,6 +221,13 @@ public struct VersionedStore<Entry: Codable> {
         data.append(0x0A)
         return data
     }
+
+    static func identity(of entry: Entry) -> AnyHashable? {
+        guard let identifiable = entry as? any Identifiable else { return nil }
+        return hashableID(identifiable)
+    }
+
+    private static func hashableID<T: Identifiable>(_ value: T) -> AnyHashable { AnyHashable(value.id) }
 
     /// An integer JSON number; not a Bool (which `NSNumber` would also give
     /// as an `Int`) and not a fraction.

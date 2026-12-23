@@ -35,11 +35,6 @@ public struct PrivateDataFiles: Sendable {
     public var correctionsLog: URL { vocabDirectory.appendingPathComponent("corrections.jsonl") }
     public var correctionsLockFile: URL { vocabDirectory.appendingPathComponent("corrections.lock") }
 
-    // Transcript words sidecars (`WordsStore`). Every sidecar write and
-    // delete happens inside `SessionHistory`'s lock, so that is their lock.
-    public var wordsDirectory: URL { paths.wordsDirectory }
-    public var wordsLockFile: URL { paths.sessionsLockFile }
-
     // Issues (flag and diagnose)
     public var issuesDirectory: URL { home.appendingPathComponent("issues", isDirectory: true) }
     public var issuesFile: URL { issuesDirectory.appendingPathComponent("issues.json") }
