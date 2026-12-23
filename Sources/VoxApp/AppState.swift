@@ -116,7 +116,8 @@ final class AppState: ObservableObject {
             isDictating: { [weak self] in self?.status.isBusy ?? false }
         )
         insights.configUnreadable = usingFallbackConfig
-        insights.launch()
+        // `tracksApps: false` is an offscreen render: no background analysis.
+        insights.launch(backgroundAnalysis: tracksApps)
         guard tracksApps else { return }
         lastExternalApp = NSWorkspace.shared.frontmostApplication.flatMap(Self.externalApp)
         activationObserver = NSWorkspace.shared.notificationCenter.addObserver(

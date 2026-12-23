@@ -75,6 +75,9 @@ struct RecentSessionsCard: View {
             if model.isAnalyzing {
                 ProgressView().controlSize(.small)
                 Text("Analyzing…")
+            } else if model.waitingMessage != nil {
+                Text("Waiting for a quiet moment")
+                    .help(model.waitingMessage ?? "")
             }
         }
         .font(.caption)

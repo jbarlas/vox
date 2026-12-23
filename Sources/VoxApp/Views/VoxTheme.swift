@@ -82,6 +82,9 @@ enum VoxTheme {
     /// as clear so the render's stand-in desktop shows through (a real one
     /// paints flat grey offscreen).
     nonisolated(unsafe) static var offscreenRender = false
+    /// The whole process is an offscreen render or check (`--render-…`,
+    /// `--check-…`): nothing in it may contact an LLM endpoint.
+    static let isRenderProcess = CommandLine.arguments.contains { $0.hasPrefix("--render-") || $0.hasPrefix("--check-") }
 
     /// Render-only: draw as if Increase Contrast were on. (Offscreen, a
     /// high-contrast `NSAppearance` doesn't set `colorSchemeContrast`;

@@ -148,7 +148,8 @@ struct LLMPane: View {
     @MainActor
     private func refreshModelList() async {
         let config = edited()
-        guard ModelListClient.shouldQuery(config) else {
+        // A render never asks a real endpoint for its models.
+        guard ModelListClient.shouldQuery(config), !VoxTheme.isRenderProcess else {
             modelList.reset()
             return
         }

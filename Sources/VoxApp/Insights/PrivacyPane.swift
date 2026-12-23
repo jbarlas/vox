@@ -279,6 +279,24 @@ struct PrivacyPane: View {
             destinationNote
             LabeledContent {
                 VStack(alignment: .trailing, spacing: 4) {
+                    PillPicker(
+                        label: "Insights analysis model",
+                        items: [(AnalysisModelSource.dictation, "Same as dictation (recommended)"), (.custom, "Custom")],
+                        selection: modelSourceBinding
+                    )
+                    Text(modelSourceDetail)
+                        .font(.caption)
+                        .foregroundStyle(VoxTheme.secondaryText)
+                        .multilineTextAlignment(.trailing)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(width: 320, alignment: .trailing)
+            } label: {
+                Text("Insights analysis model")
+            }
+            if settings.modelSource == .custom {
+            LabeledContent {
+                VStack(alignment: .trailing, spacing: 4) {
                     VoxTextField("Base URL (default: the modes' endpoint)", text: $overrideBaseURL)
                         .voxField()
                     VoxTextField("Model (default: \(model.analysisLLM.model))", text: $overrideModel)
@@ -302,6 +320,7 @@ struct PrivacyPane: View {
                 .frame(width: 320)
             } label: {
                 Text("Endpoint override")
+            }
             }
             LabeledContent("When to run") {
                 PillPicker(
@@ -329,6 +348,22 @@ struct PrivacyPane: View {
         }
     }
 
+    private var modelSourceDetail: String {
+        switch settings.modelSource {
+        case .dictation:
+            return "Uses whichever of your modes' models Ollama already has loaded (\(model.analysisLLM.model) first), so analysis never makes Ollama unload one."
+        case .custom:
+            return "Runs only once Ollama has this model loaded, or nothing loaded, so it never unloads another."
+        }
+    }
+
+    private var modelSourceBinding: Binding<AnalysisModelSource> {
+        Binding(
+            get: { model.settings.modelSource },
+            set: { newValue in model.updateSettings { $0.analysisModelSource = newValue } }
+        )
+    }
+
     /// Says plainly where transcript text goes.
     @ViewBuilder
     private var destinationNote: some View {
@@ -352,7 +387,9 @@ struct PrivacyPane: View {
             return "Analyzing \(done)/\(total)…"
         }
         let status = model.report.analysis
-        return "\(status.analyzed) analyzed · \(status.pending) pending · \(status.failed) failed"
+        let line = "\(status.analyzed) analyzed · \(status.pending) pending · \(status.failed) failed"
+        guard let waiting = model.waitingMessage else { return line }
+        return line + "\n" + waiting
     }
 
     private func loadOverrideFields() {

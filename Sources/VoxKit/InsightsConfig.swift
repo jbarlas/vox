@@ -26,6 +26,10 @@ public struct InsightsConfig: Codable, Sendable, Equatable {
     /// Points the analysis pass at a different endpoint/model than the one
     /// modes use. `nil` → exactly `config.llm`.
     public var analysisLLM: AnalysisLLMOverride?
+    /// Which model the analysis pass uses. `nil` → `.dictation`, unless an
+    /// `analysisLLM` override was already set (then `.custom`, so an
+    /// existing choice keeps working). See `InsightsAnalysisPolicy.swift`.
+    public var analysisModelSource: AnalysisModelSource?
     /// Per-app rules, keyed by bundle id.
     public var excludedApps: [AppExclusion]?
     /// Drop stats rows (and their analyses) older than this. `nil` → keep
@@ -44,6 +48,7 @@ public struct InsightsConfig: Codable, Sendable, Equatable {
         llmAnalysis: Bool? = nil,
         llmSchedule: Schedule? = nil,
         analysisLLM: AnalysisLLMOverride? = nil,
+        analysisModelSource: AnalysisModelSource? = nil,
         excludedApps: [AppExclusion]? = nil,
         retentionDays: Int? = nil,
         typingWPM: Int? = nil,
@@ -54,6 +59,7 @@ public struct InsightsConfig: Codable, Sendable, Equatable {
         self.llmAnalysis = llmAnalysis
         self.llmSchedule = llmSchedule
         self.analysisLLM = analysisLLM
+        self.analysisModelSource = analysisModelSource
         self.excludedApps = excludedApps
         self.retentionDays = retentionDays
         self.typingWPM = typingWPM
@@ -69,6 +75,7 @@ public struct InsightsConfig: Codable, Sendable, Equatable {
         case llmAnalysis
         case llmSchedule
         case analysisLLM = "analysisLlm"
+        case analysisModelSource
         case excludedApps
         case retentionDays
         case typingWPM = "typingWpm"
@@ -84,6 +91,9 @@ public struct InsightsConfig: Codable, Sendable, Equatable {
     public var recordsApp: Bool { recordApp ?? true }
     public var analysisEnabled: Bool { llmAnalysis ?? false }
     public var schedule: Schedule { llmSchedule ?? .idle }
+    public var modelSource: AnalysisModelSource {
+        analysisModelSource ?? ((analysisLLM?.isEmpty ?? true) ? .dictation : .custom)
+    }
     public var exclusions: [AppExclusion] { excludedApps ?? [] }
     public var comparisonTypingWPM: Int { typingWPM.flatMap { $0 > 0 ? $0 : nil } ?? Self.averageTypingWPM }
     public var usesOwnTypingWPM: Bool { (typingWPM ?? 0) > 0 }

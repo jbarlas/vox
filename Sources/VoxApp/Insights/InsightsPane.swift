@@ -269,6 +269,10 @@ struct InsightsDashboard: View {
             }
             Spacer(minLength: 0)
             Text(analysisLine).font(.caption).foregroundStyle(VoxTheme.secondaryText)
+            if let waiting = model.waitingMessage {
+                Text(waiting).font(.caption).foregroundStyle(VoxTheme.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if let accuracy = accuracyLine {
                 Text(accuracy).font(.caption).foregroundStyle(VoxTheme.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
