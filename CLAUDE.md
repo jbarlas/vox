@@ -202,6 +202,18 @@ offscreen SwiftUI view is empty, so VoiceOver labels can't be checked there.
   a live message directed at it otherwise, and it answers instead of editing.
   Any custom mode prompt should assume that shape and say so.
 
+- **Insights analysis must never make Ollama evict the dictation model.**
+  Ollama unloads a loaded model under memory pressure whatever its
+  `keep_alive`; a 17 GB dictation model pushed out by a 6 GB analysis model
+  cost the next dictation a 8–28 s reload (one hit the 60 s timeout). So the
+  pass defaults to the default mode's model (`VoxConfig.insightsAnalysisLLM`,
+  `AnalysisModelSource.dictation`), drains only through
+  `InsightsAnalysisQueue` (quiet period, memory pressure, `/api/ps` check,
+  `NSBackgroundActivityScheduler`), and re-asserts `keep_alive` after a batch
+  on the dictation model. Don't add a path that calls `InsightsAnalyzer.run`
+  around the queue. Offscreen renders never start the queue
+  (`launch(backgroundAnalysis: false)`); its tests use fakes only.
+
 - **`llm.max_output_tokens` defaults to `nil`** (omits `max_tokens` from the
   request). A reasoning-capable local model can burn an arbitrarily small cap
   entirely on chain-of-thought and never reach its actual answer — hit this

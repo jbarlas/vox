@@ -227,6 +227,25 @@ enum InsightsSnapshot {
             )
             print(url.path)
         }
+        // The analysis queue waiting for a quiet moment, with a custom
+        // analysis model (its endpoint fields showing).
+        state.insights.previewQueueState(.waiting([
+            .recentDictation(secondsLeft: 84),
+            .modelWouldEvict(analysisModel: "phi4-mini", dictationModel: "gemma4:26b"),
+        ]))
+        _ = state.insights.updateSettings { $0.llmAnalysis = true; $0.analysisModelSource = .custom }
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            let url = output.appendingPathComponent("privacy-waiting-\(appearance == .darkAqua ? "dark" : "light").png")
+            render(
+                VoxWindowView(state: state, pinned: .privacy),
+                size: CGSize(width: VoxWindow.defaultSize.width, height: 2000),
+                appearance: appearance,
+                to: url,
+                hiddenTitleBar: true,
+                desktop: true
+            )
+            print(url.path)
+        }
     }
 
     /// The whole Vox window on each section, and the popover, light and

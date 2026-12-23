@@ -246,7 +246,8 @@ public struct InsightsAnalyzer: Sendable {
                 temperature: 0,
                 // No cap: a reasoning model can spend a small one entirely on
                 // thinking (see CLAUDE.md).
-                maxOutputTokens: nil
+                maxOutputTokens: nil,
+                disableThinking: llm.disableThinking ?? false
             )
             var failure: String
             do {
@@ -354,7 +355,8 @@ public struct InsightsAnalyzer: Sendable {
                 systemPrompt: InsightsPrompt.categorySystem(categories: list),
                 userText: InsightsPrompt.categoryUserText(topic: record.topic, summary: record.summary),
                 temperature: 0,
-                maxOutputTokens: nil
+                maxOutputTokens: nil,
+                disableThinking: llm.disableThinking ?? false
             )
             do {
                 let reply = try await client.complete(request)
@@ -382,5 +384,20 @@ public struct InsightsAnalyzer: Sendable {
             onProgress?(outcome)
         }
         return outcome
+    }
+}
+
+extension InsightsAnalyzer {
+    /// Ollama's /v1 endpoint resets a model's expiry to the server default
+    /// on every request (see `ModeRunner`). The pass usually runs on the
+    /// dictation model, so put the user's `keep_alive` back afterwards or it
+    /// would unload sooner than they asked. Only for the dictation model: a
+    /// separate analysis model should be free to expire.
+    public static func reassertKeepAlive(_ llm: LLMConfig, dictation: LLMConfig?) async {
+        guard llm.keepAlive != nil, llm.isLoopbackEndpoint, let dictation,
+            InsightsAnalysisModelGate.normalizedModel(llm.model) == InsightsAnalysisModelGate.normalizedModel(dictation.model),
+            InsightsAnalysisModelGate.sameLoopbackServer(llm.baseURL, dictation.baseURL)
+        else { return }
+        await OllamaControl.preload(config: llm)
     }
 }

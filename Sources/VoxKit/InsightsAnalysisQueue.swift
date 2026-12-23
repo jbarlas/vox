@@ -1,0 +1,420 @@
+import Foundation
+
+// The background queue the Insights analysis pass drains from.
+//
+// The queue itself is persisted already: it is every stats row that has no
+// analysis record yet (`InsightsAggregator.pendingIDs`), so it survives a
+// restart with nothing extra on disk. What lives here is *when* it may drain.
+//
+// Modelled on `NSBackgroundActivityScheduler` (and driven by it in the app):
+// a repeating activity with a generous tolerance asks "is now a good time?",
+// and the answer is either drain a batch or defer. On top of the system's
+// own deferral (`shouldDefer`), a drain waits while any `AnalysisWaitReason`
+// holds. Everything the decision reads is injected, so tests drive it with
+// fakes and never touch Ollama, the clock or the system.
+
+public enum MemoryPressureLevel: Int, Sendable, Comparable {
+    case normal = 0
+    case warning = 1
+    case critical = 2
+
+    public static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
+}
+
+public enum ThermalLevel: Int, Sendable, Comparable {
+    case nominal = 0
+    case fair = 1
+    case serious = 2
+    case critical = 3
+
+    public static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
+}
+
+/// A snapshot of the Mac's state, read just before each drain.
+public struct SystemConditions: Equatable, Sendable {
+    public var memoryPressure: MemoryPressureLevel
+    /// Free plus reclaimable memory. `nil` when it can't be read.
+    public var availableMemoryBytes: UInt64?
+    public var thermal: ThermalLevel
+    public var lowPowerMode: Bool
+    /// Seconds since the last keyboard, mouse or trackpad event. `nil` when
+    /// it can't be read.
+    public var userIdleSeconds: TimeInterval?
+
+    public init(
+        memoryPressure: MemoryPressureLevel = .normal,
+        availableMemoryBytes: UInt64? = nil,
+        thermal: ThermalLevel = .nominal,
+        lowPowerMode: Bool = false,
+        userIdleSeconds: TimeInterval? = nil
+    ) {
+        self.memoryPressure = memoryPressure
+        self.availableMemoryBytes = availableMemoryBytes
+        self.thermal = thermal
+        self.lowPowerMode = lowPowerMode
+        self.userIdleSeconds = userIdleSeconds
+    }
+}
+
+public protocol SystemConditionsSource: Sendable {
+    func current() -> SystemConditions
+}
+
+/// Why the queue isn't draining right now. Shown in Insights under
+/// "Waiting for a quiet moment".
+public enum AnalysisWaitReason: Equatable, Sendable {
+    case dictating
+    case recentDictation(secondsLeft: Int)
+    case memoryPressure
+    case lowMemory
+    case thermal
+    case lowPowerMode
+    case userActive
+    case modelWouldEvict(analysisModel: String, dictationModel: String)
+    /// The system asked background work to wait (`shouldDefer`).
+    case systemBusy
+
+    public var summary: String {
+        switch self {
+        case .dictating: return "dictating"
+        case .recentDictation(let seconds): return "you dictated recently (\(seconds) s left)"
+        case .memoryPressure: return "memory is under pressure"
+        case .lowMemory: return "not enough free memory"
+        case .thermal: return "the Mac is running hot"
+        case .lowPowerMode: return "Low Power Mode is on"
+        case .userActive: return "you're using the Mac"
+        case .modelWouldEvict(let analysis, let dictation):
+            return "loading \(analysis) could unload \(dictation), which dictation uses"
+        case .systemBusy: return "macOS asked background work to wait"
+        }
+    }
+}
+
+public struct InsightsAnalysisQueuePolicy: Sendable, Equatable {
+    /// No background drain within this long after a dictation ends.
+    public var quietPeriod: TimeInterval
+    /// Below this much free plus reclaimable memory, wait.
+    public var minimumAvailableMemory: UInt64
+    /// With `requireUserIdle`, wait until the user has been away this long.
+    public var userIdleThreshold: TimeInterval
+    public var requireUserIdle: Bool
+
+    public init(
+        quietPeriod: TimeInterval = InsightsAnalysisTiming.quietPeriod,
+        minimumAvailableMemory: UInt64 = 2 << 30,
+        userIdleThreshold: TimeInterval = 60,
+        requireUserIdle: Bool = false
+    ) {
+        self.quietPeriod = quietPeriod
+        self.minimumAvailableMemory = minimumAvailableMemory
+        self.userIdleThreshold = userIdleThreshold
+        self.requireUserIdle = requireUserIdle
+    }
+
+    /// Every reason to wait, in order of importance; empty means go.
+    ///
+    /// A manual run ("Analyze now") skips the soft conditions (quiet period,
+    /// user idle, thermal, Low Power Mode) because someone asked for it, but
+    /// never runs during a dictation or under memory pressure. The model
+    /// check (`InsightsAnalysisModelGate`) applies to both and is added by
+    /// the queue, since it has to ask Ollama.
+    public func waitReasons(
+        dictating: Bool,
+        lastDictationEnded: Date?,
+        now: Date,
+        conditions: SystemConditions,
+        manual: Bool
+    ) -> [AnalysisWaitReason] {
+        var reasons: [AnalysisWaitReason] = []
+        if dictating { reasons.append(.dictating) }
+        if conditions.memoryPressure >= .warning { reasons.append(.memoryPressure) }
+        if let available = conditions.availableMemoryBytes, available < minimumAvailableMemory {
+            reasons.append(.lowMemory)
+        }
+        guard !manual else { return reasons }
+        if !dictating,
+            let wait = InsightsAnalysisTiming.delay(
+                isDictating: false, lastDictationEnded: lastDictationEnded, now: now,
+                scheduleDelay: 0, quietPeriod: quietPeriod
+            ), wait > 0
+        {
+            reasons.append(.recentDictation(secondsLeft: Int(wait.rounded(.up))))
+        }
+        if conditions.thermal >= .serious { reasons.append(.thermal) }
+        if conditions.lowPowerMode { reasons.append(.lowPowerMode) }
+        if requireUserIdle, let idle = conditions.userIdleSeconds, idle < userIdleThreshold {
+            reasons.append(.userActive)
+        }
+        return reasons
+    }
+}
+
+/// `NSBackgroundActivityScheduler`, as the queue sees it.
+@MainActor
+public protocol BackgroundActivityScheduling: AnyObject {
+    /// Starts the repeating activity. `block` runs whenever the system
+    /// picks a moment; it must call its argument once, with `true` if the
+    /// work was deferred.
+    func schedule(_ block: @escaping @MainActor (@escaping @MainActor (_ deferred: Bool) -> Void) -> Void)
+    func invalidate()
+    /// The system would rather background work stopped now.
+    var shouldDefer: Bool { get }
+}
+
+/// What the queue drains. `InsightsModel` in the app; a fake in tests.
+@MainActor
+public protocol InsightsAnalysisWork: AnyObject {
+    var hasPendingAnalysis: Bool { get }
+    /// The analysis endpoint and the default dictation mode's (`nil` when it
+    /// isn't an LLM mode), read fresh for each drain.
+    func analysisModels() -> (analysis: LLMConfig, dictation: LLMConfig?)
+    /// Analyses one batch. Must stop promptly when its task is cancelled.
+    func runAnalysisBatch() async -> AnalysisBatchOutcome
+}
+
+public enum AnalysisBatchOutcome: Equatable, Sendable {
+    case finished
+    case cancelled
+    /// Every request failed (endpoint down): stop until the next heartbeat.
+    case failed
+}
+
+@MainActor
+public final class InsightsAnalysisQueue {
+    public enum State: Equatable, Sendable {
+        /// Nothing pending, or background analysis is off.
+        case idle
+        case waiting([AnalysisWaitReason])
+        case running
+    }
+
+    public enum DrainResult: Equatable, Sendable {
+        case nothingToDo
+        case deferred([AnalysisWaitReason])
+        case drained
+        case cancelled
+        case failed
+        case busy
+    }
+
+    public private(set) var state: State = .idle {
+        didSet { if state != oldValue { onStateChange?(state) } }
+    }
+    public var onStateChange: ((State) -> Void)?
+    public var policy: InsightsAnalysisQueuePolicy
+    public private(set) var isScheduled = false
+
+    private weak var work: InsightsAnalysisWork?
+    private let conditions: SystemConditionsSource
+    private let probe: OllamaLoadedModelsProbe
+    private let scheduler: BackgroundActivityScheduling
+    private let now: () -> Date
+    private let sleep: @Sendable (TimeInterval) async -> Void
+
+    private var dictating = false
+    private var lastDictationEnded: Date?
+    private var memoryPressure: MemoryPressureLevel = .normal
+    private var draining = false
+    private var batchTask: Task<AnalysisBatchOutcome, Never>?
+    private var wakeTask: Task<Void, Never>?
+
+    public init(
+        work: InsightsAnalysisWork,
+        policy: InsightsAnalysisQueuePolicy = InsightsAnalysisQueuePolicy(),
+        conditions: SystemConditionsSource,
+        probe: OllamaLoadedModelsProbe,
+        scheduler: BackgroundActivityScheduling,
+        now: @escaping () -> Date = Date.init,
+        sleep: @escaping @Sendable (TimeInterval) async -> Void = { seconds in
+            try? await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000))
+        }
+    ) {
+        self.work = work
+        self.policy = policy
+        self.conditions = conditions
+        self.probe = probe
+        self.scheduler = scheduler
+        self.now = now
+        self.sleep = sleep
+    }
+
+    // MARK: Lifecycle
+
+    /// Background draining on (an idle or after-each schedule).
+    public func start() {
+        guard !isScheduled else { return }
+        isScheduled = true
+        scheduler.schedule { [weak self] completion in
+            guard let self else { return completion(false) }
+            Task { @MainActor in
+                let result = await self.drain()
+                completion(Self.isDeferral(result))
+            }
+        }
+    }
+
+    /// Background draining off ("Only on demand", or analysis off). Stops a
+    /// batch in flight.
+    public func stop() {
+        guard isScheduled else { return }
+        isScheduled = false
+        scheduler.invalidate()
+        wakeTask?.cancel()
+        wakeTask = nil
+        batchTask?.cancel()
+        state = .idle
+    }
+
+    // MARK: Events
+
+    /// A dictation is starting: stop now and give it the GPU and memory.
+    public func dictationWillStart() {
+        dictating = true
+        wakeTask?.cancel()
+        wakeTask = nil
+        batchTask?.cancel()
+        if work?.hasPendingAnalysis == true { state = .waiting([.dictating]) }
+    }
+
+    /// A dictation ended (delivered, failed or cancelled): resume once the
+    /// quiet period is over.
+    public func dictationDidFinish() {
+        dictating = false
+        lastDictationEnded = now()
+        // A second of slack so the wake-up lands after the quiet period, not on it.
+        wake(after: policy.quietPeriod + 1)
+    }
+
+    /// From the memory-pressure source: warning or critical stops a batch
+    /// at once; back to normal tries again.
+    public func memoryPressureChanged(_ level: MemoryPressureLevel) {
+        memoryPressure = level
+        if level >= .warning {
+            batchTask?.cancel()
+            if work?.hasPendingAnalysis == true { state = .waiting([.memoryPressure]) }
+        } else {
+            wake(after: 0)
+        }
+    }
+
+    /// Pending work or settings changed: re-evaluate after `seconds`.
+    public func poke(after seconds: TimeInterval = 0) { wake(after: seconds) }
+
+    /// Stops a batch in flight (Stop button, deletes) without changing
+    /// whether the queue is scheduled.
+    public func cancelCurrentBatch() { batchTask?.cancel() }
+
+    // MARK: Draining
+
+    /// Drains batches while it's safe. The scheduler's activity, the
+    /// post-dictation wake-up and `poke` all end up here.
+    @discardableResult
+    public func drain() async -> DrainResult {
+        guard isScheduled else { return .nothingToDo }
+        guard !draining else { return .busy }
+        draining = true
+        defer { draining = false }
+        while true {
+            guard let work, work.hasPendingAnalysis else {
+                state = .idle
+                return .nothingToDo
+            }
+            let reasons = await waitReasons(manual: false)
+            if !reasons.isEmpty {
+                state = .waiting(reasons)
+                return .deferred(reasons)
+            }
+            state = .running
+            let outcome = await runBatch { await work.runAnalysisBatch() }
+            switch outcome {
+            case .finished:
+                if scheduler.shouldDefer {
+                    state = work.hasPendingAnalysis ? .waiting([.systemBusy]) : .idle
+                    return .deferred([.systemBusy])
+                }
+                continue
+            case .cancelled:
+                let reasons = await waitReasons(manual: false)
+                state = work.hasPendingAnalysis && !reasons.isEmpty ? .waiting(reasons) : .idle
+                return .cancelled
+            case .failed:
+                state = .idle
+                return .failed
+            }
+        }
+    }
+
+    /// "Analyze now" and friends: one run of `body`, if the hard conditions
+    /// allow it. Returns the reasons it didn't run.
+    @discardableResult
+    public func runManual(_ body: @escaping @MainActor () async -> AnalysisBatchOutcome) async -> DrainResult {
+        guard !draining else { return .busy }
+        draining = true
+        defer { draining = false }
+        let reasons = await waitReasons(manual: true)
+        guard reasons.isEmpty else { return .deferred(reasons) }
+        let previous = state
+        state = .running
+        let outcome = await runBatch(body)
+        state = previous == .running ? .idle : previous
+        if isScheduled { wake(after: 0) }
+        switch outcome {
+        case .finished: return .drained
+        case .cancelled: return .cancelled
+        case .failed: return .failed
+        }
+    }
+
+    /// Every reason to wait right now, including the Ollama check.
+    public func waitReasons(manual: Bool) async -> [AnalysisWaitReason] {
+        var snapshot = conditions.current()
+        snapshot.memoryPressure = max(snapshot.memoryPressure, memoryPressure)
+        var reasons = policy.waitReasons(
+            dictating: dictating, lastDictationEnded: lastDictationEnded, now: now(),
+            conditions: snapshot, manual: manual
+        )
+        // Only ask Ollama when nothing else is in the way.
+        guard reasons.isEmpty, let work else { return reasons }
+        let models = work.analysisModels()
+        let decision = await InsightsAnalysisModelGate.decide(
+            analysis: models.analysis, dictation: models.dictation, probe: probe
+        )
+        if case .deferred(let analysis, let dictation) = decision {
+            reasons.append(.modelWouldEvict(analysisModel: analysis, dictationModel: dictation))
+        }
+        // A dictation may have started while Ollama answered.
+        if dictating { reasons.insert(.dictating, at: 0) }
+        return reasons
+    }
+
+    private func runBatch(_ body: @escaping @MainActor () async -> AnalysisBatchOutcome) async -> AnalysisBatchOutcome {
+        let task = Task { @MainActor in await body() }
+        batchTask = task
+        let outcome = await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+        if batchTask == task { batchTask = nil }
+        return outcome
+    }
+
+    private func wake(after seconds: TimeInterval) {
+        guard isScheduled else { return }
+        wakeTask?.cancel()
+        let sleep = sleep
+        wakeTask = Task { @MainActor [weak self] in
+            await sleep(seconds)
+            guard !Task.isCancelled, let self else { return }
+            self.wakeTask = nil
+            await self.drain()
+        }
+    }
+
+    private static func isDeferral(_ result: DrainResult) -> Bool {
+        switch result {
+        case .deferred, .cancelled, .busy: return true
+        case .nothingToDo, .drained, .failed: return false
+        }
+    }
+}

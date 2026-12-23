@@ -122,7 +122,7 @@ extension Stats {
                 voxError(from: error).printToStderr()
                 throw voxExitCode(for: error)
             }
-            let llm = config.insightsSettings.effectiveLLM(base: config.llm)
+            let llm = config.insightsAnalysisLLM
             let store = InsightsStore(paths: paths)
             let analyzer = InsightsAnalyzer(
                 store: store,
@@ -169,9 +169,18 @@ extension Stats {
                 Stdout.write("\(count) session(s) to analyze with \(llm.model) @ \(llm.baseURL)\(destination)")
                 return
             }
+            // Same rule as the app: never make Ollama evict the dictation model.
+            let gate = await InsightsAnalysisModelGate.decide(
+                analysis: llm, dictation: config.defaultDictationLLM, probe: OllamaPSProbe()
+            )
+            if let message = gate.message {
+                Stderr.write(message)
+                return
+            }
             Stderr.write("Analyzing \(count) session(s) with \(llm.model) @ \(llm.baseURL)\(destination) …")
             do {
                 let outcome = try await analyzer.run(ids: ids, limit: limit)
+                await InsightsAnalyzer.reassertKeepAlive(llm, dictation: config.defaultDictationLLM)
                 var line = "\(outcome.analyzed) done, \(outcome.failed) failed"
                 if outcome.retrying > 0 { line += ", \(outcome.retrying) will retry" }
                 if outcome.skipped > 0 { line += ", \(outcome.skipped) skipped (transcript not in history)" }

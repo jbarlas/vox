@@ -42,6 +42,7 @@ public enum ConfigKeys {
         "insights.record_app",
         "insights.llm_analysis",
         "insights.llm_schedule",
+        "insights.analysis_model_source",
         "insights.retention_days",
         "insights.typing_wpm",
         "insights.categories",
@@ -96,6 +97,7 @@ public enum ConfigKeys {
         case "insights.record_app": return String(config.insightsSettings.recordsApp)
         case "insights.llm_analysis": return String(config.insightsSettings.analysisEnabled)
         case "insights.llm_schedule": return config.insightsSettings.schedule.rawValue
+        case "insights.analysis_model_source": return config.insightsSettings.modelSource.rawValue
         case "insights.retention_days": return config.insights?.retentionDays.map { String($0) } ?? "off"
         case "insights.typing_wpm": return config.insights?.typingWPM.map { String($0) } ?? "default"
         case "insights.categories": return config.insightsSettings.categoryList.joined(separator: ", ")
@@ -240,6 +242,19 @@ public enum ConfigKeys {
                 )
             }
             config.insights = with(config.insights) { $0.llmSchedule = schedule }
+        case "insights.analysis_model_source":
+            let source: AnalysisModelSource?
+            if isUnset(value) {
+                source = nil
+            } else if let parsed = AnalysisModelSource(rawValue: value) {
+                source = parsed
+            } else {
+                throw VoxError.config(
+                    "Invalid insights.analysis_model_source '\(value)'",
+                    detail: "Expected one of: \(AnalysisModelSource.allCases.map(\.rawValue).joined(separator: ", "))"
+                )
+            }
+            config.insights = with(config.insights) { $0.analysisModelSource = source }
         case "insights.retention_days":
             let days = isUnset(value) ? nil : try integer(value, key, in: 1...36_500)
             config.insights = with(config.insights) { $0.retentionDays = days }

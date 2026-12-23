@@ -12,7 +12,10 @@ import VoxKit
 /// Owns the background analysis task. Nothing here can affect a dictation:
 /// every file and LLM error ends up in `statusMessage`, and
 /// `dictationWillStart()` cancels any in-flight analysis so Ollama and
-/// whisper.cpp never compete for the GPU.
+/// whisper.cpp never compete for the GPU. Background passes drain through
+/// `InsightsAnalysisQueue` (VoxKit), which waits for a quiet moment: no
+/// dictation for 2 min, no memory pressure, and a model that won't make
+/// Ollama evict the dictation model.
 @MainActor
 final class InsightsModel: ObservableObject {
     enum AnalysisActivity: Equatable {
@@ -57,6 +60,8 @@ final class InsightsModel: ObservableObject {
     @Published private(set) var settings: InsightsConfig
     @Published private(set) var analysisLLM: LLMConfig
     @Published private(set) var activity: AnalysisActivity = .idle
+    /// The background queue's state: shown as "Waiting for a quiet moment".
+    @Published private(set) var queueState: InsightsAnalysisQueue.State = .idle
     @Published private(set) var statusMessage: String?
     /// Apps seen in the stats, for the "Add app" menu in Privacy & data.
     @Published private(set) var knownApps: [AppRef] = []
@@ -137,8 +142,22 @@ final class InsightsModel: ObservableObject {
     private var sweepTimer: Task<Void, Never>?
     /// Recordings are swept on launch and then this often.
     static let recordingSweepInterval: TimeInterval = 24 * 3600
-    private var analysisTask: Task<Void, Never>?
-    private var idleTimer: Task<Void, Never>?
+    private var analysisTask: Task<AnalysisBatchOutcome, Never>?
+    private lazy var queue: InsightsAnalysisQueue = {
+        let queue = InsightsAnalysisQueue(
+            work: self,
+            policy: Self.queuePolicy(for: settings),
+            conditions: MacSystemConditions(),
+            probe: OllamaPSProbe(),
+            scheduler: SystemBackgroundActivity()
+        )
+        queue.onStateChange = { [weak self] state in self?.queueState = state }
+        return queue
+    }()
+    private var memoryMonitor: MemoryPressureMonitor?
+    /// False until `launch(backgroundAnalysis: true)`: renders and the
+    /// moments before launch never schedule analysis.
+    private var backgroundAnalysisAllowed = false
     private var lastCompaction: Date?
     /// Bumped per recompute, so a slow background pass that finishes after a
     /// newer one cannot overwrite its results.
@@ -147,11 +166,6 @@ final class InsightsModel: ObservableObject {
     /// Compaction (retention) runs at most this often while the app stays up.
     static let compactionInterval: TimeInterval = 24 * 3600
 
-    /// Idle delay before the background pass, shortened when a backlog builds
-    /// up so entries are analysed before they could age out of history.
-    static let idleDelay: TimeInterval = 60
-    static let backlogIdleDelay: TimeInterval = 15
-    static let backlogThreshold = 25
     static let batchSize = 10
 
     init(
@@ -180,7 +194,7 @@ final class InsightsModel: ObservableObject {
         self.keepsHistory = config.output.keepSessionHistory
         self.historyLimit = config.output.sessionHistoryLimit
         self.settings = config.insightsSettings
-        self.analysisLLM = config.insightsSettings.effectiveLLM(base: config.llm)
+        self.analysisLLM = config.insightsAnalysisLLM
         let empty = InsightsAggregator.report(rows: [], analyses: [:], range: .week)
         self.report = empty
         self.todayReport = empty
@@ -189,8 +203,10 @@ final class InsightsModel: ObservableObject {
     // MARK: Lifecycle hooks (called by AppState)
 
     /// On launch: one-time backfill from session history, retention
-    /// compaction, then the first load.
-    func launch() {
+    /// compaction, then the first load. `backgroundAnalysis: false`
+    /// (offscreen renders) never starts the analysis queue, so a render
+    /// never talks to an LLM endpoint.
+    func launch(backgroundAnalysis: Bool = true) {
         let store = store
         let paths = paths
         let config = loadConfig()
@@ -208,10 +224,15 @@ final class InsightsModel: ObservableObject {
             await MainActor.run {
                 self.lastCompaction = Date()
                 self.refresh()
-                self.scheduleBackgroundAnalysis()
+                self.backgroundAnalysisAllowed = backgroundAnalysis
+                // A minute to settle after launch, like the old idle timer.
+                self.updateQueueSchedule(firstCheckAfter: 60)
             }
         }
         scheduleRecordingSweeps()
+        if backgroundAnalysis {
+            memoryMonitor = MemoryPressureMonitor { [weak self] level in self?.queue.memoryPressureChanged(level) }
+        }
     }
 
     /// Recordings expire on launch and then daily, whether or not anything
@@ -243,8 +264,7 @@ final class InsightsModel: ObservableObject {
 
     /// A hotkey press or popover start: stop any analysis immediately.
     func dictationWillStart() {
-        idleTimer?.cancel()
-        idleTimer = nil
+        queue.dictationWillStart()
         analysisTask?.cancel()
         // The dictation gets the GPU to itself: a re-transcription stops at
         // whisper.cpp's next step and says why.
@@ -254,7 +274,7 @@ final class InsightsModel: ObservableObject {
     func dictationDidFinish() {
         compactIfDue()
         refresh()
-        scheduleBackgroundAnalysis(justFinished: true)
+        queue.dictationDidFinish()
     }
 
     /// Enforces retention while the app stays running (it can run for weeks).
@@ -279,34 +299,36 @@ final class InsightsModel: ObservableObject {
                 await MainActor.run { self.refresh() }
             }
         }
-        analysisLLM = config.insightsSettings.effectiveLLM(base: config.llm)
+        analysisLLM = config.insightsAnalysisLLM
         keepsHistory = config.output.keepSessionHistory
         historyLimit = config.output.sessionHistoryLimit
         let retentionWas = keepRecordingsSetting
         keepRecordingsSetting = config.output.keepRecordings
         // A shorter period (or off) applies at once.
         if keepRecordingsSetting != retentionWas { Task { await sweepRecordings() } }
-        if !settings.analysisEnabled { analysisTask?.cancel() }
+        updateQueueSchedule()
         recompute()
     }
 
     // MARK: Data
 
     func refresh() {
+        Task { await reload() }
+        recordingsDidChange()
+    }
+
+    /// Reads the files off the main actor and returns once the in-memory
+    /// rows are current (the queue checks what's pending right after).
+    private func reload() async {
         let store = store
         let paths = paths
-        Task.detached(priority: .userInitiated) {
-            let rows = store.rows()
-            let analyses = store.analyses()
-            let history = InsightsSessionText.Index((try? SessionHistory(paths: paths, limit: nil).entries()) ?? [])
-            await MainActor.run {
-                self.rows = rows
-                self.analyses = analyses
-                self.history = history
-                self.recompute()
-            }
-        }
-        recordingsDidChange()
+        let (rows, analyses, history) = await Task.detached(priority: .userInitiated) {
+            (store.rows(), store.analyses(), InsightsSessionText.Index((try? SessionHistory(paths: paths, limit: nil).entries()) ?? []))
+        }.value
+        self.rows = rows
+        self.analyses = analyses
+        self.history = history
+        recompute()
     }
 
     /// Privacy & data's Try again: restarts given-up erases now.
@@ -497,15 +519,15 @@ final class InsightsModel: ObservableObject {
 
     /// Runs the pass now over pending rows (the "Analyze now" button).
     func analyzeNow() {
-        startAnalysis(ids: nil, limit: nil, manual: true)
+        runManual { await self.performAnalysis(ids: nil, limit: nil, manual: true) }
     }
 
     /// Re-runs the pass over the sessions History lists (its range, search
     /// and filters), newest first, so one category or app can be re-run.
     /// Privacy & data shows that scope next to the button (`historyScope`).
     func reanalyzeListed(limit: Int = 25) {
-        let ids = recent.prefix(limit).map(\.id)
-        startAnalysis(ids: Array(ids), limit: nil, manual: true)
+        let ids = Array(recent.prefix(limit).map(\.id))
+        runManual { await self.performAnalysis(ids: ids, limit: nil, manual: true) }
     }
 
     /// What History lists now, in words ("Month · Mail · search “boiler”"),
@@ -525,22 +547,43 @@ final class InsightsModel: ObservableObject {
         analysisTask?.cancel()
     }
 
-    private func scheduleBackgroundAnalysis(justFinished: Bool = false) {
-        idleTimer?.cancel()
-        idleTimer = nil
-        guard settings.analysisEnabled else { return }
-        switch settings.schedule {
-        case .manual:
-            return
-        case .afterEach where justFinished:
-            startAnalysis(ids: nil, limit: Self.batchSize, manual: false)
-        case .afterEach, .idle:
-            let pending = report.analysis.pending
-            let delay = pending >= Self.backlogThreshold ? Self.backlogIdleDelay : Self.idleDelay
-            idleTimer = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-                guard !Task.isCancelled else { return }
-                self?.startAnalysis(ids: nil, limit: Self.batchSize, manual: false)
+    /// Offscreen renders only: show the queue as waiting.
+    func previewQueueState(_ state: InsightsAnalysisQueue.State) { queueState = state }
+
+    /// "Waiting for a quiet moment · …" while background work is pending
+    /// but not safe to run; nil otherwise.
+    var waitingMessage: String? {
+        guard case .waiting(let reasons) = queueState, !reasons.isEmpty, !isAnalyzing else { return nil }
+        return "Waiting for a quiet moment · " + reasons.map(\.summary).joined(separator: " · ")
+    }
+
+    /// The idle schedule also waits for the user to step away; after-each
+    /// only for the quiet period.
+    static func queuePolicy(for settings: InsightsConfig) -> InsightsAnalysisQueuePolicy {
+        InsightsAnalysisQueuePolicy(requireUserIdle: settings.schedule == .idle)
+    }
+
+    private func updateQueueSchedule(firstCheckAfter delay: TimeInterval = 0) {
+        queue.policy = Self.queuePolicy(for: settings)
+        if backgroundAnalysisAllowed, settings.analysisEnabled, settings.schedule != .manual {
+            queue.start()
+            queue.poke(after: delay)
+        } else {
+            queue.stop()
+        }
+    }
+
+    /// A button press: runs unless a dictation, memory pressure or the
+    /// model check is in the way, and says which.
+    private func runManual(_ body: @escaping @MainActor () async -> AnalysisBatchOutcome) {
+        Task {
+            switch await queue.runManual(body) {
+            case .deferred(let reasons):
+                statusMessage = "Not now: " + reasons.map(\.summary).joined(separator: " · ")
+            case .busy:
+                statusMessage = "Analysis is already running."
+            default:
+                break
             }
         }
     }
@@ -556,14 +599,18 @@ final class InsightsModel: ObservableObject {
     /// summary (no transcript is read), for sessions analysed before
     /// categories existed or whose category was removed from the list.
     func recategorize() {
-        startAnalysis(ids: nil, limit: nil, manual: true, categoriesOnly: true)
+        runManual { await self.performAnalysis(ids: nil, limit: nil, manual: true, categoriesOnly: true) }
     }
 
-    private func startAnalysis(ids: [UUID]?, limit: Int?, manual: Bool, categoriesOnly: Bool = false) {
-        guard analysisTask == nil, !isDictating() else { return }
-        guard manual || settings.analysisEnabled else { return }
+    /// One pass. The queue decides when (`InsightsAnalysisQueue`); this only
+    /// runs it and reports progress. `.failed` means no progress was made
+    /// (endpoint down, every request failed), so the queue stops draining.
+    private func performAnalysis(ids: [UUID]?, limit: Int?, manual: Bool, categoriesOnly: Bool = false) async -> AnalysisBatchOutcome {
+        guard analysisTask == nil, !isDictating() else { return .cancelled }
+        guard manual || settings.analysisEnabled else { return .finished }
         let config = loadConfig()
-        let llm = config.insightsSettings.effectiveLLM(base: config.llm)
+        let dictationLLM = config.defaultDictationLLM
+        let llm = config.insightsAnalysisLLM
         let store = store
         let paths = paths
         let insightsConfig = config.insightsSettings
@@ -586,13 +633,13 @@ final class InsightsModel: ObservableObject {
         }
         guard total > 0 else {
             if manual { statusMessage = categoriesOnly ? "Every analysed session already has a category." : "Nothing to analyze." }
-            return
+            return .finished
         }
         activity = .running(done: 0, total: total)
         statusMessage = nil
         // The model lives as long as the app, so capturing it strongly here
         // is fine and keeps the hops simple.
-        let work = Task.detached(priority: .background) { () -> (message: String, continueBacklog: Bool) in
+        let work = Task.detached(priority: .background) { () -> (message: String, outcome: AnalysisBatchOutcome) in
             do {
                 let onProgress: @Sendable (InsightsAnalyzer.Outcome) -> Void = { progress in
                     let done = progress.analyzed + progress.failed + progress.retrying + progress.skipped + progress.keptPrevious
@@ -603,17 +650,20 @@ final class InsightsModel: ObservableObject {
                     var parts = ["\(outcome.analyzed) re-categorised from stored topics and summaries"]
                     if outcome.failed > 0 { parts.append("\(outcome.failed) left on keyword rules") }
                     if outcome.cancelled { parts.append("paused for dictation") }
-                    return (parts.joined(separator: " · "), false)
+                    if !outcome.cancelled { await InsightsAnalyzer.reassertKeepAlive(llm, dictation: dictationLLM) }
+                    return (parts.joined(separator: " · "), outcome.cancelled ? .cancelled : .finished)
                 }
                 let outcome = try await analyzer.run(ids: ids, limit: limit, onProgress: onProgress)
-                return (Self.describe(outcome), !manual && !outcome.cancelled && outcome.analyzed > 0)
+                if !outcome.cancelled { await InsightsAnalyzer.reassertKeepAlive(llm, dictation: dictationLLM) }
+                let result: AnalysisBatchOutcome = outcome.cancelled ? .cancelled : outcome.analyzed > 0 ? .finished : .failed
+                return (Self.describe(outcome), result)
             } catch {
                 let message = (error as? VoxError).map { [$0.message, $0.detail].compactMap { $0 }.joined(separator: " ") }
                     ?? error.localizedDescription
-                return (message, false)
+                return (message, .failed)
             }
         }
-        analysisTask = Task {
+        let task = Task { () -> AnalysisBatchOutcome in
             let result = await withTaskCancellationHandler {
                 await work.value
             } onCancel: {
@@ -622,9 +672,17 @@ final class InsightsModel: ObservableObject {
             self.analysisTask = nil
             self.activity = .idle
             self.statusMessage = result.message
-            self.refresh()
-            // Keep chipping away at a backlog in idle batches.
-            if result.continueBacklog { self.scheduleBackgroundAnalysis() }
+            // Current rows before the queue asks what's still pending.
+            await self.reload()
+            self.recordingsDidChange()
+            return result.outcome
+        }
+        analysisTask = task
+        // The queue cancels the task it's awaiting in; pass that on.
+        return await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
         }
     }
 
@@ -912,5 +970,21 @@ private final class PlayerDelegate: NSObject, AVAudioPlayerDelegate {
 
     func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
         onFinish()
+    }
+}
+
+extension InsightsModel: InsightsAnalysisWork {
+    var hasPendingAnalysis: Bool {
+        settings.analysisEnabled
+            && !InsightsAggregator.pendingIDs(rows, analyses: analyses, config: settings, limit: 1).isEmpty
+    }
+
+    func analysisModels() -> (analysis: LLMConfig, dictation: LLMConfig?) {
+        let config = loadConfig()
+        return (config.insightsAnalysisLLM, config.defaultDictationLLM)
+    }
+
+    func runAnalysisBatch() async -> AnalysisBatchOutcome {
+        await performAnalysis(ids: nil, limit: Self.batchSize, manual: false)
     }
 }
