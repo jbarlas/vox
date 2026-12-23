@@ -10,6 +10,7 @@ final class LiveBubbleModel: ObservableObject {
     /// The bubble never narrows while it is up, so live text doesn't jitter
     /// sideways as words come and go.
     @Published var width: CGFloat = 0
+    @Published var viewport = LiveBubbleLayout.Viewport.unbounded
     var copy: () -> Void = {}
     var close: () -> Void = {}
 }
@@ -98,8 +99,14 @@ final class LiveTextBubbleController {
         if !wasVisible, rebuildPanel { dropPanel() }
         let panel = self.panel ?? makePanel()
         self.panel = panel
-        panel.ignoresMouseEvents = !content.acceptsMouse
         model.width = max(model.width, LiveBubbleLayout.width(for: content, edge: anchor.edge))
+        let viewport = LiveBubbleLayout.viewport(
+            for: content, width: model.width, hovered: model.hovered, pill: anchor.pill, edge: anchor.edge, in: anchor.visible
+        )
+        if viewport != model.viewport { model.viewport = viewport }
+        // Click-through while live, unless the text scrolls: then it takes
+        // the scroll wheel (never focus; the panel can't become key).
+        panel.ignoresMouseEvents = !(content.acceptsMouse || viewport.scrolls)
         withAnimation(.easeInOut(duration: 0.25)) { model.content = content }
         layout(panel, anchor: anchor)
         if !wasVisible {
@@ -116,14 +123,19 @@ final class LiveTextBubbleController {
         let room = LiveBubbleCard.shadowRoom
         let outer = hosting.fittingSize
         let card = CGSize(width: outer.width - 2 * room, height: outer.height - 2 * room)
+        // `anchor.visible` is the pill's display's usable area
+        // (`PillController.usableArea`), so the bubble stays on that screen.
         let frame = BubblePlacement.frame(size: card, pill: anchor.pill, edge: anchor.edge, in: anchor.visible)
-        panel.setFrame(frame.insetBy(dx: -room, dy: -room), display: true)
+        let placed = frame.insetBy(dx: -room, dy: -room)
+        if placed != panel.frame { panel.setFrame(placed, display: true) }
     }
 
     private func makePanel() -> PillPanel {
         let panel = PillPanel.make(size: NSSize(width: 360, height: 60))
         panel.sharingType = hidesFromCapture ? .none : .readOnly
         let hosting = PillHostingView(rootView: LiveBubbleRoot(model: model))
+        // Vox places the bubble; AppKit must not grow it off the screen.
+        PillController.disableAutomaticResizing(hosting)
         hosting.onHover = { [weak self] hovered in
             guard let self, self.machine.content.acceptsMouse else { return }
             self.send(.hoverChanged(hovered))
@@ -156,46 +168,59 @@ final class LiveTextBubbleController {
     }
 }
 
-/// Text fitting for the bubble: widths, and head truncation ("…review to
-/// Thursday") so the newest words, next to the cursor, always show.
+/// Text sizing for the bubble: its width, and the height of its text area
+/// (`BubblePlacement.textViewport`: capped, then it scrolls).
 enum LiveBubbleLayout {
     static let font = NSFont.systemFont(ofSize: 13)
+    static let labelFont = Font.system(size: 11, weight: .medium)
+    static let labelHeight: CGFloat = 14
     static let horizontalPadding: CGFloat = 14
+    static let verticalPadding: CGFloat = 10
+    static let rowSpacing: CGFloat = 4
     static let minWidth: CGFloat = 120
+    static var lineHeight: CGFloat { ceil(font.ascender - font.descender + font.leading) }
 
-    static func width(for content: LiveBubbleContent, edge: PillPlacement.Edge) -> CGFloat {
-        let maxWidth = BubblePlacement.maxWidth(for: edge)
-        let text: String
-        switch content {
-        case .hidden: return minWidth
-        case .live(let snapshot), .frozen(let snapshot): text = snapshot.text + " ▍"
-        case .transcribed(let value, _), .delivered(let value): text = value
-        }
-        let natural = (text as NSString).size(withAttributes: [.font: font]).width.rounded(.up) + 2 * horizontalPadding + 4
-        return min(maxWidth, max(minWidth, natural))
+    struct Viewport: Equatable {
+        var height: CGFloat
+        var scrolls: Bool
+        static let unbounded = Viewport(height: .greatestFiniteMagnitude, scrolls: false)
     }
 
-    /// Drops whole words from the front until `text` fits in `lines` lines
-    /// `width` wide, prefixing "…". `suffix` (the cursor) is measured too.
-    static func headTruncated(_ text: String, width: CGFloat, lines: Int, suffix: String = "") -> (text: String, dropped: Int) {
-        let words = text.split(separator: " ").map(String.init)
-        let available = max(1, width - 2 * horizontalPadding)
-        let maxHeight = ceil(font.ascender - font.descender + font.leading) * CGFloat(lines) + 1
-        func fits(_ candidate: String) -> Bool {
-            let rect = (candidate as NSString).boundingRect(
-                with: NSSize(width: available, height: .greatestFiniteMagnitude),
-                options: [.usesLineFragmentOrigin, .usesFontLeading],
-                attributes: [.font: font]
-            )
-            return rect.height <= maxHeight
+    static func text(of content: LiveBubbleContent) -> String {
+        switch content {
+        case .hidden: return ""
+        case .live(let snapshot): return snapshot.text + " ▍"
+        case .frozen(let snapshot): return snapshot.text
+        case .transcribed(let value, _), .delivered(let value): return value
         }
-        if fits(text + suffix) { return (text, 0) }
-        var low = 1
-        var high = max(1, words.count - 1)
-        while low < high {
-            let mid = (low + high) / 2
-            if fits("…" + words.dropFirst(mid).joined(separator: " ") + suffix) { high = mid } else { low = mid + 1 }
+    }
+
+    static func width(for content: LiveBubbleContent, edge: PillPlacement.Edge) -> CGFloat {
+        guard content.isVisible else { return minWidth }
+        let natural = (text(of: content) as NSString).size(withAttributes: [.font: font]).width.rounded(.up) + 2 * horizontalPadding + 4
+        return min(BubblePlacement.maxWidth(for: edge), max(minWidth, natural))
+    }
+
+    /// The text area for `content` in a card `width` wide beside `pill`.
+    static func viewport(
+        for content: LiveBubbleContent, width: CGFloat, hovered: Bool,
+        pill: CGRect, edge: PillPlacement.Edge, in visible: CGRect
+    ) -> Viewport {
+        var textWidth = max(1, max(minWidth, width) - 2 * horizontalPadding)
+        var chrome = 2 * verticalPadding
+        switch content {
+        case .transcribed(_, let smoothing): if smoothing { chrome += labelHeight + rowSpacing }
+        case .delivered: if hovered { chrome += labelHeight + rowSpacing; textWidth -= 24 }
+        default: break
         }
-        return ("…" + words.dropFirst(low).joined(separator: " "), low)
+        let height = (text(of: content) as NSString).boundingRect(
+            with: NSSize(width: textWidth, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: font]
+        ).height.rounded(.up) + 1
+        let fit = BubblePlacement.textViewport(
+            contentHeight: height, lineHeight: lineHeight, chrome: chrome, pill: pill, edge: edge, in: visible
+        )
+        return Viewport(height: fit.height, scrolls: fit.scrolls)
     }
 }

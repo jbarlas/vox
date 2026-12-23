@@ -122,7 +122,15 @@ NSMenu doesn't draw offscreen). `--check-pill-presence` drives the real
 `PillController` and `LiveTextBubbleController`, never ordered in, through
 every phase with a recording `PillHost` and fails on an activation, key
 window or activation-policy change; the render script also greps the Pill
-folder for `NSApp.activate`/`setActivationPolicy`/`makeKey`. The pill and
+folder for `NSApp.activate`/`setActivationPolicy`/`makeKey`.
+`--check-pill-geometry` drives them to every edge and corner of each
+connected display (hovered, recording, vertical, with a long scrolling
+bubble) and fails if either leaves the display's usable area
+(`PillController.usableArea`: visible frame minus a notch's safe area).
+Every `NSHostingView` that hosts a Vox-placed panel must call
+`PillController.disableAutomaticResizing`: left alone, it resizes the panel
+from its bottom-left corner when the content grows, which pushed a hovered
+pill off a right or top edge. The pill and
 bubble must never activate Vox: Open Vox goes through the host to
 `VoxWindowController`. The preview's chunking, bubble hand-over and pill
 geometry are VoxKit (`LivePreview*.swift`, `LiveTextBubble.swift`,

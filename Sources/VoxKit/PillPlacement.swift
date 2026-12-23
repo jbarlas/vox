@@ -88,6 +88,37 @@ public enum PillPlacement {
         public static let bottomCenter = Position(x: 0.5, y: 0)
     }
 
+    /// Where the pill and its bubble may sit on a display: its visible frame
+    /// (clear of the menu bar and the Dock), and also clear of a notch's
+    /// camera housing (`safeAreaTop`, from `NSScreen.safeAreaInsets`), which
+    /// the visible frame includes when the menu bar is set to hide.
+    public static func usableArea(visible: CGRect, screen: CGRect, safeAreaTop: CGFloat = 0) -> CGRect {
+        var area = visible
+        let safeMaxY = screen.maxY - max(0, safeAreaTop)
+        if area.maxY > safeMaxY { area.size.height = max(0, safeMaxY - area.minY) }
+        return area
+    }
+
+    /// The display a pill (or a dropped panel) belongs to: the one holding
+    /// its centre; else the one it overlaps most; else the nearest. Clamping
+    /// always uses this one display's area, never another's.
+    public static func displayIndex(for frame: CGRect, in displays: [CGRect]) -> Int? {
+        guard !displays.isEmpty else { return nil }
+        let center = CGPoint(x: frame.midX, y: frame.midY)
+        if let index = displays.firstIndex(where: { $0.contains(center) }) { return index }
+        let overlaps = displays.map { d -> CGFloat in
+            let i = d.intersection(frame)
+            return i.isNull ? 0 : i.width * i.height
+        }
+        if let best = overlaps.indices.max(by: { overlaps[$0] < overlaps[$1] }), overlaps[best] > 0 { return best }
+        func distance(_ d: CGRect) -> CGFloat {
+            let dx = max(d.minX - center.x, 0, center.x - d.maxX)
+            let dy = max(d.minY - center.y, 0, center.y - d.maxY)
+            return dx * dx + dy * dy
+        }
+        return displays.indices.min { distance(displays[$0]) < distance(displays[$1]) }
+    }
+
     /// A pill keeps its spot per display, keyed by the display's ID and its
     /// name (an ID alone can be reused for a different monitor).
     public static func displayKey(id: UInt32, name: String) -> String { "\(id)|\(name)" }
@@ -116,6 +147,25 @@ public enum BubblePlacement {
     /// 5 lines beside a vertical one.
     public static func maxWidth(for edge: PillPlacement.Edge) -> CGFloat { edge.isSide ? 260 : 360 }
     public static func maxLines(for edge: PillPlacement.Edge) -> Int { edge.isSide ? 5 : 3 }
+
+    /// The text area's height: the text's own height up to `maxLines` lines,
+    /// and never more than the room on the bubble's side of the pill (minus
+    /// the card's `chrome`: padding, the "Smoothing…" or Copy row). Taller
+    /// text scrolls inside it (`scrolls`).
+    public static func textViewport(
+        contentHeight: CGFloat, lineHeight: CGFloat, chrome: CGFloat,
+        pill: CGRect, edge: PillPlacement.Edge, in visible: CGRect
+    ) -> (height: CGFloat, scrolls: Bool) {
+        let area = visible.insetBy(dx: inset, dy: inset)
+        let room: CGFloat
+        switch edge {
+        case .bottom, .top: room = max(area.maxY - pill.maxY, pill.minY - area.minY) - gap
+        case .left, .right: room = area.height
+        }
+        let cap = max(lineHeight, min(lineHeight * CGFloat(maxLines(for: edge)), room - chrome))
+        let height = min(contentHeight, cap).rounded(.up)
+        return (max(height, min(lineHeight, cap)), contentHeight > cap + 0.5)
+    }
 
     /// The bubble's frame for a pill at `pill` nearest `edge`. Above a
     /// bottom pill, below a top one, beside a side one (vertically centred);
@@ -151,5 +201,33 @@ public enum BubblePlacement {
             }
         }
         return PillPlacement.clamp(frame, in: area)
+    }
+}
+
+
+/// Whether the bubble's scrolling text follows the newest words. On while
+/// dictating; scrolling up pauses it, scrolling back to the bottom resumes
+/// it. Text growing under a still scroll position changes nothing, so new
+/// words never read as "the user scrolled away".
+public struct BubbleScrollFollow: Equatable, Sendable {
+    /// Within this of the end counts as at the bottom.
+    public static let bottomTolerance: CGFloat = 6
+
+    public private(set) var isFollowing = true
+    private var lastOffset: CGFloat?
+
+    public init() {}
+
+    /// `offset`: how far the text is scrolled from its top.
+    public mutating func scrolled(offset: CGFloat, contentHeight: CGFloat, viewportHeight: CGFloat) {
+        defer { lastOffset = offset }
+        guard let last = lastOffset, abs(offset - last) > 0.5 else { return }
+        isFollowing = contentHeight - viewportHeight - offset <= Self.bottomTolerance
+    }
+
+    /// A new dictation (or bubble) starts at the bottom, following.
+    public mutating func reset() {
+        isFollowing = true
+        lastOffset = nil
     }
 }

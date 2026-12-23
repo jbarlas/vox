@@ -19,7 +19,8 @@ enum PillSnapshot {
         let arguments = CommandLine.arguments
         let render = arguments.firstIndex(of: "--render-pill")
         let check = arguments.contains("--check-pill-presence")
-        guard render != nil || check else { return false }
+        let geometry = arguments.contains("--check-pill-geometry")
+        guard render != nil || check || geometry else { return false }
         guard let home = ProcessInfo.processInfo.environment["VOX_HOME"], !home.isEmpty else {
             FileHandle.standardError.write(Data("error: set VOX_HOME to a scratch directory\n".utf8))
             exit(2)
@@ -27,6 +28,7 @@ enum PillSnapshot {
         _ = home
         _ = NSApplication.shared
         if check { exit(checkPresence() ? 0 : 1) }
+        if geometry { exit(PillGeometryCheck.run() ? 0 : 1) }
         if let render {
             let output = URL(fileURLWithPath: arguments.count > render + 1 ? arguments[render + 1] : ".")
             try? FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
@@ -88,7 +90,7 @@ enum PillSnapshot {
             Scene(name: "7-side-hover", caption: "Side · hover", detail: "Start · Hide × stacked", spot: .right, hovered: true),
             Scene(name: "8-side-live", caption: "Side · live text", detail: "vertical waveform, bubble beside", spot: .right,
                   phase: .recording(since: since), bubble: .live(live(sentence, stableWords: 7))),
-            Scene(name: "9-long-partial", caption: "Long partial", detail: "head-truncated, newest words kept",
+            Scene(name: "9-long-partial", caption: "Long partial", detail: "capped at 3 lines; scrolls, following the newest words",
                   phase: .recording(since: since), elapsed: 16, bubble: .live(live(long, stableWords: 24))),
             Scene(name: "10-transcribing", caption: "Transcribing", detail: "bubble frozen, no cursor",
                   phase: .transcribing, bubble: .frozen(frozen)),
@@ -177,7 +179,10 @@ enum PillSnapshot {
                 : placed.pill
             let edge = scene.capsuleHUD ? PillPlacement.Edge.top : placed.edge
             let width = LiveBubbleLayout.width(for: scene.bubble, edge: edge)
-            let card = LiveBubbleCard(content: scene.bubble, edge: edge, width: width, hovered: scene.bubbleHovered).fixedSize()
+            let viewport = LiveBubbleLayout.viewport(
+                for: scene.bubble, width: width, hovered: scene.bubbleHovered, pill: pillFrame, edge: edge, in: visible
+            )
+            let card = LiveBubbleCard(content: scene.bubble, edge: edge, width: width, viewport: viewport, hovered: scene.bubbleHovered).fixedSize()
             let cardOuter = PillSnapshot.measure(card)
             let room = LiveBubbleCard.shadowRoom
             let bubbleFrame = BubblePlacement.frame(
@@ -347,6 +352,8 @@ enum PillSnapshot {
             ("began", { pill.begin(); bubble.send(.began(previewOn: true, showsDelivered: true)) }),
             ("recording", { pill.send(.recordingStarted(at: Date())) }),
             ("live text", { bubble.send(.preview(live(sentence, stableWords: 4))) }),
+            ("long live text", { bubble.send(.preview(live(long + " " + long, stableWords: 30))) }),
+            ("live text again", { bubble.send(.preview(live(sentence, stableWords: 4))) }),
             ("locked", { pill.send(.recordingLocked) }),
             ("vertical", { pill.model.vertical = true }),
             ("horizontal", { pill.model.vertical = false }),
@@ -374,6 +381,15 @@ enum PillSnapshot {
             expectNoActivation(name, [pill.panel, bubble.panel])
             if name == "live text" || name == "transcribing" || name == "smoothing" {
                 expect(bubble.panel?.ignoresMouseEvents == true, "\(name): live text is click-through")
+            }
+            if name == "long live text" {
+                expect(bubble.model.viewport.scrolls, "long live text: capped, and scrolls")
+                expect(bubble.model.viewport.height <= LiveBubbleLayout.lineHeight * CGFloat(BubblePlacement.maxLines(for: .bottom)), "long live text: height capped")
+                expect(bubble.panel?.ignoresMouseEvents == false, "long live text: takes the scroll wheel")
+                expectFlags(bubble.panel, "scrolling bubble")
+            }
+            if name == "live text again" {
+                expect(!bubble.model.viewport.scrolls && bubble.panel?.ignoresMouseEvents == true, "short live text: click-through again")
             }
             if name == "delivered" {
                 expect(bubble.panel?.ignoresMouseEvents == false, "delivered: the bubble takes the mouse (hover, Copy, ×)")

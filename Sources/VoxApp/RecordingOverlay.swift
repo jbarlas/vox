@@ -197,7 +197,7 @@ final class RecordingOverlayController {
         let width: CGFloat = 280
         let y = model.edge == .top ? frame.maxY - 18 - 44 : frame.minY + 18
         let capsule = CGRect(x: frame.midX - width / 2, y: y, width: width, height: 44)
-        return (capsule, model.edge == .top ? .top : .bottom, screen.visibleFrame)
+        return (capsule, model.edge == .top ? .top : .bottom, PillController.usableArea(of: screen))
     }
 
     /// Where the text caret is in the focused app, if Accessibility access is
