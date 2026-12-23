@@ -267,13 +267,18 @@ tiny/base/small.en into it).
   directly with `gemma4:26b`. Don't reintroduce a small default cap.
 
 - **Accidental and empty dictations skip work (`DictationGate`).** A
-  microphone recording under `recording.min_duration_seconds` (0.4 s) returns
-  a `RecordResult` with `skipReason: .tooShort` before transcription (no
-  stats row, no kept audio, HUD "Too short"); a transcript with no letters or
+  microphone recording under `recording.min_duration_seconds` (0.4 s) whose
+  loudest 20 ms window never passes `recording.silence_threshold_db`
+  (`DictationGate.isAccidental`) returns a `RecordResult` with
+  `skipReason: .tooShort` before transcription. It is not a session
+  (`recordsSession`): no history entry (it would evict a real one and its
+  kept recording, and become "last"), no stats row, no kept audio, and the
+  popover keeps the previous last transcript; HUD "Too short". Don't gate on
+  duration alone: a brisk "no" is under 0.4 s; a transcript with no letters or
   digits returns `""` with `.noSpeech` in every mode, raw included; an LLM
   mode under `llm.min_transcript_words` (2) delivers `TextCleanup` with
   `.tooFewWords` and `llmModel == nil`. `OutputRouter` never copies or pastes
-  an empty transcript. LLM-path tests need two or more words, or they never
+  an empty transcript (`delivers(_:to:)`). LLM-path tests need two or more words, or they never
   reach the fake client.
 
 - **A mode (LLM) failure never throws past `DictationPipeline.run()`.**

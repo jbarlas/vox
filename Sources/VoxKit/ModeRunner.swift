@@ -81,10 +81,10 @@ public struct ModeRunner: Sendable {
         case .llm:
             // A word or so needs no rewrite, and a slow model would make the
             // user wait seconds for a stray "Okay.": deliver the local cleanup.
-            if DictationGate.llmSkipReason(for: trimmed, minimumWords: llmConfig.minimumTranscriptWords) != nil {
+            if let reason = DictationGate.llmSkipReason(for: trimmed, minimumWords: llmConfig.minimumTranscriptWords) {
                 return ModeResult(
-                    text: TextCleanup.clean(trimmed), mode: mode.name, kind: .llm, llmModel: nil,
-                    skipReason: .tooFewWords
+                    text: reason == .noSpeech ? "" : TextCleanup.clean(trimmed), mode: mode.name, kind: .llm,
+                    llmModel: nil, skipReason: reason
                 )
             }
             // Per-mode endpoint/key/model overrides resolve here, so one mode

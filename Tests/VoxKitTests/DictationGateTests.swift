@@ -30,6 +30,45 @@ final class DictationGateTests: XCTestCase {
         XCTAssertFalse(DictationGate.isTooShort(audioDurationMs: 10, minimumSeconds: 0), "0 turns it off")
     }
 
+    /// rev-vox-63/59-adv: a brisk "no" is ~280 ms voiced. Short with speech
+    /// energy is transcribed; only short and silent is discarded.
+    func testShortClipWithSpeechEnergyIsNotAccidental() {
+        func tone(ms: Int, amplitude: Float) -> [Float] {
+            (0..<(ms * 16)).map { amplitude * sin(Float($0) * 2 * .pi * 220 / 16_000) }
+        }
+        let quickNo = tone(ms: 290, amplitude: 0.1)  // about -23 dBFS
+        let misclick = tone(ms: 256, amplitude: 0.001)  // about -63 dBFS
+        let quiet = DictationGate.peakLevelDB(of: misclick)
+        let loud = DictationGate.peakLevelDB(of: quickNo)
+        XCTAssertLessThan(quiet, -45)
+        XCTAssertGreaterThan(loud, -45)
+        XCTAssertEqual(DictationGate.peakLevelDB(of: []), -160)
+        XCTAssertEqual(DictationGate.peakLevelDB(of: [0, 0, 0]), -160)
+
+        func accidental(_ ms: Int, _ level: Double, min: Double = 0.4) -> Bool {
+            DictationGate.isAccidental(audioDurationMs: ms, peakLevelDB: level, minimumSeconds: min, silenceThresholdDB: -45)
+        }
+        XCTAssertTrue(accidental(256, quiet), "short and silent: a misclick")
+        XCTAssertFalse(accidental(290, loud), "a quick 'no' is transcribed")
+        XCTAssertFalse(accidental(2_000, quiet), "long enough: transcribed even if quiet")
+        XCTAssertFalse(accidental(100, quiet, min: 0), "0 turns it off")
+    }
+
+    func testAMisclickIsNotASessionButOtherSkipsAre() {
+        XCTAssertFalse(DictationGate.recordsSession(result(.tooShort)), "no history entry, no Insights row")
+        XCTAssertTrue(DictationGate.recordsSession(result(.noSpeech)))
+        XCTAssertTrue(DictationGate.recordsSession(result(.tooFewWords, transcript: "Yes.")))
+        XCTAssertTrue(DictationGate.recordsSession(result(nil, transcript: "Hello there.")))
+    }
+
+    func testEmptyResultNeverReachesTheClipboardOrPaste() {
+        XCTAssertFalse(DictationGate.delivers("", to: .clipboard))
+        XCTAssertFalse(DictationGate.delivers(" \n", to: .autoPaste))
+        XCTAssertTrue(DictationGate.delivers("Yes.", to: .autoPaste))
+        XCTAssertTrue(DictationGate.delivers("", to: .json), "JSON still prints, with skip_reason")
+        XCTAssertTrue(DictationGate.delivers("", to: .stdout))
+    }
+
     func testTooShortShowsASubtleNoticeAndNothingDelivers() {
         let phase = HUDStateMachine.phase(for: Delivery(
             destination: .autoPaste, transcriptIsEmpty: true, mode: "smooth", usedLLM: false, skipReason: .tooShort
@@ -94,6 +133,9 @@ final class DictationGateTests: XCTestCase {
     func testUnspacedScriptsCountCharactersNotTokens() {
         XCTAssertEqual(DictationGate.wordCount("okay"), 1)
         XCTAssertEqual(DictationGate.wordCount("um . okay"), 2)
+        XCTAssertEqual(DictationGate.wordCount("[BLANK_AUDIO] hi"), 1, "noise annotations are not words")
+        XCTAssertEqual(DictationGate.llmSkipReason(for: "hi [BLANK_AUDIO]", minimumWords: 2), .tooFewWords)
+        XCTAssertEqual(DictationGate.llmSkipReason(for: "[BLANK_AUDIO]", minimumWords: 2), .noSpeech)
         XCTAssertGreaterThanOrEqual(DictationGate.wordCount("明日の会議は十時からです"), 2, "a whole sentence is not one word")
         XCTAssertNil(DictationGate.llmSkipReason(for: "明日の会議は十時からです", minimumWords: 2))
     }

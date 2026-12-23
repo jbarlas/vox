@@ -176,11 +176,15 @@ public final class DictationPipeline {
             }
             audio = output.audio
             stopReason = output.stopReason
-            // A misclick or a tap: discard it without transcribing (nothing
-            // is delivered, and it is not kept as a recording).
-            if DictationGate.isTooShort(
+            // A misclick: short and never above the silence threshold. Discard
+            // it without transcribing (nothing delivered, not kept as a
+            // recording or a session). A short clip with speech energy (a
+            // brisk "no") is still transcribed.
+            if DictationGate.isAccidental(
                 audioDurationMs: audio.durationMilliseconds,
-                minimumSeconds: config.recording.minimumDurationSeconds
+                peakLevelDB: DictationGate.peakLevelDB(of: audio.samples),
+                minimumSeconds: config.recording.minimumDurationSeconds,
+                silenceThresholdDB: config.recording.silenceThresholdDB
             ) {
                 let finishedAt = Date()
                 timings.totalMs = Self.elapsedMs(since: startedAt, until: finishedAt)

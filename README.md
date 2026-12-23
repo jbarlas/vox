@@ -178,8 +178,9 @@ it would go) and follows the whole dictation: a live waveform while recording,
 "Transcribing…", "Waiting for LLM…" with the mode, model and elapsed time for
 LLM modes, then a brief "Copied"/"Pasted" check — or, if the LLM step failed,
 what went wrong (unreachable, timed out, empty reply, HTTP error) plus a note
-that the raw transcript was delivered instead. A recording under 0.4 s (a
-misclick) is discarded without transcribing and the HUD just says "Too short";
+that the raw transcript was delivered instead. A recording under 0.4 s with
+no sound above the silence threshold (a misclick) is discarded without
+transcribing and the HUD just says "Too short";
 a transcript with no letters or digits (whisper's "." for silence) pastes
 nothing, and a one-word transcript skips the LLM and pastes the local cleanup
 (see `recording.min_duration_seconds` and `llm.min_transcript_words`). It
@@ -359,11 +360,12 @@ nonzero exit code.
 `schema_version` is bumped only for breaking changes to this envelope.
 
 A dictation that skipped work says why in `result.skip_reason`, still with
-`ok: true`: `tooShort` (the recording was under `recording.min_duration_seconds`;
-nothing was transcribed, `transcript` is empty), `noSpeech` (no letters or
+`ok: true`: `tooShort` (the recording was under `recording.min_duration_seconds`
+and silent; nothing was transcribed, `transcript` is empty, and no history
+entry is written), `noSpeech` (no letters or
 digits; `transcript` is empty and nothing is copied or pasted), or
 `tooFewWords` (an LLM mode skipped the LLM; `transcript` is the local cleanup).
-Session history records the same field.
+Session history records the same field for `noSpeech` and `tooFewWords`.
 
 A mode failure is the one exception to the table: whisper.cpp has already
 succeeded by then, so `result.transcript` falls back to `raw_transcript`, the
@@ -391,8 +393,10 @@ kept when it saves.
 Notable keys: `model`, `default_mode`, `language`, `vocab`, `hotkey.*`,
 `recording.max_duration_seconds`, `recording.silence_timeout_seconds`,
 `recording.silence_threshold_db`, `recording.min_duration_seconds` (default
-`0.4`: a shorter microphone recording is discarded without transcribing and
-nothing is pasted; `0` turns it off), `output.destination` (the popover has a
+`0.4`: a shorter microphone recording that never gets louder than
+`recording.silence_threshold_db` is a misclick, discarded without
+transcribing, nothing pasted and nothing added to history; a brisk "no" with
+speech in it is still transcribed; `0` turns it off), `output.destination` (the popover has a
 Paste/Copy switch for it), `output.restore_clipboard_after_paste` (default
 `true`: about a second after an auto-paste, the clipboard is put back as it
 was, unless something else was copied in the meantime; skipped when the old
@@ -706,8 +710,10 @@ Most of the wait after you stop talking is the LLM. Four settings help:
   with fewer words to no LLM and pastes the local `cleanup` of it instead, so
   a stray "Okay." doesn't wait seconds for a model. `0` sends any transcript
   with a word in it. Scripts without spaces (Chinese, Japanese, Thai) count
-  characters. A transcript with no letters or digits never reaches an LLM in
-  any mode and pastes nothing.
+  characters. It applies to every LLM mode, so a translate or reformat mode
+  also gets only the cleanup of a single word; set it to `0` if that matters.
+  A transcript with no letters or digits never reaches an LLM in any mode and
+  pastes nothing.
 
 ### Providers
 

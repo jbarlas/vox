@@ -634,7 +634,9 @@ final class AppState: ObservableObject {
                 source: source,
                 audio: audio
             )
-            lastTranscript = result.transcript
+            // A misclick or silence delivered nothing: keep the previous
+            // dictation as "last", with its Copy again.
+            if DictationGate.delivers(result.transcript) { lastTranscript = result.transcript }
             bubble.send(.delivered(text: result.transcript))
             hud(.delivered(Delivery(
                 destination: destination,

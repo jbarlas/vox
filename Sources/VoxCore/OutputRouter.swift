@@ -54,7 +54,8 @@ public struct OutputRouter {
     ) throws -> DeliveryReceipt {
         let entry = SessionEntry(result: result)
         var persisted = false
-        if let history, insights?.keepsSessionHistory(app: app) ?? true {
+        let isSession = DictationGate.recordsSession(result)
+        if isSession, let history, insights?.keepsSessionHistory(app: app) ?? true {
             // Best-effort: losing the session log must never fail a dictation.
             // The recording and the words sidecar are filed under the entry,
             // so only an entry that was actually written gets them: an app
@@ -70,17 +71,15 @@ public struct OutputRouter {
         }
         let receipt = { (output: String?) in DeliveryReceipt(entryID: entry.id, persisted: persisted, output: output) }
         // Same id as the history entry, which is how the analysis pass finds
-        // the transcript later. Best-effort, like history. A recording too
-        // short to transcribe was a misclick, not a session.
-        if result.skipReason != .tooShort {
+        // the transcript later. Best-effort, like history. A discarded
+        // misclick is not a session.
+        if isSession {
             insights?.record(result: result, id: entry.id, app: app, source: source)
         }
 
         // Nothing to deliver (a misclick, or no speech): never overwrite the
         // clipboard with an empty string or send ⌘V.
-        if !DictationGate.delivers(result.transcript), destination == .clipboard || destination == .autoPaste {
-            return receipt(nil)
-        }
+        guard DictationGate.delivers(result.transcript, to: destination) else { return receipt(nil) }
 
         switch destination {
         case .clipboard:
