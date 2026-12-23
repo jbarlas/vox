@@ -44,8 +44,8 @@ final class VoxSectionTests: XCTestCase {
         XCTAssertEqual(VoxSection.Group.writing.sections, [.vocabulary, .modes, .appModes, .snippets])
         XCTAssertEqual(VoxSection.Group.settings.sections, [.general, .llm, .output, .privacy])
         XCTAssertEqual(VoxSection.snippets.badge, "Soon")
-        XCTAssertEqual(VoxSection.appModes.badge, "Soon")
-        XCTAssertEqual(VoxSection.allCases.filter { $0.badge != nil }, [.appModes, .snippets])
+        XCTAssertNil(VoxSection.appModes.badge)
+        XCTAssertEqual(VoxSection.allCases.filter { $0.badge != nil }, [.snippets])
     }
 
     /// The old Settings window persisted its own identifiers; each one that

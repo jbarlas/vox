@@ -63,6 +63,9 @@ final class StatusItemController: NSObject {
         if popover.isShown {
             popover.performClose(nil)
         } else if let button = statusItem.button {
+            // Picks up a config.json fixed outside Vox while it ran on the
+            // locked-down fallback.
+            state.retryConfigIfOnFallback()
             state.insights.refresh()
             // Belt-and-suspenders alongside sizingOptions above: fits the
             // popover to the content it's about to show, for the very first

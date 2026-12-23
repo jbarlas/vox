@@ -255,7 +255,7 @@ struct PrivacyPane: View {
                 RowLabel(title: "Collect usage stats", detail: "App, word count, speaking time and filler count per dictation. No audio and no transcript text.")
             }
             Toggle(isOn: binding(\.recordApp, default: true)) {
-                RowLabel(title: "Record the frontmost app", detail: "Bundle ID and name of the app in front when you pressed the hotkey. Popover dictations record no app.")
+                RowLabel(title: "Record the frontmost app", detail: "Bundle ID and name of the app the text went to: the one in front for the hotkey, or the last app you used for a menu bar start.")
             }
             .disabled(!settings.isEnabled)
         }
@@ -406,7 +406,7 @@ struct PrivacyPane: View {
             }
             .controlSize(.small)
         } footer: {
-            Text("Matched on the app in front when the hotkey was pressed. Dictations started from the menu bar popover have no app, so these rules don't apply to them. \"Exclude from Insights\" writes no stats row and never sends the transcript for analysis (including dictations recorded before the rule). \"Don't keep in session history\" keeps the transcript out of sessions.json.")
+            Text("Matched on the app the text goes to: the one in front when the hotkey was pressed, or for a dictation started from the menu bar, the last app you used before Vox. With Vox's own window in front, the hotkey goes into Vox and these rules don't apply. \"Exclude from Insights\" writes no stats row and never sends the transcript for analysis (including dictations recorded before the rule). \"Don't keep in session history\" keeps the transcript out of sessions.json.")
         }
     }
 
@@ -427,13 +427,18 @@ struct PrivacyPane: View {
                 }
                 .labelsHidden()
                 .fixedSize()
+                .disabled(model.configUnreadable)
             } label: {
                 RowLabel(
                     title: "Keep recordings",
                     detail: "Saves each dictation's audio on this Mac, so you can play it back or re-transcribe it with another model from History. Compressed (AAC), about 3 KB per second of speech."
                 )
             }
-            if model.keepRecordings == .notSet {
+            if model.configUnreadable {
+                Label("Vox can't read config.json, so this shows Off rather than your setting. Until the file is fixed, nothing new is recorded and nothing is deleted.", systemImage: "exclamationmark.triangle")
+                    .font(.callout)
+                    .foregroundStyle(.orange)
+            } else if model.keepRecordings == .notSet {
                 Label("Not set: an older version of Vox may have removed this setting. The \(recordingCount) below are kept and don't expire, and nothing new is recorded. Pick a period, or Off to delete them.", systemImage: "exclamationmark.triangle")
                     .font(.callout)
                     .foregroundStyle(.orange)

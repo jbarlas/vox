@@ -48,7 +48,8 @@ public final class ConfigStore {
     public func save(_ config: VoxConfig) throws {
         try config.validate()
         try paths.createSupportDirectories()
-        let data = try VoxJSON.encoder(pretty: true).encode(config)
+        var data = try VoxJSON.encoder(pretty: true).encode(config)
+        data = try carryingOverUnreadable(into: data)
         do {
             // Atomic so a crash mid-write cannot leave the app and the CLI
             // sharing a truncated config.
@@ -59,6 +60,91 @@ public final class ConfigStore {
                 detail: error.localizedDescription
             )
         }
+    }
+
+    /// Carries over what this build can't read from the file on disk, so a
+    /// save never deletes it:
+    /// - top-level keys this build doesn't know (e.g. a setting written by a
+    ///   newer Vox, read by an older `vox` on `$PATH`);
+    /// - `app_modes` entries it skips (`AppModeRule.unreadableEntries`), put
+    ///   back unchanged after the rules it writes. A second rule for an app
+    ///   is kept only while that app still has a rule: once the rule is
+    ///   removed (or its mode deleted), the duplicate goes too, or it would
+    ///   become the rule and undo the removal. A whole `app_modes` value that
+    ///   isn't a list is kept as is when there are no rules to write,
+    ///   otherwise appended to the `app_modes_unreadable` list.
+    /// A key this build knows is otherwise written as this build has it,
+    /// including leaving it out. With nothing to carry over the encoded bytes
+    /// are returned unchanged.
+    private func carryingOverUnreadable(into encoded: Data) throws -> Data {
+        guard let existing = try? Data(contentsOf: paths.configFile),
+            let old = try? JSONSerialization.jsonObject(with: existing) as? [String: Any],
+            var merged = try JSONSerialization.jsonObject(with: encoded) as? [String: Any]
+        else { return encoded }
+        var changed = false
+        for (key, value) in old where !VoxConfig.knownJSONKeys.contains(key) && merged[key] == nil {
+            merged[key] = value
+            changed = true
+        }
+        if let oldRules = old[Self.appModesKey], !(oldRules is NSNull) {
+            let skipped = AppModeRule.unreadableEntries(inRawValue: oldRules)
+            if skipped.contains(where: { $0.index == nil }) {
+                if merged[Self.appModesKey] == nil {
+                    merged[Self.appModesKey] = oldRules
+                } else {
+                    // A list, so a second moved value never replaces the first.
+                    var aside: [Any]
+                    switch merged[Self.appModesUnreadableKey] {
+                    case nil, is NSNull: aside = []
+                    case let list as [Any]: aside = list
+                    case let other?: aside = [other]
+                    }
+                    aside.append(oldRules)
+                    merged[Self.appModesUnreadableKey] = aside
+                }
+                changed = true
+            } else if let list = oldRules as? [Any], !skipped.isEmpty {
+                var rules = merged[Self.appModesKey] as? [Any] ?? []
+                let ruled = Set(rules.compactMap { (($0 as? [String: Any])?["bundle_id"] as? String)?.lowercased() })
+                let kept = skipped.filter { entry in
+                    guard let index = entry.index, list.indices.contains(index) else { return false }
+                    guard let repeated = entry.repeats else { return true }
+                    return ruled.contains(repeated.lowercased())
+                }
+                if !kept.isEmpty {
+                    rules += kept.compactMap(\.index).map { list[$0] }
+                    merged[Self.appModesKey] = rules
+                    changed = true
+                }
+            }
+        }
+        guard changed else { return encoded }
+        return try JSONSerialization.data(
+            withJSONObject: merged, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        )
+    }
+
+    static let appModesKey = "app_modes"
+    static let appModesUnreadableKey = "app_modes_unreadable"
+
+    /// The `app_modes` entries in config.json that Vox skips (and keeps in
+    /// the file), for the App modes pane and `vox modes app`.
+    public func unreadableAppModeEntries() -> [AppModeRule.Unreadable] {
+        guard let data = try? Data(contentsOf: paths.configFile),
+            let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return [] }
+        var entries: [AppModeRule.Unreadable] = []
+        if let value = object[Self.appModesKey], !(value is NSNull) {
+            entries = AppModeRule.unreadableEntries(inRawValue: value)
+        }
+        if let aside = object[Self.appModesUnreadableKey], !(aside is NSNull) {
+            let count = (aside as? [Any])?.count ?? 1
+            entries.append(AppModeRule.Unreadable(
+                index: nil,
+                message: "\(Self.appModesUnreadableKey) holds \(count == 1 ? "a value" : "\(count) values") moved out of app_modes"
+            ))
+        }
+        return entries
     }
 
     private static let backupTimestamp: DateFormatter = {
@@ -125,6 +211,24 @@ public final class ConfigStore {
         try FileLock.withLock(at: paths.configLockFile, body)
     }
 
+    /// Like `update`, but says apart a file that can't be read: then it
+    /// throws `UnreadableConfigError` and writes nothing, so a hand-edit
+    /// mistake (or a file from a newer Vox) is never replaced with defaults.
+    /// A missing file is fine: `load` gives defaults and this creates it.
+    public func updateIfReadable(_ mutate: (inout VoxConfig) throws -> Void) throws -> VoxConfig {
+        try withLock {
+            var config: VoxConfig
+            do {
+                config = try load()
+            } catch {
+                throw UnreadableConfigError(path: paths.configFile.path, underlying: error)
+            }
+            try mutate(&config)
+            try save(config)
+            return config
+        }
+    }
+
     public func update(_ mutate: (inout VoxConfig) throws -> Void) throws -> VoxConfig {
         try withLock {
             var config = try load()
@@ -132,5 +236,19 @@ public final class ConfigStore {
             try save(config)
             return config
         }
+    }
+}
+
+/// config.json exists but can't be read or parsed. Nothing was written.
+public struct UnreadableConfigError: Error, CustomStringConvertible {
+    public let path: String
+    public let underlying: Error
+
+    public var reason: String {
+        underlying.localizedDescription
+    }
+
+    public var description: String {
+        "Vox can't read \(path), so it isn't saving changes over it. Fix the file (or move it aside), then reload. \(reason)"
     }
 }

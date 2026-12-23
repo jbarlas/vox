@@ -29,6 +29,8 @@ public struct VoxConfig: Codable, Sendable, Equatable {
     /// config, and stays deleted if the user then removes it. `nil` (a config
     /// from before this was tracked) means `originalBuiltInNames`.
     public var offeredBuiltInModes: [String]?
+    /// Per-app modes (`AppModes.swift`). `nil` when there are none.
+    public var appModes: [AppModeRule]?
     /// Whether vocabulary seeded from the user's notes may go to an LLM
     /// endpoint that isn't on this Mac (see `LLMGlossary`). `nil`/false sends
     /// them only to a loopback endpoint; hand-added terms are sent either way.
@@ -94,6 +96,8 @@ public struct VoxConfig: Codable, Sendable, Equatable {
         modes = try container.decodeIfPresent([ModeDefinition].self, forKey: .modes)
             ?? ModeDefinition.builtIns
         insights = try container.decodeIfPresent(InsightsConfig.self, forKey: .insights)
+        // Never fails the config: a bad rule is dropped on its own.
+        appModes = AppModeRule.decodeLeniently(from: container, forKey: .appModes)
         sendSeededVocabToRemoteLlm = try container.decodeIfPresent(Bool.self, forKey: .sendSeededVocabToRemoteLlm)
         let offered = try container.decodeIfPresent([String].self, forKey: .offeredBuiltInModes)
             ?? ModeDefinition.originalBuiltInNames
@@ -102,6 +106,43 @@ public struct VoxConfig: Codable, Sendable, Equatable {
             modes.append(builtIn)
         }
         offeredBuiltInModes = Array(Set(offered).union(ModeDefinition.builtIns.map(\.name))).sorted()
+    }
+
+    /// What the app runs on while config.json can't be read: defaults, but
+    /// with everything that keeps or analyses dictations off. The user's
+    /// own choices (history off, Insights off, excluded apps) are unknown
+    /// then, so Vox assumes the most private ones: no session history, no
+    /// stats rows, no app names, no LLM analysis. Never saved.
+    public static var unreadableFallback: VoxConfig {
+        var config = VoxConfig()
+        config.output.keepSessionHistory = false
+        config.insights = InsightsConfig(enabled: false, recordApp: false, llmAnalysis: false, llmSchedule: .manual)
+        return config
+    }
+
+    /// Every top-level key this build reads and writes, as spelled in
+    /// config.json: each stored property, through VoxJSON's own key strategy
+    /// (so it can't drift from what the encoder writes).
+    public static let knownJSONKeys: Set<String> = {
+        let names = Mirror(reflecting: VoxConfig()).children.compactMap(\.label)
+        guard let data = try? VoxJSON.encoder().encode(KeyProbe(names: names)),
+            let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return [] }
+        return Set(object.keys)
+    }()
+
+    private struct KeyProbe: Encodable {
+        struct Key: CodingKey {
+            var stringValue: String
+            var intValue: Int? { nil }
+            init(stringValue: String) { self.stringValue = stringValue }
+            init?(intValue: Int) { nil }
+        }
+        let names: [String]
+        func encode(to encoder: Encoder) throws {
+            var container = encoder.container(keyedBy: Key.self)
+            for name in names { try container.encode(0, forKey: Key(stringValue: name)) }
+        }
     }
 
     public func mode(named name: String) -> ModeDefinition? {
@@ -135,6 +176,7 @@ public struct VoxConfig: Codable, Sendable, Equatable {
         if defaultMode.caseInsensitiveCompare(previousName) == .orderedSame {
             defaultMode = mode.name
         }
+        if isRename { renameAppModes(from: previousName, to: mode.name) }
     }
 
     public mutating func removeMode(named name: String) throws {
@@ -148,6 +190,7 @@ public struct VoxConfig: Codable, Sendable, Equatable {
             )
         }
         modes.remove(at: index)
+        dropAppModes(using: name)
     }
 
     /// `base`, or `base 2`, `base 3`… — whichever is free.

@@ -10,7 +10,11 @@ public enum VoxJSON {
             var container = container.singleValueContainer()
             try container.encode(ISO8601.string(from: date))
         }
-        encoder.outputFormatting = pretty ? [.prettyPrinted, .sortedKeys] : [.sortedKeys]
+        // Pretty output is for files people read and hand-edit (config.json):
+        // write URLs as `http://…`, not `http:\/\/…`. ConfigStore's
+        // carry-over path re-serialises with the same option, so a save
+        // never flips the style.
+        encoder.outputFormatting = pretty ? [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes] : [.sortedKeys]
         return encoder
     }
 

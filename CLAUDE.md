@@ -24,6 +24,10 @@ not kept, search, keyboard focus ring, and a kept recording: play,
 re-transcribing, re-transcribed, failed); its demo session history and
 recordings (sine tones) are synthetic too. `--privacy` renders Privacy & data
 with Keep recordings on.
+`VOX_HOME=<scratch> VoxApp --render-app-modes <dir>` renders the window's
+App modes pane and the menu bar's Mode menu from synthetic rules. Only run a render
+after `swift build` succeeds: an older VoxApp binary doesn't know a new flag
+and launches as the real menu bar app instead.
 `--check-hover-layout` lays the card out with each row hovered, then
 expanded, in turn, and exits non-zero if hovering or the keyboard focus ring
 moves a row's text, or if Copy isn't in the same slot hovered and expanded (the script runs it).
@@ -106,6 +110,30 @@ offscreen SwiftUI view is empty, so VoiceOver labels can't be checked there.
   not `vox` — a same-named copy next to `Contents/MacOS/Vox` (the app binary)
   would silently overwrite it. `scripts/sign.sh` signs `vox-cli` at that path
   for the same reason. Don't rename either back to `vox`.
+
+- **Never write over a `config.json` that didn't parse.** App saves go
+  through `ConfigStore.updateIfReadable`, which re-reads under the lock and
+  throws `UnreadableConfigError` without writing; the window shows
+  `configLoadError` until the file is fixed or the user picks Back Up and Use
+  Defaults. Don't reintroduce a `(try? load()) ?? inMemoryConfig` fallback in
+  a save path: that is how a one-character typo became a reset to defaults.
+  `ConfigStore.save` also keeps top-level keys this build doesn't know
+  (`VoxConfig.knownJSONKeys`), so an older binary doesn't erase a newer
+  field; nested unknown keys are not kept. Builds from before this (pre-#57)
+  don't do it, so an old `vox` on `$PATH` or an old Vox.app still deletes
+  `app_modes` when it saves: update the CLI and the app together
+  (`make install` plus a fresh app) once. A user-edited list (like
+  `app_modes`) should decode element by element
+  (`AppModeRule.decodeLeniently`) so one bad entry can't fail the file, and
+  `save` writes the entries it skipped back unchanged so a typo doesn't cost
+  the user the entry.
+
+- **A dictation's app is resolved once (`DictationTarget`) and that one
+  app drives both its mode and its privacy rules.** `AppState.startDictation`
+  passes the same target to `finish`/`fail` (history, recording, stats row)
+  that it used for `ModeResolution`. Passing the raw `app` (nil for a
+  menu-bar start) gave an excluded app its mode but kept its transcript and
+  audio.
 
 - **Adding a field to `SessionEntry`, `VoxConfig`, or any of its nested
   structs must be `Optional`.** Both `config.json` and `sessions.json` are

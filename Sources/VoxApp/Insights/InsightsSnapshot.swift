@@ -210,7 +210,7 @@ enum InsightsSnapshot {
     /// the scratch `VOX_HOME`'s config.json (the pane reads `AppState`).
     private static func renderPrivacy(paths: VoxPaths, config: VoxConfig, to output: URL) {
         try? ConfigStore(paths: paths).save(config)
-        let state = AppState(paths: paths)
+        let state = AppState(paths: paths, tracksApps: false)
         state.insights.refresh()
         waitUntil(timeout: 5) { state.insights.recordingUsage.count > 0 }
         VoxTheme.offscreenRender = true
@@ -237,7 +237,7 @@ enum InsightsSnapshot {
     private static func renderWindow(paths: VoxPaths, to output: URL) {
         VoxTheme.offscreenRender = true
         defer { VoxTheme.offscreenRender = false }
-        let state = AppState(paths: paths)
+        let state = AppState(paths: paths, tracksApps: false)
         state.insights.range = .month
         state.insights.refresh()
         waitUntil(timeout: 5) { state.insights.recent.contains { $0.text != nil } }
@@ -277,15 +277,18 @@ enum InsightsSnapshot {
             // Increase Contrast (System Settings › Accessibility › Display):
             // the panes where drawn controls sit on cards.
             let contrast: NSAppearance.Name = appearance == .darkAqua ? .accessibilityHighContrastDarkAqua : .accessibilityHighContrastAqua
-            VoxTheme.forceIncreasedContrast = true
-            defer { VoxTheme.forceIncreasedContrast = false }
-            for section in [VoxSection.modes, .output, .privacy] {
-                let url = output.appendingPathComponent("window-\(section.rawValue)-\(scheme)-contrast.png")
-                render(
-                    VoxWindowView(state: state, pinned: section), size: VoxWindow.defaultSize, appearance: contrast,
-                    to: url, hiddenTitleBar: true, desktop: true
-                )
-                print(url.path)
+            // Scoped, so the popover below renders without it.
+            do {
+                VoxTheme.forceIncreasedContrast = true
+                defer { VoxTheme.forceIncreasedContrast = false }
+                for section in [VoxSection.modes, .appModes, .output, .privacy] {
+                    let url = output.appendingPathComponent("window-\(section.rawValue)-\(scheme)-contrast.png")
+                    render(
+                        VoxWindowView(state: state, pinned: section), size: VoxWindow.defaultSize, appearance: contrast,
+                        to: url, hiddenTitleBar: true, desktop: true
+                    )
+                    print(url.path)
+                }
             }
             let popover = PopoverView(state: state)
             let probe = NSHostingView(rootView: popover)
@@ -324,7 +327,7 @@ enum InsightsSnapshot {
             defaults.removeObject(forKey: frameKey)
             defaults.set(savedSection, forKey: VoxWindowView.sectionKey)
         }
-        let state = AppState(paths: paths)
+        let state = AppState(paths: paths, tracksApps: false)
         let host = RecordingHost()
         var controller: VoxWindowController? = VoxWindowController(host: host, ordersFront: false) {
             NSHostingController(rootView: VoxWindowView(state: state))
@@ -473,7 +476,7 @@ enum InsightsSnapshot {
         RunLoop.main.run(until: Date().addingTimeInterval(0.3))
     }
 
-    private static func render<V: View>(
+    static func render<V: View>(
         _ view: V, size: CGSize, appearance: NSAppearance.Name, to url: URL, hiddenTitleBar: Bool = false, desktop: Bool = false
     ) {
         let window = NSWindow(

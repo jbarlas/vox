@@ -55,17 +55,27 @@ struct VoxWindowView: View {
     }
 
     /// The detail pane for a section (also used by the offscreen renders).
-    @ViewBuilder
+    /// Above every pane: the unreadable-config banner, when there is one.
     static func pane(for section: VoxSection, state: AppState, show: @escaping (VoxSection) -> Void) -> some View {
+        VStack(spacing: 0) {
+            if let message = state.configLoadError {
+                ConfigErrorBanner(state: state, message: message)
+            }
+            sectionPane(for: section, state: state, show: show)
+        }
+    }
+
+    @ViewBuilder
+    private static func sectionPane(for section: VoxSection, state: AppState, show: @escaping (VoxSection) -> Void) -> some View {
         switch section {
         case .history: HistoryPane(model: state.insights)
         case .insights: InsightsPane(model: state.insights, showHistory: { show(.history) })
         case .vocabulary: VocabularyPane(state: state)
         case .modes: ModesPane(state: state)
         case .appModes:
-            ComingSoonPane(
-                section: "App modes", systemImage: section.systemImage,
-                message: "Pick the mode Vox uses in each app. Until then, the default mode and the mode switcher apply everywhere."
+            AppModesPane(
+                config: state.config, loadUsage: { await state.dictatedApps() }, save: { state.save($0) },
+                loadUnreadable: { state.unreadableAppModeEntries() }
             )
         case .snippets:
             ComingSoonPane(
@@ -190,5 +200,56 @@ private struct SidebarPanel: ViewModifier {
                 )
                 .overlay(VoxRim(radius: radius))
         }
+    }
+}
+
+/// Shown above every pane while config.json can't be read. Vox is then
+/// running on defaults and refuses to save over the file; this says so and
+/// offers the ways out.
+struct ConfigErrorBanner: View {
+    @ObservedObject var state: AppState
+    let message: String
+    @State private var resetError: String?
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("Vox can't read its settings file", systemImage: "exclamationmark.triangle.fill")
+                .font(.callout.weight(.semibold))
+                .foregroundStyle(.orange)
+            Text(state.usingFallbackConfig
+                ? "Until it's fixed, Vox uses default settings with history, Insights, recordings and analysis turned off, and won't save changes over the file. Fix it, then reload."
+                : "Vox keeps the settings it last read, and won't save changes over the file until it's fixed. Fix it, then reload.")
+                .fixedSize(horizontal: false, vertical: true)
+                .font(.caption)
+            Text(resetError ?? message)
+                .font(.caption.monospaced())
+                .foregroundStyle(.secondary)
+                .lineLimit(4)
+                .textSelection(.enabled)
+            HStack {
+                Button("Reload") { state.reloadConfig() }
+                    .voxButton(.primary, size: .small)
+                Button("Show in Finder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([state.paths.configFile])
+                }
+                .voxButton(size: .small)
+                Spacer()
+                Button("Back Up and Use Defaults") {
+                    if case .failure(let error) = state.resetUnreadableConfig() {
+                        resetError = error.localizedDescription
+                    }
+                }
+                .voxButton(size: .small)
+                .help("Moves the file aside as config.invalid-<time>.json and starts over with default settings")
+            }
+            .controlSize(.small)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.orange.opacity(contrast.voxIncreased ? 0.2 : 0.12)))
+        .voxEdge(RoundedRectangle(cornerRadius: 12, style: .continuous), contrast.voxIncreased ? Color.orange : nil)
+        .padding(.horizontal, 24)
+        .padding(.top, 12)
     }
 }

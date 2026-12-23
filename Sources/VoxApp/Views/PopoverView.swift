@@ -49,6 +49,15 @@ struct PopoverView: View {
                 }
             }
 
+            ModeMenuSection(
+                config: state.config,
+                app: state.lastExternalApp,
+                pickedMode: pickBinding,
+                setAppMode: { mode, app in state.setAppMode(mode, for: app) },
+                removeAppMode: { state.removeAppMode(bundleId: $0) },
+                openAppModes: { openWindow(.appModes) }
+            )
+
             if state.config.insightsSettings.isEnabled {
                 InsightsTodayCard(model: state.insights)
             }
@@ -97,6 +106,17 @@ struct PopoverView: View {
         .tint(VoxTheme.accent)
     }
 
+    /// The Mode menu's pick, for the app it shows; an expired pick or one
+    /// for another app reads as none.
+    private var pickBinding: Binding<String?> {
+        Binding(
+            get: { state.modePick?.mode(forApp: state.lastExternalApp?.bundleID) },
+            set: { mode in
+                state.modePick = mode.map { ModePick(mode: $0, appBundleId: state.lastExternalApp?.bundleID) }
+            }
+        )
+    }
+
     private var doubleTapHint: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("New: double-tap the shortcut to record hands-free")
@@ -134,17 +154,7 @@ struct PopoverView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            Spacer(minLength: 6)
-            Picker("Mode", selection: modeBinding) {
-                ForEach(state.config.modes, id: \.name) { mode in
-                    Text(mode.name).tag(mode.name)
-                }
-            }
-            .labelsHidden()
-            // Wide enough for a usual mode name; a long one truncates in the
-            // button rather than squeezing the status text.
-            .frame(maxWidth: 130)
-            .help("Mode")
+            Spacer(minLength: 0)
         }
     }
 
@@ -171,15 +181,6 @@ struct PopoverView: View {
             },
             set: { newValue in
                 state.save { $0.output.destination = newValue }
-            }
-        )
-    }
-
-    private var modeBinding: Binding<String> {
-        Binding(
-            get: { state.config.defaultMode },
-            set: { newValue in
-                state.save { $0.defaultMode = newValue }
             }
         )
     }

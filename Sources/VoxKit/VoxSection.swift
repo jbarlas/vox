@@ -86,8 +86,7 @@ public enum VoxSection: String, CaseIterable, Codable, Hashable, Identifiable, S
     /// section that is only a placeholder so far).
     public var badge: String? {
         switch self {
-        // App modes lands with #57, which drops its badge.
-        case .appModes, .snippets: return "Soon"
+        case .snippets: return "Soon"
         default: return nil
         }
     }

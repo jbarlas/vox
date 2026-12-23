@@ -137,11 +137,11 @@ and re-add Vox in Accessibility if necessary).
 ## Menu bar app
 
 `dist/Vox.app` runs as a menu bar item (no Dock icon). The icon reflects idle,
-recording, and transcribing; the popover has start/stop, a level meter, the mode
-picker, today's numbers, the last transcript, and **Open Vox**, **History…**,
-**Insights…** and **Settings…**. The Vox window has a sidebar in three groups:
-*Activity* (History, Insights), *Writing* (Vocabulary, Modes, and App modes and
-Snippets, both marked Soon) and *Settings* (General, LLM,
+recording, and transcribing; the popover has start/stop, a level meter, the
+Mode menu (see [App modes](#app-modes)), today's numbers, the last
+transcript, and **Open Vox**, **History…**, **Insights…** and **Settings…**. The Vox window has a sidebar in three groups:
+*Activity* (History, Insights), *Writing* (Vocabulary, Modes, App modes, and
+Snippets, marked Soon) and *Settings* (General, LLM,
 Output, Privacy & data). While the window is open Vox shows in the Dock and
 the app switcher, with its own menu bar (⌘, opens Settings, ⌘W closes the
 window); closing it goes back to menu bar only and hands focus to the next
@@ -190,7 +190,7 @@ compared with an average typing speed of 40 WPM, or your own: enter it or take
 the quick typing test), filler words, your daily streak, a 30-day WPM chart,
 and the apps you dictate into; it is read-only. History lists the sessions
 behind it. The popover has a compact "Today" card. Stats rows
-(`insights.jsonl`) hold counts and the frontmost app only, never transcript
+(`insights.jsonl`) hold counts and the app dictated into only, never transcript
 text, and are kept forever unless you pick a retention period. Optional, off by
 default: an LLM pass that puts each dictation in a **category** from a short
 list (Coding & tools, Email & messages, Planning & tasks, Docs & writing,
@@ -244,6 +244,7 @@ files but not session history.
 | `vox vocab list/add/remove/seed/refresh/clear` | Custom vocabulary, hand-added or seeded from your notes |
 | `vox models list/download/set/remove` | Manage whisper models |
 | `vox modes list/add/remove/set-default/test` | Manage post-processing modes |
+| `vox modes app [list/set/remove]` | Per-app modes (see [App modes](#app-modes)) |
 | `vox permissions` | Check microphone and Accessibility access |
 | `vox devices` | List microphones and which one the next recording uses |
 | `vox stats [--range today\|week\|month\|year\|all] [--since DATE] [--app ID] [--json]` | Dictation stats (same numbers as the app's Insights) |
@@ -330,6 +331,16 @@ One JSON file is shared by the CLI and the app, at
 `~/Library/Application Support/Vox/config.json` (override the directory with
 `$VOX_HOME`). Edit it with `vox config set <key> <value>`; `vox config list` shows
 every key.
+
+If the file can't be read (say, a typo from a hand edit), Vox never writes
+over it. The app shows the error at the top of its window and refuses to
+save changes until you fix the file and click
+**Reload**, or click **Back Up and Use Defaults** (which moves it aside as
+`config.invalid-<time>.json`). If the file was unreadable when the app
+started, it runs on default settings with session history, Insights and
+analysis turned off in the meantime, since it can't know whether you turned
+them off. `vox` commands report the error and change nothing. Keys an older Vox or `vox` doesn't know, written by a newer one, are
+kept when it saves.
 
 Notable keys: `model`, `default_mode`, `language`, `vocab`, `hotkey.*`,
 `recording.max_duration_seconds`, `recording.silence_timeout_seconds`,
@@ -514,6 +525,60 @@ vox modes add bullets --prompt "Rewrite the given transcript as terse bullet poi
 vox modes test bullets "so we should probably ship the fix today and tell support"
 vox record --mode bullets
 ```
+
+### App modes
+
+The Vox window's **App modes** pane picks a mode per app: Raw in Terminal, Email in Mail,
+and the default mode ("Any other app") everywhere else. **Add app** lists the
+apps you dictate in that have no rule yet, most-dictated first (from the
+Insights log, last 30 days), then the apps open now, then **Choose another
+app…**. A new rule starts on the default mode; pick its mode in the row, or
+remove it with ⊖. Renaming a mode carries its rules along; deleting a mode
+drops its rules, so those apps go back to the default.
+
+Which mode a dictation uses, in order:
+
+1. A mode picked in the menu bar's Mode menu. It applies to the **next
+   dictation only** (hotkey or Start, whichever comes first), **in the app the
+   menu showed**, and **within 10 minutes**; then it clears. Switching to
+   another app also clears it. While one is pending the menu says "Next
+   dictation in <app> only, within 10 min" with a Reset link.
+2. The rule for the app the text goes to. For a hotkey dictation, that's the
+   frontmost app. For one started from the menu bar, it's the last app you
+   were in before Vox (where the text is pasted). With Vox's own window in
+   front, a hotkey dictation goes into Vox, so no app's rule applies.
+   Whichever app this picks also gets its Privacy & data rules ("Exclude from
+   Insights", "Don't keep in session history", and so no kept recording) for
+   that dictation. Its mode and its privacy rules always follow the same app.
+3. `default_mode`.
+
+A rule naming a mode that no longer exists is skipped (that app gets the
+default mode) rather than failing the dictation. Vox itself can't have a rule.
+
+With an app in front, the Mode menu shows "Mode in <app>" and a checkbox,
+**Always use <mode> in <app>**, which makes the shown mode that app's rule in
+one click (unchecking it removes the rule).
+
+**Changed:** the popover's Mode menu used to set the default mode, and no
+longer does. Set the default in the Modes pane, in App modes' "Any other
+app" row, or with `vox modes set-default <mode>`.
+
+```bash
+vox modes app                              # list rules, then "Any other app"
+vox modes app set com.apple.Terminal raw   # bundle id, then mode
+vox modes app remove com.apple.Terminal
+```
+
+`vox record` and `vox transcribe` don't use app rules. From the CLI the app in
+front is the terminal that ran vox, so they keep `--mode` or `default_mode`.
+Rules are stored in `config.json` as `app_modes`, a list of
+`{"bundle_id", "mode", "app_name"}`. An entry Vox can't read (no mode, say,
+or a second rule for the same app) is skipped rather than making the whole
+file unreadable: Vox warns on stderr and in the App modes pane, and keeps the
+entry in the file unchanged when it saves. (A second rule for an app goes
+when that app's rule is removed, so the removal sticks.) A Vox or `vox` from before App
+modes doesn't know `app_modes` and deletes it when it saves a setting, so
+update the app and the CLI together.
 
 ### Local LLM setup
 

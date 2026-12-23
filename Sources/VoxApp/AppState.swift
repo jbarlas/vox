@@ -22,16 +22,36 @@ final class AppState: ObservableObject {
     @Published private(set) var inputLevelDB: Double = -160
     @Published private(set) var history: [SessionEntry] = []
     @Published var config: VoxConfig
-    /// Non-nil when the config file on disk could not be read, in which case
-    /// `config` holds defaults that have deliberately not been written back.
+    /// Non-nil when the config file on disk could not be read. At launch
+    /// `config` then holds `VoxConfig.unreadableFallback` (no history, stats
+    /// or analysis), which is never written back.
     @Published private(set) var configLoadError: String?
+    /// Whether `config` is `VoxConfig.unreadableFallback` (the file was
+    /// unreadable at launch) rather than settings last read from the file.
+    @Published private(set) var usingFallbackConfig = false {
+        didSet { insights?.configUnreadable = usingFallbackConfig }
+    }
+
+    /// A mode picked in the menu bar for the next dictation only, in the app
+    /// it was picked for and within `ModePick.lifetime`. Cleared when a
+    /// dictation starts or another app comes to the front; `nil` lets the
+    /// app rule or default decide.
+    @Published var modePick: ModePick?
+    /// The last app other than Vox that was in front: what a menu-bar
+    /// dictation pastes into, and what the Mode menu's "Always use" offers.
+    @Published private(set) var lastExternalApp: AppRef?
+    private var activationObserver: NSObjectProtocol?
 
     /// Called after a config save so the hotkey registration can follow.
     var onConfigChange: ((VoxConfig) -> Void)?
 
-    private let paths: VoxPaths
+    let paths: VoxPaths
     private let store: ConfigStore
-    private let sessionHistory: SessionHistory
+    /// Rebuilt by `apply(_:)` whenever the config changes, so its limit is
+    /// always the current one: one built from an old config (the fallback's
+    /// 50, or a limit since raised) would trim sessions.json on the next
+    /// append.
+    private var sessionHistory: SessionHistory
     /// Held across runs so the model stays resident on the GPU between
     /// dictations.
     private let engine = WhisperEngine()
@@ -48,14 +68,18 @@ final class AppState: ObservableObject {
     /// Everything the Insights views show. Created once in `init`.
     private(set) var insights: InsightsModel!
 
-    init(paths: VoxPaths = VoxPaths()) {
+    /// `tracksApps: false` (offscreen renders) leaves `lastExternalApp` nil
+    /// rather than showing whatever app is in front on this Mac.
+    init(paths: VoxPaths = VoxPaths(), tracksApps: Bool = true) {
         let store = ConfigStore(paths: paths)
         var loadError: String?
         var config: VoxConfig
         do {
             config = try store.load()
         } catch {
-            config = VoxConfig()
+            // Not the plain defaults: those keep history and stats, which
+            // may be exactly what the user turned off.
+            config = .unreadableFallback
             loadError =
                 (error as? VoxError)?.message ?? error.localizedDescription
         }
@@ -63,6 +87,7 @@ final class AppState: ObservableObject {
         self.store = store
         self.config = config
         self.configLoadError = loadError
+        self.usingFallbackConfig = loadError != nil
         self.feedback = FeedbackPlayer(config: config.feedback)
         self.activation = HotkeyActivationMachine(activation: config.hotkey.activation)
         self.sessionHistory = SessionHistory(
@@ -81,7 +106,70 @@ final class AppState: ObservableObject {
             saveConfig: { [weak self] mutate in self?.save(mutate) },
             isDictating: { [weak self] in self?.status.isBusy ?? false }
         )
+        insights.configUnreadable = usingFallbackConfig
         insights.launch()
+        guard tracksApps else { return }
+        lastExternalApp = NSWorkspace.shared.frontmostApplication.flatMap(Self.externalApp)
+        activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                let ref = Self.externalApp(app)
+            else { return }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.lastExternalApp = ref
+                // A pick was for the app the menu showed; switching away
+                // from it ends the pick.
+                if let pick = self.modePick, let pickedFor = pick.appBundleId,
+                    pickedFor.caseInsensitiveCompare(ref.bundleID ?? "") != .orderedSame
+                {
+                    self.modePick = nil
+                }
+            }
+        }
+    }
+
+    /// An app the text could be pasted into: not Vox, and a regular app.
+    /// System processes that briefly take focus (loginwindow after an
+    /// unlock, the screenshot UI) are skipped, so they don't replace the
+    /// app the user was actually in.
+    nonisolated static func externalApp(_ app: NSRunningApplication) -> AppRef? {
+        guard app.processIdentifier != ProcessInfo.processInfo.processIdentifier,
+            app.activationPolicy == .regular, app.bundleIdentifier != nil
+        else { return nil }
+        return AppRef(bundleID: app.bundleIdentifier, name: app.localizedName)
+    }
+
+    // MARK: - App modes
+
+    /// Makes `mode` the rule for `app`, and drops a pending pick (the rule
+    /// now gives the same answer).
+    func setAppMode(_ mode: String, for app: AppRef) {
+        guard let bundleId = app.bundleID else { return }
+        if save({ try $0.setAppMode(bundleId: bundleId, appName: app.name, mode: mode) }) == nil {
+            modePick = nil
+        }
+    }
+
+    func removeAppMode(bundleId: String) {
+        save { $0.removeAppMode(bundleId: bundleId) }
+    }
+
+    /// Apps dictated into in the last `days` days, most first, from the
+    /// Insights log (empty when Insights is off or nothing has an app).
+    /// `app_modes` entries in config.json that Vox skips and keeps.
+    func unreadableAppModeEntries() -> [AppModeRule.Unreadable] {
+        store.unreadableAppModeEntries()
+    }
+
+    /// Reads the whole log, which can take seconds for a long history, so
+    /// it runs off the main thread.
+    nonisolated func dictatedApps(days: Double = 30) async -> [AppUsage] {
+        let store = insightsStore
+        return await Task.detached(priority: .userInitiated) {
+            AppUsage.ranked(store.rows(), since: Date().addingTimeInterval(-days * 86_400))
+        }.value
     }
 
     // MARK: - Config
@@ -94,57 +182,93 @@ final class AppState: ObservableObject {
     ///
     /// Returns the message of whatever went wrong, for a caller (Settings)
     /// that has somewhere better to show a rejected edit than the menu bar.
+    ///
+    /// Never writes over a config.json it can't read, whether it was
+    /// unreadable at launch or became so since (a hand edit): the change is
+    /// refused, `configLoadError` says why, and the file stays as it is. A
+    /// file repaired since launch is picked up here.
     @discardableResult
     func save(_ mutate: (inout VoxConfig) throws -> Void) -> String? {
         do {
-            // Defaults must not quietly replace a config we only failed to
-            // parse. Re-read first: if the file was repaired externally since
-            // launch, load it and keep the user's settings; only quarantine a
-            // file that is still unreadable. The whole re-read/mutate/write
-            // runs under the cross-process lock so a `vox config set` racing
-            // this cannot be read stale and then overwritten.
-            let fresh: VoxConfig = try store.withLock {
-                var fresh: VoxConfig
-                if configLoadError != nil {
-                    if let repaired = try? store.load() {
-                        fresh = repaired
-                        configLoadError = nil
-                    } else {
-                        try store.quarantineUnreadableFile()
-                        configLoadError = nil
-                        fresh = config
-                    }
-                } else {
-                    fresh = (try? store.load()) ?? config
-                }
-                try mutate(&fresh)
-                try store.save(fresh)
-                return fresh
-            }
-            config = fresh
-            feedback.config = fresh.feedback
-            activation.activation = fresh.hotkey.activation
-            onConfigChange?(fresh)
-            insights?.configDidChange(fresh)
+            // Re-read, mutate and write under the cross-process lock, so a
+            // `vox config set` racing this cannot be read stale and then
+            // overwritten.
+            let fresh = try store.updateIfReadable(mutate)
+            configLoadError = nil
+            usingFallbackConfig = false
+            apply(fresh)
             return nil
+        } catch let error as UnreadableConfigError {
+            configLoadError = error.description
+            reportSaveFailure("Can't read config.json; changes aren't saved")
+            return error.description
         } catch {
             let message = voxMessage(for: error)
-            status = .failed(message)
+            reportSaveFailure(message)
             return message
+        }
+    }
+
+    /// A refused save shows in the menu bar, but never over a dictation in
+    /// progress: that would make the popover offer Start while recording,
+    /// and Stop (which checks for `.recording`) couldn't end it. The caller
+    /// still gets the message to show where the edit was made.
+    private func reportSaveFailure(_ message: String) {
+        guard !status.isBusy else { return }
+        status = .failed(message)
+    }
+
+    /// The explicit way out of an unreadable config: move it aside (kept as
+    /// a timestamped `config.invalid-*.json`) and start from defaults.
+    /// Returns where the old file went, or an error message.
+    func resetUnreadableConfig() -> Result<URL?, Error> {
+        do {
+            let backup: URL? = try store.withLock {
+                // Repaired meanwhile: nothing to reset.
+                if (try? store.load()) != nil { return nil }
+                let moved = try store.quarantineUnreadableFile()
+                try store.save(VoxConfig())
+                return moved
+            }
+            reloadConfig()
+            return .success(backup)
+        } catch {
+            return .failure(error)
         }
     }
 
     func reloadConfig() {
         do {
             let loaded = try store.load()
-            config = loaded
-            feedback.config = loaded.feedback
-            activation.activation = loaded.hotkey.activation
             configLoadError = nil
-            insights?.configDidChange(loaded)
+            usingFallbackConfig = false
+            apply(loaded)
         } catch {
             configLoadError = voxMessage(for: error)
         }
+    }
+
+    /// While running on the fallback, try the file again: the user may have
+    /// fixed it in an editor without ever opening the Vox window. Called when
+    /// a dictation starts and when the popover opens.
+    func retryConfigIfOnFallback() {
+        guard usingFallbackConfig, !status.isBusy else { return }
+        reloadConfig()
+        if !usingFallbackConfig, case .failed = status { status = .idle }
+    }
+
+    /// Everything that follows the config, in one place, for a save, a
+    /// reload and a reset alike (reload used to skip the hotkey and the
+    /// session history limit).
+    private func apply(_ newConfig: VoxConfig) {
+        config = newConfig
+        feedback.config = newConfig.feedback
+        activation.activation = newConfig.hotkey.activation
+        if newConfig.output.sessionHistoryLimit != sessionHistory.limit {
+            sessionHistory = SessionHistory(paths: paths, limit: newConfig.output.sessionHistoryLimit)
+        }
+        onConfigChange?(newConfig)
+        insights?.configDidChange(newConfig)
     }
 
     // MARK: - Hotkey
@@ -168,7 +292,9 @@ final class AppState: ObservableObject {
     }
 
     /// The popover button and the status item's right-click land here with
-    /// the defaults: source `popover`, no app (Vox itself is frontmost).
+    /// the defaults: source `popover`, no frontmost app. `startDictation`
+    /// then targets the last app before Vox, for its mode and its privacy
+    /// rules alike.
     func toggleDictation(source: InsightsSource = .popover, app: AppRef? = nil) {
         if status == .recording {
             stopDictation()
@@ -233,8 +359,18 @@ final class AppState: ObservableObject {
     @discardableResult
     func startDictation(modeName: String? = nil, source: InsightsSource = .popover, app: AppRef? = nil) -> Bool {
         guard dictationLifecycle.canStart else { return false }
+        retryConfigIfOnFallback()
         let startedAt = Date()
-        let requestedMode = modeName ?? config.defaultMode
+        // The app the text goes to, resolved once: its mode and its history,
+        // recording and stats rules all follow this same app (see
+        // `DictationTarget`).
+        let target = DictationTarget.resolve(source: source, frontmost: app, lastExternal: lastExternalApp)
+        // A menu-bar pick counts for this one dictation, if it is still for
+        // this app and recent enough.
+        let picked = modeName ?? modePick?.mode(forApp: target?.bundleID, at: startedAt)
+        let resolution = ModeResolution.resolve(config: config, picked: picked, appBundleId: target?.bundleID)
+        modePick = nil
+        let requestedMode = resolution.mode
         let pipeline = DictationPipeline(config: config, paths: paths, engine: engine)
         self.pipeline = pipeline
         status = .recording
@@ -247,7 +383,7 @@ final class AppState: ObservableObject {
             guard let self else { return }
             do {
                 let result = try await pipeline.run(
-                    options: DictationPipeline.Options(modeName: modeName),
+                    options: DictationPipeline.Options(modeName: requestedMode),
                     onStage: { stage in
                         Task { @MainActor [weak self] in self?.apply(stage: stage) }
                     },
@@ -255,9 +391,9 @@ final class AppState: ObservableObject {
                         Task { @MainActor [weak self] in self?.apply(level: level) }
                     }
                 )
-                self.finish(with: result, source: source, app: app, audio: pipeline.capturedAudio)
+                self.finish(with: result, source: source, app: target, audio: pipeline.capturedAudio)
             } catch {
-                self.fail(with: error, startedAt: startedAt, mode: requestedMode, app: app)
+                self.fail(with: error, startedAt: startedAt, mode: requestedMode, app: target)
             }
             self.pipeline = nil
             self.activation.recordingEnded()

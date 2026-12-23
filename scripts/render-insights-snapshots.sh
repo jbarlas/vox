@@ -44,5 +44,8 @@ VOX_HOME="$SCRATCH/demo" "$BIN" --render-insights-snapshots "$OUT/window" --wind
 # The Vox window's Dock/menu-bar switching, driven offscreen with a
 # recording host (exits non-zero on a wrong activation-policy call).
 VOX_HOME="$SCRATCH/demo" "$BIN" --render-insights-snapshots "$OUT" --check-window-presence
+# The window's App modes pane and the menu bar's Mode menu, from synthetic
+# rules. Last: it writes those rules into the demo home's config.json.
+VOX_HOME="$SCRATCH/demo" VOX_NO_GLASS=1 "$BIN" --render-app-modes "$OUT/app-modes"
 # Just upgraded: every session backfilled from history, none with an app.
 VOX_HOME="$SCRATCH/upgrade" "$BIN" --render-insights-snapshots "$OUT/upgrade" --seed-legacy

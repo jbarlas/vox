@@ -64,9 +64,13 @@ final class InsightsModel: ObservableObject {
     // Keep recordings (`output.keep_recordings`).
     /// `output.keep_recordings` as on disk; `nil` when the key is missing.
     @Published private(set) var keepRecordingsSetting: RecordingRetention?
+    /// config.json can't be read, so the settings in hand are the locked-down
+    /// fallback, not the file's (`AppState.usingFallbackConfig`).
+    @Published var configUnreadable = false
     /// What the picker shows (`.notSet` for a missing key with recordings).
     var keepRecordings: RecordingRetention {
-        RecordingRetention.display(setting: keepRecordingsSetting, hasRecordings: recordingUsage.count > 0)
+        if configUnreadable { return .off }
+        return RecordingRetention.display(setting: keepRecordingsSetting, hasRecordings: recordingUsage.count > 0)
     }
     /// `output.keep_session_history` and `output.session_history_limit`:
     /// a recording only lives as long as its history entry.

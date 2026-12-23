@@ -127,7 +127,8 @@ public struct SessionEntry: Codable, Sendable, Equatable, Identifiable {
 /// the limit, removed, or cleared, its audio is deleted too.
 public final class SessionHistory {
     private let paths: VoxPaths
-    private let limit: Int?
+    /// The most entries kept; `nil` keeps every entry.
+    public let limit: Int?
     private let lock = NSLock()
     private let recordings: RecordingStore
     /// Set when this instance's last `append` found `sessions.json`

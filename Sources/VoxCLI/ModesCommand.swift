@@ -1,3 +1,4 @@
+import AppKit
 import ArgumentParser
 import Foundation
 import VoxKit
@@ -6,7 +7,7 @@ struct Modes: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "modes",
         abstract: "List and edit transcript post-processing modes.",
-        subcommands: [List.self, Show.self, Add.self, Remove.self, SetDefault.self, Test.self, Eval.self],
+        subcommands: [List.self, Show.self, Add.self, Remove.self, SetDefault.self, App.self, Test.self, Eval.self],
         defaultSubcommand: List.self
     )
 
@@ -174,6 +175,92 @@ struct Modes: AsyncParsableCommand {
                     try config.removeMode(named: name)
                 }
                 Stderr.write("Removed mode '\(name)'.")
+            } catch {
+                voxError(from: error).printToStderr()
+                throw voxExitCode(for: error)
+            }
+        }
+    }
+
+    /// Per-app modes, as the app's App modes pane edits them.
+    struct App: ParsableCommand {
+        static let configuration = CommandConfiguration(
+            abstract: "List, set or remove per-app modes.",
+            discussion: """
+                When a dictation starts in the app (the hotkey, or the menu bar \
+                with the app in front), Vox uses the app's mode instead of the \
+                default one. `vox record` and `vox transcribe` don't use these: \
+                from the CLI the app in front is the terminal, so they keep \
+                --mode or default_mode.
+                """,
+            subcommands: [AppList.self, AppSet.self, AppRemove.self],
+            defaultSubcommand: AppList.self
+        )
+    }
+
+    struct AppList: ParsableCommand {
+        static let configuration = CommandConfiguration(commandName: "list", abstract: "List per-app modes.")
+        @OptionGroup var configOptions: ConfigOptions
+
+        func run() throws {
+            do {
+                let config = try configOptions.loadConfig()
+                let width = max(18, config.appModeRules.map { ($0.appName ?? $0.bundleId).count }.max() ?? 0)
+                for rule in config.appModeRules {
+                    let missing = config.mode(named: rule.mode) == nil ? "  (mode missing: uses \(config.defaultMode))" : ""
+                    let name = (rule.appName ?? rule.bundleId).padding(toLength: width, withPad: " ", startingAt: 0)
+                    Stdout.write("\(name) \(rule.mode.padding(toLength: 14, withPad: " ", startingAt: 0)) \(rule.bundleId)\(missing)")
+                }
+                Stdout.write("Any other app".padding(toLength: width, withPad: " ", startingAt: 0) + " " + config.defaultMode)
+            } catch {
+                voxError(from: error).printToStderr()
+                throw voxExitCode(for: error)
+            }
+        }
+    }
+
+    struct AppSet: ParsableCommand {
+        static let configuration = CommandConfiguration(commandName: "set", abstract: "Use a mode for an app.")
+        @OptionGroup var configOptions: ConfigOptions
+
+        @Argument(help: "The app's bundle id, e.g. com.apple.Terminal.")
+        var bundleId: String
+
+        @Argument(help: "Mode name.")
+        var mode: String
+
+        @Option(help: "Display name for the app (default: looked up from the bundle id).")
+        var name: String?
+
+        func run() throws {
+            do {
+                let appName = name ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId)
+                    .map { FileManager.default.displayName(atPath: $0.path).replacingOccurrences(of: ".app", with: "") }
+                let updated = try configOptions.store.update { config in
+                    try config.setAppMode(bundleId: bundleId, appName: appName, mode: mode)
+                }
+                let rule = updated.appModeRule(for: bundleId)
+                Stderr.write("\(rule?.appName ?? bundleId) now uses '\(rule?.mode ?? mode)'.")
+            } catch {
+                voxError(from: error).printToStderr()
+                throw voxExitCode(for: error)
+            }
+        }
+    }
+
+    struct AppRemove: ParsableCommand {
+        static let configuration = CommandConfiguration(commandName: "remove", abstract: "Remove an app's mode.")
+        @OptionGroup var configOptions: ConfigOptions
+
+        @Argument(help: "The app's bundle id.")
+        var bundleId: String
+
+        func run() throws {
+            do {
+                var removed = false
+                _ = try configOptions.store.update { config in removed = config.removeAppMode(bundleId: bundleId) }
+                guard removed else { throw VoxError.config("No app mode for '\(bundleId)'") }
+                Stderr.write("Removed; that app uses the default mode again.")
             } catch {
                 voxError(from: error).printToStderr()
                 throw voxExitCode(for: error)
