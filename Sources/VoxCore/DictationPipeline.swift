@@ -221,28 +221,22 @@ public final class DictationPipeline {
 
         onStage?(.processingMode(mode.name))
         let modeClock = Date()
-        // Whisper has already succeeded by this point, so a failure here
-        // (an LLM call, typically) degrades to the raw transcript rather
-        // than losing it — the caller still gets usable output, plus
-        // modeError to know the mode itself didn't run.
-        let modeResult: ModeResult
-        let modeError: VoxError?
-        do {
-            modeResult = try await modeRunner.run(
-                transcript: transcription.text,
-                mode: mode,
-                vocabulary: vocabulary,
-                seededToRemote: config.sendsSeededVocabToRemoteLLM
-            ) { model in
-                onStage?(.awaitingLLM(mode: mode.name, model: model))
-            }
-            modeError = nil
-        } catch {
-            // The fallback is exactly what whisper.cpp returned: the app and
-            // CLI report it as the raw transcript, so nothing may rewrite it.
-            modeResult = ModeResult(text: transcription.text, mode: mode.name, kind: mode.kind)
-            modeError = VoxError.wrap(error, code: .llm, message: "Mode '\(mode.name)' failed")
+        // Whisper has already succeeded by this point, so a mode failure (an
+        // LLM call, typically) never throws here: it degrades to the local
+        // cleanup of the transcript (raw, if cleanup can't produce text)
+        // rather than losing it — the caller still gets usable output, plus
+        // modeError and fallback to know the mode itself didn't run.
+        let outcome = await modeRunner.runOrFallBack(
+            transcript: transcription.text,
+            mode: mode,
+            vocabulary: vocabulary,
+            seededToRemote: config.sendsSeededVocabToRemoteLLM
+        ) { model in
+            onStage?(.awaitingLLM(mode: mode.name, model: model))
         }
+        let modeResult = outcome.result
+        let modeError = outcome.error
+        let fallback = outcome.fallback
         timings.modeMs = Self.elapsedMs(since: modeClock)
 
         let finishedAt = Date()
@@ -265,6 +259,7 @@ public final class DictationPipeline {
             timings: timings,
             modeError: modeError,
             skipReason: modeResult.skipReason,
+            fallback: fallback,
             words: transcription.words,
             prompt: prompt
         )

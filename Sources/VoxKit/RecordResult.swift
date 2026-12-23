@@ -49,15 +49,20 @@ public struct RecordResult: Codable, Sendable, Equatable {
     public var finishedAt: Date
     public var timings: RecordTimings
     /// Set when the mode step (an LLM call, typically) failed and `transcript`
-    /// was filled in from `rawTranscript` instead — whisper.cpp already
-    /// succeeded by that point, so a mode failure degrades the output rather
-    /// than losing it. `nil` means the mode ran cleanly.
+    /// was filled in from `rawTranscript` instead (see `fallback`) —
+    /// whisper.cpp already succeeded by that point, so a mode failure
+    /// degrades the output rather than losing it. `nil` means the mode ran
+    /// cleanly.
     public var modeError: VoxError?
     /// Set when the dictation skipped work: `tooShort` (not transcribed,
     /// nothing delivered), `noSpeech` (nothing delivered), `tooFewWords`
     /// (the LLM was skipped; `transcript` is the local cleanup). `nil` when
     /// everything ran.
     public var skipReason: DictationSkipReason?
+    /// With `modeError`: what `transcript` holds instead of the mode's
+    /// output — `cleanup` (the local rule-based cleanup of `rawTranscript`)
+    /// or `raw` (`rawTranscript` as is). `nil` when the mode ran.
+    public var fallback: ModeFallback?
     /// Per-word times and confidences for `rawTranscript`'s words, when the
     /// engine reported tokens. Never encoded: `--output json` is unchanged;
     /// it goes to the session's words sidecar instead.
@@ -68,7 +73,7 @@ public struct RecordResult: Codable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case transcript, rawTranscript, mode, modeKind, model, llmModel, language, durationMs, audioDurationMs
-        case stopReason, startedAt, finishedAt, timings, modeError, skipReason
+        case stopReason, startedAt, finishedAt, timings, modeError, skipReason, fallback
     }
 
     public init(
@@ -87,6 +92,7 @@ public struct RecordResult: Codable, Sendable, Equatable {
         timings: RecordTimings,
         modeError: VoxError? = nil,
         skipReason: DictationSkipReason? = nil,
+        fallback: ModeFallback? = nil,
         words: [TimedWord]? = nil,
         prompt: PromptBuilder.Prompt? = nil
     ) {
@@ -105,6 +111,7 @@ public struct RecordResult: Codable, Sendable, Equatable {
         self.timings = timings
         self.modeError = modeError
         self.skipReason = skipReason
+        self.fallback = fallback
         self.words = words
         self.prompt = prompt
     }

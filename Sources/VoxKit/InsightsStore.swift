@@ -84,7 +84,8 @@ public struct InsightsRow: Codable, Sendable, Equatable, Identifiable {
     static let viaPill = "pill"
     public var mode: String?
     public var modeKind: ModeDefinition.Kind?
-    /// False when the mode failed and the raw transcript was delivered.
+    /// False when the mode failed and its fallback (the local cleanup, or
+    /// the raw transcript) was delivered.
     public var success: Bool?
 
     enum CodingKeys: String, CodingKey {

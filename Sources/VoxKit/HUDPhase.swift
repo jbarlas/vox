@@ -55,7 +55,8 @@ public struct HUDFailure: Equatable, Sendable {
     public var title: String
     /// Second line when there is no fallback note.
     public var detail: String?
-    /// Set when the raw transcript was still delivered, so the user knows
+    /// Set when the transcript was still delivered (cleaned up without AI,
+    /// or raw), so the user knows
     /// they didn't lose what they said. Shown in place of `detail`, which is
     /// why the reason itself lives in `title`.
     public var fallbackNote: String?
@@ -79,7 +80,7 @@ public enum HUDEvent: Equatable, Sendable {
     /// never show the waiting phase.
     case llmRequestStarted(mode: String, model: String?, at: Date)
     /// The result was handed to its destination. `modeError` set means the
-    /// mode failed and the raw transcript was delivered instead.
+    /// mode failed and `fallback` was delivered instead.
     case delivered(Delivery)
     /// The dictation failed outright: nothing was delivered.
     case failed(VoxError)
@@ -94,6 +95,9 @@ public struct Delivery: Equatable, Sendable {
     public var mode: String
     public var usedLLM: Bool
     public var modeError: VoxError?
+    /// What was delivered in place of the mode's output; `nil` with a
+    /// `modeError` means raw.
+    public var fallback: ModeFallback?
     public var modeElapsed: TimeInterval
     /// Set when the text went to a pinned terminal instead of `destination`:
     /// the target's title ("vox · claude").
@@ -110,6 +114,7 @@ public struct Delivery: Equatable, Sendable {
         mode: String,
         usedLLM: Bool,
         modeError: VoxError? = nil,
+        fallback: ModeFallback? = nil,
         modeElapsed: TimeInterval = 0,
         sentTo: String? = nil,
         notSent: String? = nil,
@@ -122,6 +127,7 @@ public struct Delivery: Equatable, Sendable {
         self.mode = mode
         self.usedLLM = usedLLM
         self.modeError = modeError
+        self.fallback = fallback
         self.modeElapsed = modeElapsed
         self.skipReason = skipReason
     }
@@ -210,9 +216,10 @@ public struct HUDStateMachine: Sendable {
         }
         if let modeError = delivery.modeError {
             var failure = llmFailure(for: modeError, elapsed: delivery.modeElapsed)
+            let fallback = delivery.fallback ?? .raw
             failure.fallbackNote = delivery.sentTo == nil
-                ? fallbackNote(for: delivery.destination)
-                : "Raw transcript sent instead"
+                ? fallbackNote(for: delivery.destination, fallback: fallback)
+                : (fallback == .cleanup ? "Cleaned up without AI and sent" : "Raw transcript sent instead")
             return .failed(failure)
         }
         if delivery.skipReason == .tooShort {
@@ -236,7 +243,14 @@ public struct HUDStateMachine: Sendable {
         }
     }
 
-    static func fallbackNote(for destination: OutputConfig.Destination) -> String {
+    static func fallbackNote(for destination: OutputConfig.Destination, fallback: ModeFallback) -> String {
+        if fallback == .cleanup {
+            switch destination {
+            case .clipboard, .json, .stdout: return "Cleaned up without AI and copied"
+            case .autoPaste: return "Cleaned up without AI and pasted"
+            case .none: return "Cleaned up without AI instead"
+            }
+        }
         switch destination {
         case .clipboard, .json, .stdout: return "Raw transcript copied instead"
         case .autoPaste: return "Raw transcript pasted instead"

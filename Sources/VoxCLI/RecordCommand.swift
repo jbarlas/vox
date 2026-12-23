@@ -294,7 +294,9 @@ struct RecordRunner {
                 // call, typically) failed. result.raw_transcript is always
                 // present regardless — this is specifically about what got
                 // copied/pasted/printed as `result.transcript` this time.
-                Stderr.write("\(modeError.message) — \(destination.rawValue) got the raw transcript instead.")
+                let fallback = result.fallback == .cleanup
+                    ? "the transcript cleaned up without AI" : "the raw transcript"
+                Stderr.write("\(modeError.message) — \(destination.rawValue) got \(fallback) instead.")
             }
             if destination == .clipboard, DictationGate.delivers(result.transcript) {
                 Stderr.write("Copied \(result.transcript.count) characters to the clipboard.")

@@ -22,6 +22,15 @@ public struct ModeResult: Sendable, Equatable {
     }
 }
 
+/// What a dictation delivered when its mode failed (an LLM timeout, error,
+/// rejected output, unavailable model): the deterministic local cleanup of
+/// whisper's transcript, or, if even that couldn't produce text, the raw
+/// transcript itself.
+public enum ModeFallback: String, Codable, Sendable, Equatable {
+    case cleanup
+    case raw
+}
+
 /// Applies a mode to a finished transcript.
 ///
 /// Runs strictly downstream of transcription: whisper.cpp has no LLM concept,
@@ -51,7 +60,7 @@ public struct ModeRunner: Sendable {
     /// the LLM" only while one actually is.
     /// With `applyOutputGuard` (the default), an LLM output outside the
     /// mode's `ModeOutputGuard` throws `LLMFailureMessage.rejectedOutput`, so
-    /// the caller delivers the raw transcript instead. `vox modes eval`
+    /// the caller delivers the cleanup fallback (`fallback(for:)`) instead. `vox modes eval`
     /// turns it off to see and score every output.
     public func run(
         transcript: String,
@@ -122,7 +131,7 @@ public struct ModeRunner: Sendable {
             }
             // A whitespace-only reply would otherwise "succeed" and replace
             // a real transcript with nothing; failing here sends the caller
-            // down the raw-transcript fallback instead.
+            // down the cleanup fallback instead.
             guard !completion.isEmpty else {
                 throw VoxError.llm(LLMFailureMessage.emptyResponse, detail: "The reply was only whitespace")
             }
@@ -139,6 +148,63 @@ public struct ModeRunner: Sendable {
                 llmModel: effective.model
             )
         }
+    }
+
+    /// What a dictation delivers: the mode's output, or, when the mode
+    /// failed, `fallback(for:)` of the transcript with the error.
+    public struct Outcome: Sendable, Equatable {
+        public let result: ModeResult
+        public let error: VoxError?
+        public let fallback: ModeFallback?
+    }
+
+    /// `run`, but a failure never throws: whisper has already succeeded by
+    /// the time a mode runs, so a failed mode (LLM timeout, error, rejected
+    /// output, unavailable model) degrades to the local cleanup of the
+    /// transcript — raw if cleanup can't produce text — with the error kept
+    /// so the caller can say the mode didn't run. `DictationPipeline` uses it.
+    public func runOrFallBack(
+        transcript: String,
+        mode: ModeDefinition,
+        vocabulary: [VocabularyEntry] = [],
+        seededToRemote: Bool = false,
+        cleanup: (String) throws -> String = { TextCleanup.clean($0) },
+        onRequest: (@Sendable (String) -> Void)? = nil
+    ) async -> Outcome {
+        do {
+            let result = try await run(
+                transcript: transcript, mode: mode, vocabulary: vocabulary,
+                seededToRemote: seededToRemote, onRequest: onRequest
+            )
+            return Outcome(result: result, error: nil, fallback: nil)
+        } catch {
+            // Deterministic and local: filler and stutter removal only, never
+            // a vocabulary rewrite (no sentence context without the LLM).
+            let degraded = Self.fallback(for: transcript, cleanup: cleanup)
+            return Outcome(
+                result: ModeResult(text: degraded.text, mode: mode.name, kind: mode.kind),
+                error: VoxError.wrap(error, code: .llm, message: "Mode '\(mode.name)' failed"),
+                fallback: degraded.fallback
+            )
+        }
+    }
+
+    /// The text to deliver when a mode failed: `TextCleanup` of the
+    /// transcript, local and with no network. It must never lose what was
+    /// said, so a cleanup that throws, or that empties a transcript with
+    /// words in it, falls back to the raw transcript. `cleanup` is
+    /// injectable for tests only.
+    public static func fallback(
+        for transcript: String,
+        cleanup: (String) throws -> String = { TextCleanup.clean($0) }
+    ) -> (text: String, fallback: ModeFallback) {
+        let trimmed = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let cleaned = try? cleanup(trimmed),
+            !cleaned.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || trimmed.isEmpty
+        else {
+            return (transcript, .raw)
+        }
+        return (cleaned, .cleanup)
     }
 
     /// The system prompt with the vocabulary glossary appended. Kept as an

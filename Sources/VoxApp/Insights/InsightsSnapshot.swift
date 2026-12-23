@@ -863,13 +863,16 @@ enum InsightsSnapshot {
                 // sessions show "not kept"), except for Messages.
                 if recent, app?.name != "Messages" {
                     let failed = !rawMode && Int.random(in: 0..<12, using: &generator) == 0
-                    try? history.append(SessionEntry(
-                        id: row.id, startedAt: started, transcript: rawMode || failed ? sample.raw : sample.pasted,
+                    var entry = SessionEntry(
+                        id: row.id, startedAt: started,
+                        transcript: rawMode ? sample.raw : failed ? TextCleanup.clean(sample.raw) : sample.pasted,
                         rawTranscript: sample.raw, mode: row.mode ?? "raw", modeKind: row.modeKind, model: "base.en",
                         success: !failed, errorCode: failed ? .llm : nil,
                         errorMessage: failed ? "Mode 'smooth' failed: the LLM endpoint wasn't reachable" : nil,
                         createdAt: started
-                    ))
+                    )
+                    if failed { entry.fallback = .cleanup }
+                    try? history.append(entry)
                     // The last few days also keep a recording: a synthetic
                     // tone, never anyone's voice.
                     if day < 4 { keepSyntheticRecording(id: row.id, seconds: Double(audioMs) / 1000, paths: paths) }
