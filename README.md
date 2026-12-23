@@ -17,7 +17,7 @@ want a transcript as JSON on stdout; it does not need the app to be running.
 
 ## Requirements
 
-- macOS 13 or later (Apple silicon recommended; Metal is enabled by default)
+- macOS 14 or later (Apple silicon recommended; Metal is enabled by default)
 - Xcode command line tools and `cmake` (`brew install cmake`)
 - Optional: `ffmpeg`, only for `vox transcribe` on formats AVFoundation cannot decode
 - Optional: an OpenAI-compatible `/v1/chat/completions` endpoint, only for LLM
@@ -819,6 +819,21 @@ summaries, and the categories you moved by hand). On first run it backfills stat
 (with no app). The LLM pass reads transcripts from session history, so an
 entry already removed from history is skipped. Settings live under
 `insights.*` (`vox config list`).
+
+## Meetings
+
+Vox can transcribe a meeting recording with speakers, on this Mac. See
+[docs/meetings.md](docs/meetings.md) for the pipeline, the speaker transcript
+format and the speaker detection models.
+
+**Credits:** speaker detection uses pyannote's speaker-diarization-community-1
+pipeline with WeSpeaker embeddings and BUT Speech@FIT PLDA parameters, converted
+to Core ML by Fluid Inference
+([FluidInference/speaker-diarization-coreml](https://huggingface.co/FluidInference/speaker-diarization-coreml)),
+under [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/). The weights are
+modified (Core ML) conversions, downloaded only when you ask for them. The
+[FluidAudio](https://github.com/FluidInference/FluidAudio) package that runs them
+is Apache-2.0.
 
 ## Security notes
 

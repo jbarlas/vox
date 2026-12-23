@@ -29,7 +29,7 @@ printf 'APPL????' > "$APP/Contents/PkgInfo"
 # colour from code either way.
 if xcrun --find actool >/dev/null 2>&1; then
   xcrun actool "$ROOT/Resources/Assets.xcassets" --compile "$APP/Contents/Resources" \
-    --platform macosx --minimum-deployment-target 13.0 \
+    --platform macosx --minimum-deployment-target 14.0 \
     --output-partial-info-plist /dev/null >/dev/null
 else
   echo "note: actool not found (install Xcode); using the system accent colour for system controls" >&2

@@ -170,6 +170,16 @@ public final class WhisperEngine: TranscriptionEngine {
             params.abort_callback_user_data = Unmanaged.passUnretained(token).toOpaque()
         }
 
+        // Meetings only: the box outlives the call (this frame holds it).
+        let progressBox = request.progress.map(ProgressBox.init)
+        if let progressBox {
+            params.progress_callback = { _, _, percent, data in
+                guard let data else { return }
+                Unmanaged<ProgressBox>.fromOpaque(data).takeUnretainedValue().report(Double(percent) / 100)
+            }
+            params.progress_callback_user_data = Unmanaged.passUnretained(progressBox).toOpaque()
+        }
+
         // The C struct borrows these strings for the duration of the call, so
         // they must outlive `whisper_full` — hence the nested `withCString`.
         return try withOptionalCString(request.language) { languagePointer in
@@ -189,9 +199,16 @@ public final class WhisperEngine: TranscriptionEngine {
                         message: "whisper.cpp returned error code \(status)"
                     )
                 }
-                return collectResult(from: context, requestedLanguage: request.language)
+                return withExtendedLifetime(progressBox) {
+                    collectResult(from: context, requestedLanguage: request.language)
+                }
             }
         }
+    }
+
+    private final class ProgressBox {
+        let report: @Sendable (Double) -> Void
+        init(_ report: @escaping @Sendable (Double) -> Void) { self.report = report }
     }
 
     private func collectResult(

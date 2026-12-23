@@ -45,6 +45,9 @@ public struct TranscriptionRequest: Sendable {
     public var audioContext: Int?
     /// One segment, no timestamps: the live preview's short chunks.
     public var singleSegment: Bool
+    /// 0...1 as whisper.cpp works through the audio, from its thread.
+    /// `nil` (dictation, the live preview) installs no callback at all.
+    public var progress: (@Sendable (Double) -> Void)?
 
     public init(
         audio: PCMAudio,
@@ -53,7 +56,8 @@ public struct TranscriptionRequest: Sendable {
         initialPrompt: String?,
         threadCount: Int = TranscriptionRequest.defaultThreadCount,
         audioContext: Int? = nil,
-        singleSegment: Bool = false
+        singleSegment: Bool = false,
+        progress: (@Sendable (Double) -> Void)? = nil
     ) {
         self.audio = audio
         self.modelPath = modelPath
@@ -62,6 +66,7 @@ public struct TranscriptionRequest: Sendable {
         self.threadCount = threadCount
         self.audioContext = audioContext
         self.singleSegment = singleSegment
+        self.progress = progress
     }
 
     /// Leaves a core for the UI/OS; whisper.cpp gains little past 8 threads.

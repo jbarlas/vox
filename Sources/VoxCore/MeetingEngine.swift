@@ -1,0 +1,123 @@
+import Foundation
+import VoxKit
+
+/// whisper.cpp as the meetings recognizer: the same engine and model files
+/// as dictation, with token timestamps for the per-word speaker split.
+public struct WhisperMeetingRecognizer: MeetingSpeechRecognizer {
+    public let engine: WhisperEngine
+    public let modelPath: URL
+    public let language: String?
+    public let initialPrompt: String?
+    public let cancel: WhisperEngine.CancelToken
+
+    public init(engine: WhisperEngine, modelPath: URL, language: String?, initialPrompt: String?, cancel: WhisperEngine.CancelToken = .init()) {
+        self.engine = engine
+        self.modelPath = modelPath
+        self.language = language
+        self.initialPrompt = initialPrompt
+        self.cancel = cancel
+    }
+
+    public func transcribe(samples: [Float], sampleRate: Double, progress: (@Sendable (Double) -> Void)?) async throws -> TimedTranscript {
+        let request = TranscriptionRequest(
+            audio: PCMAudio(samples: samples),
+            modelPath: modelPath,
+            language: language,
+            initialPrompt: initialPrompt,
+            progress: progress
+        )
+        let result = try await engine.transcribe(request, cancel: cancel)
+        return TimedTranscript(
+            text: result.text,
+            segments: result.segments.map { TimedSegment(text: $0.text, startMs: $0.startMs, endMs: $0.endMs) },
+            words: result.words,
+            language: result.language
+        )
+    }
+}
+
+/// Picks the diarization backend this build has.
+public enum MeetingDiarizers {
+    /// The backend's own logs on stderr (`vox meeting transcribe -v`).
+    nonisolated(unsafe) public static var verboseLogging = false
+
+    /// The backend compiled into this build ("fluidaudio"), or `nil`.
+    public static var backendName: String? {
+        #if VOX_FLUIDAUDIO
+        return FluidAudioDiarizer.backendName
+        #else
+        return nil
+        #endif
+    }
+
+    /// FluidAudio when this build has it and its models are installed;
+    /// otherwise a diarizer that fails with the reason, which the
+    /// transcriber turns into a one-speaker transcript.
+    public static func make(paths: VoxPaths) -> Diarizer {
+        let models = DiarizationModels(paths: paths)
+        #if VOX_FLUIDAUDIO
+        guard models.isInstalled else { return UnavailableDiarizer(error: models.notInstalledError) }
+        return FluidAudioDiarizer(models: models)
+        #else
+        return UnavailableDiarizer(error: VoxError.model(
+            "This build of Vox has no speaker detection, so this transcript has one speaker",
+            detail: "It was built with VOX_DIARIZER=none (see docs/meetings.md)."
+        ))
+        #endif
+    }
+}
+
+/// Always fails with `error`: no backend.
+public struct UnavailableDiarizer: Diarizer {
+    public let error: VoxError
+    public var name: String { "none" }
+    public func diarize(_ request: DiarizationRequest, progress: (@Sendable (Double) -> Void)?) async throws -> [SpeakerTurn] {
+        throw error
+    }
+}
+
+/// One file → `SpeakerTranscript`, the way the CLI and the app both do it.
+public struct MeetingFileTranscriber: Sendable {
+    public let paths: VoxPaths
+    public let engine: WhisperEngine
+    public let diarizer: Diarizer
+
+    public init(paths: VoxPaths, engine: WhisperEngine = WhisperEngine(), diarizer: Diarizer? = nil) {
+        self.paths = paths
+        self.engine = engine
+        self.diarizer = diarizer ?? MeetingDiarizers.make(paths: paths)
+    }
+
+    /// - Parameters:
+    ///   - model: an installed whisper model id; never downloaded here.
+    public func transcribe(
+        fileAt url: URL,
+        config: VoxConfig,
+        model: String? = nil,
+        speakerCount: Int? = nil,
+        cancel: WhisperEngine.CancelToken = .init(),
+        progress: (@Sendable (MeetingProgress) -> Void)? = nil
+    ) async throws -> SpeakerTranscript {
+        let modelID = model ?? config.model
+        let (_, modelPath) = try Retranscriber.installedModel(modelID, paths: paths)
+        let audio = try AudioNormalizer.pcm(fromFileAt: url)
+        let recognizer = WhisperMeetingRecognizer(
+            engine: engine, modelPath: modelPath, language: config.language,
+            initialPrompt: PromptBuilder.dictationPrompt(config: config, paths: paths).text, cancel: cancel
+        )
+        let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
+        let startedAt = (attributes?[.creationDate] as? Date) ?? (attributes?[.modificationDate] as? Date)
+        return try await MeetingTranscriber(recognizer: recognizer, diarizer: diarizer).transcribe(
+            samples: audio.samples,
+            sampleRate: PCMAudio.sampleRate,
+            options: .init(
+                speakerCount: speakerCount,
+                title: url.deletingPathExtension().lastPathComponent,
+                startedAt: startedAt,
+                sourceFile: url.lastPathComponent,
+                model: modelID
+            ),
+            progress: progress
+        )
+    }
+}
