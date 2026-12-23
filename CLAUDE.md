@@ -130,7 +130,10 @@ bubble) and fails if either leaves the display's usable area
 Every `NSHostingView` that hosts a Vox-placed panel must call
 `PillController.disableAutomaticResizing`: left alone, it resizes the panel
 from its bottom-left corner when the content grows, which pushed a hovered
-pill off a right or top edge. The pill and
+pill off a right or top edge. With that off, the hosting view's
+`fittingSize` is zero: measure with `PillController.contentSize(of:)`. The
+check also asserts the pill's style A sizes (36×5 hairline, 64×22 hovered)
+through the real hover timers (`PillHoverMachine`, VoxKit). The pill and
 bubble must never activate Vox: Open Vox goes through the host to
 `VoxWindowController`. The preview's chunking, bubble hand-over and pill
 geometry are VoxKit (`LivePreview*.swift`, `LiveTextBubble.swift`,

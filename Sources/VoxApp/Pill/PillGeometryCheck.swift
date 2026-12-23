@@ -32,20 +32,30 @@ enum PillGeometryCheck {
                 defaults.set(PillController.key(for: screen), forKey: PillController.displayKey)
                 let pill = PillController(host: host, defaults: defaults, ordersFront: false)
                 pill.setEnabled(true)
-                func check(_ step: String) {
-                    RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+                func check(_ step: String, wait: TimeInterval = 0.05, size expected: CGSize? = nil) {
+                    RunLoop.main.run(until: Date().addingTimeInterval(wait))
                     guard let frame = pill.panel?.frame else { ok = false; return print("\(name) \(step): no panel") }
                     let body = frame.insetBy(dx: PillController.shadowPadding, dy: PillController.shadowPadding)
                     if !usable.insetBy(dx: -0.5, dy: -0.5).contains(body) {
                         ok = false
                         print("\(screen.localizedName) \(name) \(step): pill \(body) leaves \(usable)")
                     }
+                    if let expected, abs(body.width - expected.width) > 0.5 || abs(body.height - expected.height) > 0.5 {
+                        ok = false
+                        print("\(screen.localizedName) \(name) \(step): pill is \(body.size), expected \(expected)")
+                    }
                 }
-                check("idle")
-                pill.model.hovered = true
-                check("hovered")
-                pill.model.hovered = false
-                check("unhovered")
+                // Style A through the real hover timers: the hairline, grown
+                // 60 ms after the pointer enters, still grown inside the
+                // 400 ms grace, the hairline again after it.
+                let vertical = pill.model.vertical
+                check("idle", size: PillHairline.size(expanded: false, vertical: vertical))
+                pill.sendHover(.pointerEntered)
+                check("hover intent", wait: 0.01, size: PillHairline.size(expanded: false, vertical: vertical))
+                check("hovered", wait: 0.15, size: PillHairline.size(expanded: true, vertical: vertical))
+                pill.sendHover(.pointerExited)
+                check("leave grace", wait: 0.15, size: PillHairline.size(expanded: true, vertical: vertical))
+                check("unhovered", wait: 0.4, size: PillHairline.size(expanded: false, vertical: vertical))
                 pill.send(.began)
                 pill.send(.recordingStarted(at: Date()))
                 check("recording")
@@ -66,6 +76,11 @@ enum PillGeometryCheck {
                         if !usable.insetBy(dx: -0.5, dy: -0.5).contains(card) {
                             ok = false
                             print("\(screen.localizedName) \(name) bubble \(step): \(card) leaves \(usable)")
+                        }
+                        // Sized to its content (once stuck at the panel's first size).
+                        if card.width < LiveBubbleLayout.minWidth - 0.5 || card.height < 30 {
+                            ok = false
+                            print("\(screen.localizedName) \(name) bubble \(step): \(card.size) is not sized to its text")
                         }
                     } else { ok = false; print("\(name) bubble \(step): no panel") }
                     bubble.send(.close)

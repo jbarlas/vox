@@ -68,6 +68,8 @@ enum PillSnapshot {
         var elapsed: TimeInterval = 7
         var locked = false
         var hovered = false
+        /// The pointer within 80 pt: the hairline at 80% instead of 45%.
+        var near = false
         var bubble: LiveBubbleContent = .hidden
         var bubbleHovered = false
         /// The capsule HUD instead of the pill (pill off).
@@ -79,15 +81,16 @@ enum PillSnapshot {
         let since = Date.distantPast
         let frozen = { () -> LivePreviewSnapshot in var s = live(sentence, stableWords: 7); s.isFrozen = true; return s }()
         let pill: [Scene] = [
-            Scene(name: "1-idle", caption: "Idle", detail: "today's waveform, flat"),
-            Scene(name: "2-hover", caption: "Hover", detail: "Start · Hide ×", hovered: true),
-            Scene(name: "3-recording", caption: "Recording", detail: "today's HUD capsule", phase: .recording(since: since)),
+            Scene(name: "1-idle", caption: "Idle", detail: "36×5 pt glass hairline, 45%"),
+            Scene(name: "1b-near", caption: "Pointer near", detail: "within 80 pt: 80%", near: true),
+            Scene(name: "2-hover", caption: "Hover", detail: "64×22 pt, the logo's nine bars", hovered: true),
+            Scene(name: "3-recording", caption: "Recording", detail: "the HUD capsule, logo-style wave", phase: .recording(since: since)),
             Scene(name: "4-live-bottom", caption: "Live text · bottom", detail: "bubble above, raw text dimmed",
                   phase: .recording(since: since), bubble: .live(live(sentence, stableWords: 7))),
             Scene(name: "5-live-top", caption: "Live text · top", detail: "bubble below", spot: .top,
                   phase: .recording(since: since), bubble: .live(live(sentence, stableWords: 7))),
-            Scene(name: "6-side-idle", caption: "Side · idle", detail: "vertical flat line", spot: .right),
-            Scene(name: "7-side-hover", caption: "Side · hover", detail: "Start · Hide × stacked", spot: .right, hovered: true),
+            Scene(name: "6-side-idle", caption: "Side · idle", detail: "vertical hairline, 5×36 pt", spot: .right, near: true),
+            Scene(name: "7-side-hover", caption: "Side · hover", detail: "22×64 pt, the bars turned", spot: .right, hovered: true),
             Scene(name: "8-side-live", caption: "Side · live text", detail: "vertical waveform, bubble beside", spot: .right,
                   phase: .recording(since: since), bubble: .live(live(sentence, stableWords: 7))),
             Scene(name: "9-long-partial", caption: "Long partial", detail: "capped at 3 lines; scrolls, following the newest words",
@@ -166,6 +169,7 @@ enum PillSnapshot {
             model.phase = scene.phase
             model.locked = scene.locked
             model.hovered = scene.hovered
+            model.near = scene.near
             model.vertical = scene.spot == .left || scene.spot == .right
             let meter = PillSnapshot.meter()
             let pillView: AnyView = scene.capsuleHUD

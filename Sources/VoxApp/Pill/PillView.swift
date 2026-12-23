@@ -25,27 +25,36 @@ struct PillBody: View {
                     .onChanged { _ in model.actions.dragChanged() }
                     .onEnded { _ in model.actions.dragEnded() }
             )
-            .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(response: 0.34, dampingFraction: 0.85), value: animationKey)
+            // The pill is on glass with the logo's waveform, the capsule HUD
+            // isn't (`HUDCapsule` reads this).
+            .environment(\.voxPillStyle, true)
+            .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(response: 0.34, dampingFraction: 0.85), value: phaseKey)
+            // Hover: 220 ms with a slight overshoot.
+            .animation(
+                reduceMotion ? .easeInOut(duration: 0.15) : .spring(response: PillHoverMachine.resizeDuration, dampingFraction: 0.72),
+                value: model.hovered
+            )
+            .animation(.easeInOut(duration: PillHoverMachine.fadeDuration), value: model.near)
     }
 
-    private var animationKey: String {
-        "\(PhaseKey(model.phase, locked: model.locked))-\(model.vertical)-\(model.hovered)"
+    private var phaseKey: String {
+        "\(PhaseKey(model.phase, locked: model.locked))-\(model.vertical)"
     }
 
     @ViewBuilder private var content: some View {
         switch model.phase {
         case .hidden:
-            if model.hovered {
-                PillHover(vertical: model.vertical, start: model.actions.startOrStop, hide: model.actions.hide)
-            } else {
-                PillIdle(vertical: model.vertical)
-            }
+            PillHairlineView(
+                vertical: model.vertical, expanded: model.hovered,
+                opacity: model.hovered ? 1 : (model.near ? PillProximity.nearOpacity : PillProximity.restingOpacity),
+                start: model.actions.startOrStop
+            )
         default:
             if model.vertical {
                 VerticalCapsule(phase: model.phase, meter: model.meter, locked: model.locked)
                     .onTapGesture { if case .recording = model.phase { model.actions.startOrStop() } }
             } else {
-                // Today's HUD capsule, unchanged. A click while recording stops.
+                // The HUD capsule, on glass with the logo wave. A click while recording stops.
                 HUDCapsule(phase: model.phase, meter: model.meter, locked: model.locked)
                     .onTapGesture { if case .recording = model.phase { model.actions.startOrStop() } }
             }
@@ -53,102 +62,112 @@ struct PillBody: View {
     }
 }
 
-/// The capsule HUD's background, border and shadow, for the pill's own shapes.
-private struct PillChrome<S: Shape>: ViewModifier {
+private struct VoxPillStyleKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// Inside the Vox pill: glass chrome and the logo-style waveform.
+    var voxPillStyle: Bool {
+        get { self[VoxPillStyleKey.self] }
+        set { self[VoxPillStyleKey.self] = newValue }
+    }
+}
+
+/// The pill's background: real Liquid Glass on macOS 26+ (with the same
+/// faint lift as the window's cards), else the HUD's material with its
+/// border and shadow.
+struct PillChrome<S: Shape>: ViewModifier {
     let shape: S
+    var shadowRadius: CGFloat = 10
     @Environment(\.colorScheme) private var colorScheme
 
     func body(content: Content) -> some View {
-        content
-            .background(
-                shape.fill(.regularMaterial)
-                    .shadow(color: .black.opacity(colorScheme == .dark ? 0.45 : 0.18), radius: 10, y: 3)
-            )
-            .overlay(shape.stroke(Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.08), lineWidth: 0.5))
-            .clipShape(shape)
-    }
-}
-
-private extension View {
-    func pillChrome() -> some View { modifier(PillChrome(shape: Capsule(style: .circular))) }
-}
-
-/// Idle: today's waveform with no level — every bar at its 2.5 pt minimum —
-/// so it reads as a flat line. Static: no timeline ticks while idle.
-struct PillIdle: View {
-    let vertical: Bool
-
-    var body: some View {
-        FlatWaveform(vertical: vertical, length: 48)
-            .frame(width: vertical ? 14 : 68, height: vertical ? 68 : 14)
-            .pillChrome()
-            .accessibilityElement()
-            .accessibilityLabel("Vox")
-            .accessibilityHint("Hover for Start and Hide; drag to move")
-    }
-}
-
-/// Hover: Start, the flat line, Hide ×. No mode, no grip: the whole pill drags.
-struct PillHover: View {
-    let vertical: Bool
-    let start: () -> Void
-    let hide: () -> Void
-
-    var body: some View {
-        let layout = vertical ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: 6))
-        layout {
-            Button(action: start) {
-                Image(systemName: "mic.fill")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.white) // contrast-ok: glyph on the indigo fill
-                    .frame(width: 22, height: 22)
-                    .background(Circle().fill(VoxTheme.accent))
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Start dictation")
-            FlatWaveform(vertical: vertical, length: 40)
-                .frame(width: vertical ? 4 : 52, height: vertical ? 52 : 4)
-            Button(action: hide) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 8, weight: .bold))
-                    .foregroundStyle(VoxTheme.secondaryText)
-                    .frame(width: 16, height: 16)
-                    .background(Circle().fill(Color.primary.opacity(0.08)))
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Hide Vox pill")
-        }
-        .padding(5)
-        .frame(width: vertical ? 32 : 120, height: vertical ? 120 : 32)
-        .pillChrome()
-    }
-}
-
-/// The HUD's 44 bars, drawn flat (no level), with the same old-to-new fade.
-struct FlatWaveform: View {
-    let vertical: Bool
-    var length: CGFloat
-    var bars = 44
-
-    var body: some View {
-        Canvas { context, size in
-            let along = vertical ? size.height : size.width
-            let across = vertical ? size.width : size.height
-            let pitch = along / CGFloat(bars - 1)
-            let barWidth = max(1, pitch * 0.55)
-            let height: CGFloat = min(2.5, across)
-            for index in 0..<bars {
-                let age = CGFloat(index) / CGFloat(bars - 1)
-                let position = CGFloat(index) * pitch
-                let rect = vertical
-                    ? CGRect(x: (across - height) / 2, y: position - barWidth / 2, width: height, height: barWidth)
-                    : CGRect(x: position - barWidth / 2, y: (across - height) / 2, width: barWidth, height: height)
-                context.fill(
-                    Path(roundedRect: rect, cornerRadius: min(barWidth, height) / 2),
-                    with: .color(VoxTheme.accent.opacity(0.25 + 0.75 * Double(min(1, age * 1.6))))
+        if #available(macOS 26, *), VoxTheme.usesGlass {
+            content
+                .glassEffect(.regular.tint(VoxTheme.glassLift(colorScheme)), in: shape) // contrast-ok: glass tint, not text
+        } else {
+            content
+                .background(
+                    shape.fill(.regularMaterial)
+                        .shadow(color: .black.opacity(colorScheme == .dark ? 0.45 : 0.18), radius: shadowRadius, y: shadowRadius * 0.3)
                 )
+                .overlay(shape.stroke(Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.08), lineWidth: 0.5))
+                .clipShape(shape)
+        }
+    }
+}
+
+extension View {
+    func pillChrome(shadowRadius: CGFloat = 10) -> some View {
+        modifier(PillChrome(shape: Capsule(style: .circular), shadowRadius: shadowRadius))
+    }
+}
+
+/// Idle, style A "Hairline" (glass-restore mockup §2): a 36×5 pt glass
+/// hairline at 45% (80% with the pointer near). Hovered, it grows to
+/// 64×22 pt with the logo's nine bars breathing. A click starts dictation;
+/// Hide is in the right-click menu.
+struct PillHairlineView: View {
+    let vertical: Bool
+    let expanded: Bool
+    let opacity: Double
+    let start: () -> Void
+
+    var body: some View {
+        let size = PillHairline.size(expanded: expanded, vertical: vertical)
+        ZStack {
+            Color.clear
+            if expanded {
+                LogoWaveView(vertical: vertical)
+                    .transition(.opacity)
             }
         }
+        .frame(width: size.width, height: size.height)
+        .pillChrome(shadowRadius: expanded ? 10 : 4)
+        .opacity(opacity) // contrast-ok: the idle hairline's resting opacity, no text
+        .contentShape(Rectangle())
+        .onTapGesture(perform: start)
+        .accessibilityElement()
+        .accessibilityLabel("Vox")
+        .accessibilityHint("Click to start dictation; drag to move; right-click to hide")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction(named: "Start dictation", start)
+    }
+}
+
+/// The logo's nine bars in their diamond, breathing on a 1.2 s period
+/// (`LogoWave`); still under Reduce Motion. Ticks only while shown.
+struct LogoWaveView: View {
+    let vertical: Bool
+    var barWidth: CGFloat = 3
+    var gap: CGFloat = 1.6
+    var length: CGFloat = 16
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let span = CGFloat(LogoWave.envelope.count) * barWidth + CGFloat(LogoWave.envelope.count - 1) * gap
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { timeline in
+            Canvas { context, size in
+                let heights = LogoWave.heights(
+                    at: timeline.date.timeIntervalSinceReferenceDate, height: length, barWidth: barWidth, animated: !reduceMotion
+                )
+                // One gradient across the whole wave, top to bottom (left to
+                // right when vertical), as in the logo.
+                let shading = GraphicsContext.Shading.linearGradient(
+                    VoxTheme.logoWaveGradient, startPoint: .zero,
+                    endPoint: vertical ? CGPoint(x: size.width, y: 0) : CGPoint(x: 0, y: size.height)
+                )
+                for (index, height) in heights.enumerated() {
+                    let along = CGFloat(index) * (barWidth + gap)
+                    let rect = vertical
+                        ? CGRect(x: (size.width - height) / 2, y: along, width: height, height: barWidth)
+                        : CGRect(x: along, y: (size.height - height) / 2, width: barWidth, height: height)
+                    context.fill(Path(roundedRect: rect, cornerRadius: 1.5), with: shading)
+                }
+            }
+        }
+        .frame(width: vertical ? length : span, height: vertical ? span : length)
         .accessibilityHidden(true)
     }
 }

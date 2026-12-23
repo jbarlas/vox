@@ -111,6 +111,12 @@ enum VoxTheme {
         Color.white.opacity(scheme == .dark ? 0.08 : 0.30)
     }
 
+    /// The logo's waveform colours, top to bottom (`LogoWave.gradient`):
+    /// the pill's hover and recording bars.
+    static let logoWaveGradient = Gradient(stops: LogoWave.gradient.map {
+        Gradient.Stop(color: Color(red: $0.color.red, green: $0.color.green, blue: $0.color.blue), location: $0.location)
+    })
+
     static let titleFont = Font.system(size: 26, weight: .bold)
     static let sectionFont = Font.system(size: 13, weight: .semibold)
     static let cornerRadius: CGFloat = 16

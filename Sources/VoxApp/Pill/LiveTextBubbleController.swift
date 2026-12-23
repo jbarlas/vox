@@ -121,7 +121,7 @@ final class LiveTextBubbleController {
         hosting.layoutSubtreeIfNeeded()
         // The card sits inside `shadowRoom` of transparent margin.
         let room = LiveBubbleCard.shadowRoom
-        let outer = hosting.fittingSize
+        let outer = PillController.contentSize(of: hosting)
         let card = CGSize(width: outer.width - 2 * room, height: outer.height - 2 * room)
         // `anchor.visible` is the pill's display's usable area
         // (`PillController.usableArea`), so the bubble stays on that screen.
