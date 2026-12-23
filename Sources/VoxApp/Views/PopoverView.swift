@@ -99,9 +99,9 @@ struct PopoverView: View {
             .padding(4)
             .voxInset()
 
+            // No Clear history here: one click in a menu bar popover is too
+            // easy to hit. It lives in Privacy & data, behind a confirmation.
             HStack {
-                Button("Clear history") { state.clearHistory() }
-                    .disabled(state.history.isEmpty)
                 Spacer()
                 Button("Quit Vox") { NSApp.terminate(nil) }
             }

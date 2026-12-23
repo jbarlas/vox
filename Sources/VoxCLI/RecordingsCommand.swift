@@ -178,14 +178,26 @@ extension Recordings {
 
         @OptionGroup var configOptions: ConfigOptions
 
-        @Flag(help: "Confirm the deletion.")
+        @Flag(help: "Delete without asking (required when not run from a terminal).")
         var yes = false
 
         func run() async throws {
             let store = RecordingStore(paths: configOptions.paths)
             let usage = store.usage()
-            guard yes else {
-                Stderr.write("This deletes \(usage.count) recording\(usage.count == 1 ? "" : "s") (\(ByteCountFormatter.string(fromByteCount: usage.bytes, countStyle: .file))). Run again with --yes to confirm.")
+            let confirmation = DestructiveConfirmation.deleteRecordings(count: usage.count, bytes: Int64(usage.bytes))
+            let interactive = isatty(FileHandle.standardInput.fileDescriptor) == 1 && isatty(FileHandle.standardError.fileDescriptor) == 1
+            switch CLIConfirmation.decide(yes: yes, interactive: interactive, ask: {
+                Stderr.write("\(confirmation.title)\n\(confirmation.message)")
+                FileHandle.standardError.write(Data(CLIConfirmation.prompt.utf8))
+                return readLine()
+            }) {
+            case .confirmed:
+                break
+            case .declined:
+                Stderr.write("Cancelled. Nothing was deleted.")
+                throw ExitCode(1)
+            case .needsYes:
+                Stderr.write("\(confirmation.message) Run again with --yes to confirm.")
                 throw ExitCode(1)
             }
             let deleted = store.deleteAll()

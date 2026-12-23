@@ -72,6 +72,9 @@ enum InsightsSnapshot {
             renderRecentSessions(paths: paths, config: config, to: output)
             exit(0)
         }
+        if arguments.contains("--check-destructive-alerts") {
+            exit(checkDestructiveAlerts(to: output) ? 0 : 1)
+        }
         if arguments.contains("--check-window-presence") {
             exit(checkWindowPresence(paths: paths) ? 0 : 1)
         }
@@ -326,6 +329,42 @@ enum InsightsSnapshot {
             render(popover, size: CGSize(width: 320, height: probe.fittingSize.height), appearance: appearance, to: url)
             print(url.path)
         }
+    }
+
+    /// The confirmations before a permanent delete: critical style, Cancel
+    /// first (the default button, Return) and the destructive button never
+    /// the default. Renders each alert, light and dark.
+    private static func checkDestructiveAlerts(to output: URL) -> Bool {
+        var ok = true
+        let cases: [(String, DestructiveConfirmation)] = [
+            ("clear-history", .clearHistory(entries: 42, recordings: 7)),
+            ("delete-recordings", .deleteRecordings(count: 7, bytes: 210_000)),
+        ]
+        for (name, confirmation) in cases {
+            let alert = DestructiveAlert.make(confirmation)
+            let buttons = alert.buttons
+            func expect(_ condition: Bool, _ step: String) {
+                if !condition { ok = false; print("\(name): \(step): failed") }
+            }
+            expect(alert.alertStyle == .critical, "critical style")
+            expect(buttons.count == 2, "two buttons")
+            expect(buttons.first?.title == DestructiveConfirmation.cancelTitle && buttons.first?.keyEquivalent == "\r", "Cancel is the default button")
+            expect(buttons.last?.title == confirmation.confirmTitle && buttons.last?.hasDestructiveAction == true, "destructive button")
+            expect(buttons.last?.keyEquivalent != "\r", "destructive button isn't the default")
+            for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+                alert.window.appearance = NSAppearance(named: appearance)
+                alert.layout()
+                guard let view = alert.window.contentView,
+                    let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)
+                else { continue }
+                view.cacheDisplay(in: view.bounds, to: bitmap)
+                let url = output.appendingPathComponent("alert-\(name)-\(appearance == .darkAqua ? "dark" : "light").png")
+                try? bitmap.representation(using: .png, properties: [:])?.write(to: url)
+                print(url.path)
+            }
+        }
+        print(ok ? "destructive alerts: critical, Cancel default, destructive button styled" : "destructive alerts: FAILED")
+        return ok
     }
 
     /// Drives the real `VoxWindowController` and its window — never ordered

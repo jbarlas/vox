@@ -25,8 +25,6 @@ struct PrivacyPane: View {
     /// what was already recorded for it.
     @State private var forgetCandidate: AppExclusion?
     @State private var showingCategories = false
-    @State private var confirmingClearHistory = false
-    @State private var confirmingDeleteRecordings = false
     @State private var confirmingRecordingsOff = false
     @State private var confirmingDeleteBackups = false
 
@@ -71,20 +69,10 @@ struct PrivacyPane: View {
         } message: { _ in
             Text("New dictations in this app are no longer recorded, and existing ones are never sent for analysis. Their stats, topics and summaries stay until you delete them here.")
         }
-        .confirmationDialog("Clear session history?", isPresented: $confirmingClearHistory) {
-            Button("Clear history", role: .destructive) { state.clearHistory() }
-        } message: {
-            Text("Removes every transcript from sessions.json and from any history Vox set aside, and the audio of any kept recordings. History then shows \"Text not kept\" for those sessions; their stats stay.")
-        }
         .confirmationDialog("Delete the set-aside session history?", isPresented: $confirmingDeleteBackups) {
             Button("Delete", role: .destructive) { model.deleteHistoryBackups() }
         } message: {
             Text("Removes the history file Vox couldn't read, with the transcripts it holds. The current history is not touched. Recordings that belonged to it are then deleted at the next cleanup.")
-        }
-        .confirmationDialog("Delete all recordings?", isPresented: $confirmingDeleteRecordings) {
-            Button("Delete \(recordingCount)", role: .destructive) { model.deleteAllRecordings() }
-        } message: {
-            Text("Removes the audio of every kept dictation from this Mac. Session history, its text and Insights are not touched. This can't be undone. Recordings are kept out of Time Machine backups, but a local snapshot taken earlier can hold a copy until macOS removes it.")
         }
         .confirmationDialog("Stop keeping recordings?", isPresented: $confirmingRecordingsOff) {
             Button("Turn off and delete \(recordingCount)", role: .destructive) { model.setKeepRecordings(.off) }
@@ -211,7 +199,11 @@ struct PrivacyPane: View {
                 .voxLink()
                 .font(.caption)
                 Spacer()
-                Button("Clear history now…") { confirmingClearHistory = true }
+                Button("Clear history now…") {
+                    DestructiveAlert.confirm(.clearHistory(entries: state.history.count, recordings: model.recordingUsage.count)) {
+                        state.clearHistory()
+                    }
+                }
                     .voxButton(size: .small)
                     .disabled(state.history.isEmpty)
             }
@@ -498,7 +490,11 @@ struct PrivacyPane: View {
             LabeledContent {
                 HStack {
                     Text(usageLine).foregroundStyle(VoxTheme.secondaryText).monospacedDigit()
-                    Button("Delete all recordings…", role: .destructive) { confirmingDeleteRecordings = true }
+                    Button("Delete all recordings…", role: .destructive) {
+                        DestructiveAlert.confirm(.deleteRecordings(count: model.recordingUsage.count, bytes: model.recordingUsage.bytes)) {
+                            model.deleteAllRecordings()
+                        }
+                    }
                         .voxButton(.destructive, size: .small)
                         .fixedSize()
                         .disabled(model.recordingUsage.count == 0)
