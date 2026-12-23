@@ -18,21 +18,39 @@ public struct WhisperMeetingRecognizer: MeetingSpeechRecognizer {
         self.cancel = cancel
     }
 
+    /// In chunks of about ten minutes (`MeetingChunks`), cut at quiet
+    /// moments, so whisper's memory stays the size of one chunk however
+    /// long the meeting is. The language found in the first chunk is kept
+    /// for the rest.
     public func transcribe(samples: [Float], sampleRate: Double, progress: (@Sendable (Double) -> Void)?) async throws -> TimedTranscript {
-        let request = TranscriptionRequest(
-            audio: PCMAudio(samples: samples),
-            modelPath: modelPath,
-            language: language,
-            initialPrompt: initialPrompt,
-            progress: progress
-        )
-        let result = try await engine.transcribe(request, cancel: cancel)
-        return TimedTranscript(
-            text: result.text,
-            segments: result.segments.map { TimedSegment(text: $0.text, startMs: $0.startMs, endMs: $0.endMs) },
-            words: result.words,
-            language: result.language
-        )
+        let starts = MeetingChunks.starts(samples: samples, sampleRate: sampleRate)
+        let ends = Array(starts.dropFirst()) + [samples.count]
+        var parts: [(offsetMs: Int, transcript: TimedTranscript)] = []
+        var language = self.language
+        let total = Double(max(samples.count, 1))
+        for (start, end) in zip(starts, ends) {
+            let before = Double(start) / total
+            let share = Double(end - start) / total
+            let request = TranscriptionRequest(
+                audio: PCMAudio(samples: Array(samples[start..<end])),
+                modelPath: modelPath,
+                language: language,
+                initialPrompt: initialPrompt,
+                progress: progress.map { report in { @Sendable fraction in report(before + share * fraction) } }
+            )
+            let result = try await engine.transcribe(request, cancel: cancel)
+            if language == nil || language == "auto" { language = result.language ?? language }
+            parts.append((
+                Int((Double(start) / sampleRate * 1000).rounded()),
+                TimedTranscript(
+                    text: result.text,
+                    segments: result.segments.map { TimedSegment(text: $0.text, startMs: $0.startMs, endMs: $0.endMs) },
+                    words: result.words,
+                    language: result.language
+                )
+            ))
+        }
+        return MeetingChunks.join(parts)
     }
 }
 
