@@ -20,6 +20,14 @@ public enum OffscreenRender {
         public var errorDescription: String? { "LLM calls are disabled in offscreen renders" }
     }
 
+    /// Whether `home` is the owner's real Vox folder (renders seed and
+    /// rewrite their `VOX_HOME`, so they refuse it). Only compares paths.
+    public static func isRealSupportDirectory(_ home: String) -> Bool {
+        let real = VoxPaths(environment: [:]).supportDirectory.resolvingSymlinksInPath().standardizedFileURL.path
+        let given = URL(fileURLWithPath: (home as NSString).expandingTildeInPath).resolvingSymlinksInPath().standardizedFileURL.path
+        return given == real
+    }
+
     /// Throws `Blocked` while a render is running.
     public static func guardNetwork() throws {
         if isActive { throw Blocked() }

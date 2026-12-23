@@ -32,6 +32,10 @@ enum InsightsSnapshot {
             FileHandle.standardError.write(Data("error: set VOX_HOME to a scratch directory\n".utf8))
             exit(2)
         }
+        guard !OffscreenRender.isRealSupportDirectory(home) else {
+            FileHandle.standardError.write(Data("error: VOX_HOME is your real Vox folder; renders need a scratch directory\n".utf8))
+            exit(2)
+        }
         let output = URL(fileURLWithPath: arguments.count > index + 1 ? arguments[index + 1] : ".")
         try? FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         let paths = VoxPaths(supportDirectory: URL(fileURLWithPath: home))
@@ -54,7 +58,7 @@ enum InsightsSnapshot {
         if arguments.contains("--check-no-llm") {
             let saved = try? ConfigStore(paths: paths).load()
             let ok = saved.map(OffscreenRender.isSandboxed) ?? false
-            print(ok ? "no LLM: every endpoint is \(OffscreenRender.unreachableBaseURL), warming and analysis off"
+            print(ok ? "no LLM: every endpoint is \(OffscreenRender.unreachableBaseURL), warming off"
                 : "no LLM: FAILED, scratch config reaches \(saved?.llm.baseURL ?? "unreadable")")
             exit(ok ? 0 : 1)
         }

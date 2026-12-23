@@ -10,16 +10,22 @@ final class OffscreenRenderTests: XCTestCase {
         super.tearDown()
     }
 
-    /// A config like the demo seed's: the default local proxy, a mode with
-    /// its own endpoint, an Insights analysis override, warming on.
+    /// Stand-ins for live endpoints. They differ from `unreachableBaseURL`
+    /// as strings, so the rewrite is proven, but are on the same discard port:
+    /// no test here ever addresses a real LLM, even if a guard regresses.
+    private static let liveStandIn = "http://127.0.0.1:9/live/v1"
+    private static let otherStandIn = "http://127.0.0.1:9/other/v1"
+
+    /// A config like the demo seed's: an endpoint, a mode with its own, an
+    /// Insights analysis override, warming on.
     private func liveConfig() -> VoxConfig {
         var config = VoxConfig()
-        config.llm.baseURL = "http://127.0.0.1:11434/v1"
+        config.llm.baseURL = Self.liveStandIn
         config.llm.warmOnHotkey = true
-        if !config.modes.isEmpty { config.modes[0].baseURL = "http://127.0.0.1:4000/v1" }
+        if !config.modes.isEmpty { config.modes[0].baseURL = Self.otherStandIn }
         var insights = InsightsConfig()
         insights.llmAnalysis = true
-        insights.analysisLLM = AnalysisLLMOverride(baseURL: "http://127.0.0.1:11434/v1")
+        insights.analysisLLM = AnalysisLLMOverride(baseURL: Self.liveStandIn)
         config.insights = insights
         return config
     }
@@ -43,10 +49,19 @@ final class OffscreenRenderTests: XCTestCase {
         XCTAssertEqual(sandboxed.insightsSettings.effectiveLLM(base: sandboxed.llm).baseURL, OffscreenRender.unreachableBaseURL)
     }
 
+    func testRefusesTheRealSupportFolder() {
+        let real = VoxPaths(environment: [:]).supportDirectory.path
+        XCTAssertTrue(OffscreenRender.isRealSupportDirectory(real))
+        XCTAssertTrue(OffscreenRender.isRealSupportDirectory(real + "/"))
+        XCTAssertFalse(OffscreenRender.isRealSupportDirectory(NSTemporaryDirectory() + "vox-render-scratch"))
+    }
+
     func testClientsRefuseDuringARender() async throws {
         OffscreenRender.isActive = true
         var llm = VoxConfig().llm
-        llm.baseURL = "http://127.0.0.1:11434/v1"
+        // The discard port: a regressed guard gets a connection error, not
+        // a real model, and the test still fails (it expects `Blocked`).
+        llm.baseURL = OffscreenRender.unreachableBaseURL
         // A session whose every request fails the test: nothing may be sent.
         let session = URLSession(configuration: {
             let configuration = URLSessionConfiguration.ephemeral
@@ -58,11 +73,16 @@ final class OffscreenRenderTests: XCTestCase {
             XCTFail("model list ran during a render")
         } catch let error as OffscreenRender.Blocked {
             XCTAssertEqual(error, OffscreenRender.Blocked())
+        } catch {
+            XCTFail("model list was attempted (\(error)), not refused")
         }
         do {
             _ = try await LiteLLMClient(config: llm).complete(ChatCompletionRequest(model: "phi4-mini", systemPrompt: "", userText: "synthetic", temperature: 0, maxOutputTokens: nil))
             XCTFail("chat completion ran during a render")
-        } catch is OffscreenRender.Blocked {}
+        } catch is OffscreenRender.Blocked {
+        } catch {
+            XCTFail("chat completion was attempted (\(error)), not refused")
+        }
         let preload = await OllamaControl.preload(config: llm)
         XCTAssertNil(preload, "Ollama preload ran during a render")
         XCTAssertEqual(FailOnRequest.requests, 0)
@@ -76,4 +96,32 @@ final class FailOnRequest: URLProtocol {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() { client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet)) }
     override func stopLoading() {}
+}
+
+/// Every network caller in Sources/ checks `OffscreenRender`, so a new one
+/// (an LLM probe, a model listing) can't slip past renders. Whichever PR
+/// adds a caller adds the guard, or this fails.
+final class OffscreenRenderGuardScanTests: XCTestCase {
+    /// Downloads a whisper model only when the General pane's button is
+    /// pressed; never an LLM, and renders don't press it.
+    static let exempt: Set<String> = ["ModelManager.swift"]
+
+    func testEveryURLSessionCallerIsGuarded() throws {
+        let sources = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources")
+        let files = try FileManager.default.subpathsOfDirectory(atPath: sources.path).filter { $0.hasSuffix(".swift") }
+        XCTAssertFalse(files.isEmpty)
+        var callers: [String] = []
+        for file in files.sorted() where !Self.exempt.contains((file as NSString).lastPathComponent) {
+            let text = try String(contentsOf: sources.appendingPathComponent(file), encoding: .utf8)
+            guard text.range(of: #"URLSession|\.data\(for:|dataTask\(|\.download\(|\.upload\("#, options: .regularExpression) != nil else { continue }
+            callers.append(file)
+            XCTAssertTrue(
+                text.contains("OffscreenRender.guardNetwork()") || text.contains("OffscreenRender.isActive"),
+                "\(file) uses URLSession but doesn't check OffscreenRender: offscreen renders could reach a real LLM"
+            )
+        }
+        XCTAssertFalse(callers.isEmpty, "the scan found no network callers; is it looking in the right place?")
+    }
 }

@@ -20,6 +20,10 @@ enum AppModesSnapshot {
             FileHandle.standardError.write(Data("error: set VOX_HOME to a scratch directory\n".utf8))
             exit(2)
         }
+        guard !OffscreenRender.isRealSupportDirectory(home) else {
+            FileHandle.standardError.write(Data("error: VOX_HOME is your real Vox folder; renders need a scratch directory\n".utf8))
+            exit(2)
+        }
         let output = URL(fileURLWithPath: arguments.count > index + 1 ? arguments[index + 1] : ".")
         try? FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         let config = OffscreenRender.sandbox(demoConfig())
