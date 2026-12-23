@@ -146,7 +146,10 @@ final class PillController {
     private var probe: NSHostingController<PillRootView>?
     /// The pointer is watched (`PointerWatcher`) only while the hairline
     /// is collapsed, for the 80 pt brightening.
-    private var watchesPointer: Bool { isEnabled && ordersFront }
+    private var watchesPointer: Bool { isEnabled && (ordersFront || watchesPointerInChecks) }
+    /// Offscreen checks: use `PointerWatcher` though the panel is never
+    /// ordered in, so the checks see it start and stop.
+    var watchesPointerInChecks = false
 
     init(host: PillHost, defaults: UserDefaults = .standard, ordersFront: Bool = true) {
         self.host = host

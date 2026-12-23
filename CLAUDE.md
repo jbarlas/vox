@@ -145,8 +145,11 @@ panel, which a tracking area can't see (a click-through window gets no
 tracking events). So `PointerWatcher` runs one mouse-moved monitor pair
 (position only, never keys or clicks), and only while a client needs it
 (`PillProximity.watchesPointer`, `BubbleMouse.watchesPointer`). Live text
-stays click-through, and a scrolling bubble takes the mouse only with the
-pointer over the card. The
+stays click-through. A scrolling bubble, and the delivered one (hover,
+Copy, ×), take the mouse only with the pointer over the visible card,
+never its transparent shadow margin. A window that takes the mouse eats
+every click on it, even where `hitTest` returns nil, so the gate is
+`ignoresMouseEvents`, re-tested whenever the panel moves. The
 check also asserts the pill's style A sizes (36×5 hairline, 64×22 hovered)
 through the real hover timers (`PillHoverMachine`, VoxKit). The pill and
 bubble must never activate Vox: Open Vox goes through the host to

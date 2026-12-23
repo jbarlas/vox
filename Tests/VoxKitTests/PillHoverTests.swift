@@ -191,10 +191,13 @@ final class PointerWatchTests: XCTestCase {
         }
     }
 
-    func testTheDeliveredBubbleAlwaysTakesTheMouseAndNeedsNoWatching() {
+    func testTheDeliveredBubbleTakesTheMouseOnlyOverItsCard() {
         let delivered = LiveBubbleContent.delivered(text: "done")
-        XCTAssertTrue(BubbleMouse.takesMouse(content: delivered, scrolls: false, pointerOverCard: false))
-        XCTAssertFalse(BubbleMouse.watchesPointer(content: delivered, scrolls: true))
+        for scrolls in [false, true] {
+            XCTAssertTrue(BubbleMouse.takesMouse(content: delivered, scrolls: scrolls, pointerOverCard: true), "Copy, ×, hover to hold")
+            XCTAssertFalse(BubbleMouse.takesMouse(content: delivered, scrolls: scrolls, pointerOverCard: false), "the shadow margin passes clicks on")
+            XCTAssertTrue(BubbleMouse.watchesPointer(content: delivered, scrolls: scrolls))
+        }
         XCTAssertFalse(BubbleMouse.takesMouse(content: .hidden, scrolls: true, pointerOverCard: true))
         XCTAssertFalse(BubbleMouse.watchesPointer(content: .hidden, scrolls: true))
     }
