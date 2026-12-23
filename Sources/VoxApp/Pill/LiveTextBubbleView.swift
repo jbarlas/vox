@@ -57,9 +57,9 @@ struct LiveBubbleCard: View {
     private var card: some View {
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         return shape
-            .fill(.thickMaterial)
-            // An opaque backing keeps the text ≥ 4.5:1 over any desktop.
-            .overlay(shape.fill(Color(nsColor: .windowBackgroundColor).opacity(0.9)))
+            // Opaque, so every text colour is tested on a known fill
+            // (`VoxColorSpecTests.testPillBubbleText`) whatever the desktop.
+            .fill(VoxTheme.bubbleFill)
             .overlay(shape.strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.08), lineWidth: 0.5))
             .shadow(color: .black.opacity(colorScheme == .dark ? 0.4 : 0.14), radius: 10, y: 3)
     }
@@ -79,7 +79,7 @@ struct LiveBubbleCard: View {
                 if smoothing {
                     Text("Smoothing…")
                         .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(VoxTheme.secondaryText)
                 }
                 finalText(text)
             }
@@ -92,7 +92,7 @@ struct LiveBubbleCard: View {
                         Button(action: close) {
                             Image(systemName: "xmark")
                                 .font(.system(size: 8, weight: .bold))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(VoxTheme.secondaryText)
                                 .frame(width: 16, height: 16)
                         }
                         .buttonStyle(.plain)
@@ -120,7 +120,7 @@ struct LiveBubbleCard: View {
     }
 
     /// Settled words dimmed, the volatile tail italic and dimmer, the cursor
-    /// indigo. Dim levels are tuned to stay ≥ 4.5:1 on the card fill.
+    /// indigo: all tested at 4.5:1 on the card fill (`VoxColorSpec`).
     private func previewText(_ snapshot: LivePreviewSnapshot, cursor: Bool) -> some View {
         let suffix = cursor ? " ▍" : ""
         let fitted = LiveBubbleLayout.headTruncated(snapshot.text, width: cardWidth, lines: lines, suffix: suffix)
@@ -131,14 +131,14 @@ struct LiveBubbleCard: View {
         let settled = kept.prefix(keptSettled).joined(separator: " ")
         let volatile = kept.dropFirst(keptSettled).joined(separator: " ")
         let lead = fitted.dropped > 0 ? "…" : ""
-        var text = Text(lead + settled).foregroundColor(Color.primary.opacity(colorScheme == .dark ? 0.72 : 0.66))
+        var text = Text(lead + settled).foregroundColor(VoxTheme.secondaryText) // contrast-ok: Text concatenation (macOS 13) needs foregroundColor, set to a tested colour
         if !volatile.isEmpty {
             text = text + Text((settled.isEmpty && lead.isEmpty ? "" : " ") + volatile)
                 .italic()
-                .foregroundColor(Color.primary.opacity(colorScheme == .dark ? 0.62 : 0.58))
+                .foregroundColor(VoxTheme.previewTailText) // contrast-ok: Text concatenation (macOS 13) needs foregroundColor, set to a tested colour
         }
         if cursor {
-            text = text + Text(" ▍").foregroundColor(VoxTheme.accent)
+            text = text + Text(" ▍").foregroundColor(VoxTheme.accentText) // contrast-ok: Text concatenation (macOS 13) needs foregroundColor, set to a tested colour
         }
         return text
             .font(Font(LiveBubbleLayout.font))

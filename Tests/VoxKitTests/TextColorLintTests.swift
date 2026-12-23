@@ -32,7 +32,7 @@ final class TextColorLintTests: XCTestCase {
 
     /// The palette file builds the tested colours from raw ones, and the
     /// offscreen render harness draws a stand-in desktop; neither is UI text.
-    static let exempt: Set<String> = ["VoxTheme.swift", "InsightsSnapshot.swift"]
+    static let exempt: Set<String> = ["VoxTheme.swift", "InsightsSnapshot.swift", "PillSnapshot.swift"]
 
     /// Every `// contrast-ok:` in Sources/VoxApp, as "File.swift: reason".
     static let waivers: [String] = [
@@ -40,6 +40,8 @@ final class TextColorLintTests: XCTestCase {
         "InsightsPane.swift: chart area fill",
         "InsightsPane.swift: chart rule line",
         "MainMenu.swift: a menu item kind, not a colour",
+        "LiveTextBubbleView.swift: Text concatenation (macOS 13) needs foregroundColor, set to a tested colour",
+        "PillView.swift: glyph on the indigo fill",
         "PopoverView.swift: glyph on the indigo fill",
         "RecentSessionsCard.swift: AttributedString's attribute, set to the tested colour",
         "RecentSessionsCard.swift: dashed border, not text",
@@ -65,7 +67,7 @@ final class TextColorLintTests: XCTestCase {
     /// are rejected here. White passes only as one branch of a ternary whose
     /// other branch is a text colour (`selected ? Color.white : …`, text on
     /// the indigo selection).
-    static let textToken = #"VoxTheme\.(?:secondaryText|headerText|accentText|warningText|destructiveText)\b"#
+    static let textToken = #"VoxTheme\.(?:secondaryText|headerText|accentText|warningText|destructiveText|previewTailText)\b"#
         + #"|(?:Color)?\.primary\.opacity\(\s*(?:0?\.[7-9]\d*|1(?:\.0*)?|palette\.quietTextAlpha|VoxColorSpec\.quietTextAlpha(?:Dark|Light)|selected \? 1 : palette\.quietTextAlpha)\s*\)"#
         + #"|(?:Color)?\.primary\b"#
     private static let allowedText = regex(textToken)

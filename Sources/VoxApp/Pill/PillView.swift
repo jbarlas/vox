@@ -100,7 +100,7 @@ struct PillHover: View {
             Button(action: start) {
                 Image(systemName: "mic.fill")
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.white) // contrast-ok: glyph on the indigo fill
                     .frame(width: 22, height: 22)
                     .background(Circle().fill(VoxTheme.accent))
             }
@@ -111,7 +111,7 @@ struct PillHover: View {
             Button(action: hide) {
                 Image(systemName: "xmark")
                     .font(.system(size: 8, weight: .bold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(VoxTheme.secondaryText)
                     .frame(width: 16, height: 16)
                     .background(Circle().fill(Color.primary.opacity(0.08)))
             }
@@ -180,13 +180,13 @@ struct VerticalCapsule: View {
                     .frame(width: 24, height: 150)
                 ElapsedText(since: since, style: .clock)
                     .font(.system(size: 10, weight: .medium).monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(VoxTheme.secondaryText)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                 if locked {
                     Image(systemName: "lock.fill")
                         .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(.white) // contrast-ok: glyph on the indigo fill
                         .frame(width: 20, height: 20)
                         .background(Circle().fill(VoxTheme.accent))
                 }
@@ -204,7 +204,7 @@ struct VerticalCapsule: View {
         case .succeeded(let outcome):
             Group {
                 if outcome.style == .success {
-                    PhaseIcon(symbol: "checkmark.circle.fill", tint: .green)
+                    PhaseIcon(symbol: "checkmark.circle.fill", tint: VoxTheme.successTint)
                 } else {
                     PhaseIcon(symbol: "waveform", tint: .secondary, palette: false)
                 }
@@ -215,7 +215,7 @@ struct VerticalCapsule: View {
         case .failed(let failure):
             PhaseIcon(
                 symbol: failure.fallbackNote == nil ? "xmark.octagon.fill" : "exclamationmark.triangle.fill",
-                tint: failure.fallbackNote == nil ? .red : .orange
+                tint: failure.fallbackNote == nil ? VoxTheme.errorTint : VoxTheme.warningTint
             )
             .frame(height: 44)
             .help([failure.title, failure.fallbackNote ?? failure.detail].compactMap { $0 }.joined(separator: " — "))

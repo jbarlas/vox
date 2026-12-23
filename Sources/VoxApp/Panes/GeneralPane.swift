@@ -439,14 +439,14 @@ private struct FeedbackSettings: View {
                         : "A click-through strip under the menu bar showing the microphone input while recording."
                 )
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(VoxTheme.secondaryText)
 
                 Toggle("Show the Vox pill", isOn: pillBinding)
                 Text(
                     "A small pill that stays on screen in every app and Space. Hover it to start dictating; drag it anywhere, and on a side edge it turns vertical. After each dictation it shows what was pasted for a few seconds. Right-click it to hide it, or bring it back from the menu bar."
                 )
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(VoxTheme.secondaryText)
 
                 if state.config.feedback.showsPill || state.config.livePreviewSettings.isEnabled {
                     Toggle("Show dictated text in screen shares and recordings", isOn: captureBinding)
@@ -456,7 +456,7 @@ private struct FeedbackSettings: View {
                             : "Off: the text bubbles are left out of screen shares, screenshots and your own recordings; only you see them. The pill itself still shows. Some meeting apps may capture them anyway."
                     )
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(VoxTheme.secondaryText)
                 }
             }
 
@@ -544,7 +544,7 @@ private struct LivePreviewSettings: View {
                 "A bubble by the pill (or the waveform) shows a quick draft as you talk. When you stop, Vox's full transcription replaces it, then your mode's cleanup. The draft is never pasted or saved."
             )
             .font(.caption)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(VoxTheme.secondaryText)
             if settings.isEnabled {
                 status
             }
@@ -555,29 +555,29 @@ private struct LivePreviewSettings: View {
         if !hasAnchor {
             Text("Turn on the waveform or the Vox pill: the preview shows next to one of them.")
                 .font(.caption)
-                .foregroundStyle(.orange)
+                .foregroundStyle(VoxTheme.warningText)
         } else if let model {
             if downloading {
-                Text("Downloading \(model.id)…").font(.caption).foregroundStyle(.secondary)
+                Text("Downloading \(model.id)…").font(.caption).foregroundStyle(VoxTheme.secondaryText)
             } else if !installed {
                 HStack {
                     Text("The preview uses its own small model, \(model.id) (\(model.approximateSizeMB) MB).")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(VoxTheme.secondaryText)
                     Button("Download") { download(model) }
                 }
             } else {
-                Text("Uses \(model.id) alongside your main model, only while recording. Paused in Low Power Mode or when the Mac is hot.")
+                Text("Uses \(model.id) alongside your main model, loaded only while you dictate. Paused in Low Power Mode or when the Mac is hot.")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(VoxTheme.secondaryText)
             }
             if let downloadError {
-                Text(downloadError).font(.caption).foregroundStyle(.orange)
+                Text(downloadError).font(.caption).foregroundStyle(VoxTheme.warningText)
             }
         } else {
             Text("Live preview is English-only for now: set the language to English to use it.")
                 .font(.caption)
-                .foregroundStyle(.orange)
+                .foregroundStyle(VoxTheme.warningText)
         }
     }
 

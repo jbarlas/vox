@@ -224,6 +224,40 @@ final class LivePreviewSessionTests: XCTestCase {
         XCTAssertFalse(session.isRecording)
     }
 
+    /// The preview model is resident only during a dictation: the press
+    /// loads it and the stop that ends the dictation unloads it, once, even
+    /// if recording never started or stop() runs twice (the pipeline's
+    /// explicit stop and its `defer`).
+    func testThePreviewModelIsLoadedOnlyDuringADictation() {
+        final class Log: @unchecked Sendable {
+            let lock = NSLock()
+            var events: [String] = []
+            func add(_ e: String) { lock.lock(); events.append(e); lock.unlock() }
+            var all: [String] { lock.lock(); defer { lock.unlock() }; return events }
+        }
+        let log = Log()
+        let session = LivePreviewSession(
+            scheduler: LivePreviewScheduler(sampleRate: 16_000),
+            decode: { _, _ in "" },
+            loadModel: { log.add("load") },
+            unloadModel: { log.add("unload") },
+            onSnapshot: { _ in }
+        )
+        session.stop()
+        XCTAssertEqual(log.all, [], "no unload without a load")
+
+        session.prepare()
+        session.start()
+        session.stop()
+        session.stop()
+        XCTAssertEqual(log.all, ["load", "unload"])
+
+        // Pressed, but the microphone failed before recording started.
+        session.prepare()
+        session.stop()
+        XCTAssertEqual(log.all, ["load", "unload", "load", "unload"])
+    }
+
     func testDecodeErrorsAreSwallowedAndTheNextTickRetries() throws {
         final class Counter: @unchecked Sendable {
             let lock = NSLock()

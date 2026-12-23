@@ -60,17 +60,36 @@ public final class LivePreviewSession: @unchecked Sendable {
     private let decode: Decode
     private let now: @Sendable () -> Date
     private let onSnapshot: @Sendable (LivePreviewSnapshot) -> Void
+    private let loadModel: @Sendable () -> Void
+    private let unloadModel: @Sendable () -> Void
+    private var modelLoaded = false
 
+    /// `loadModel`/`unloadModel` bracket one dictation: `prepare()` loads
+    /// the preview model, and the `stop()` after it unloads it, so the
+    /// preview model is resident only while a dictation is recording (not
+    /// between dictations). Both must return at once (queue the work).
     public init(
         scheduler: LivePreviewScheduler,
         now: @escaping @Sendable () -> Date = { Date() },
         decode: @escaping Decode,
+        loadModel: @escaping @Sendable () -> Void = {},
+        unloadModel: @escaping @Sendable () -> Void = {},
         onSnapshot: @escaping @Sendable (LivePreviewSnapshot) -> Void
     ) {
         self.scheduler = scheduler
         self.now = now
         self.decode = decode
+        self.loadModel = loadModel
+        self.unloadModel = unloadModel
         self.onSnapshot = onSnapshot
+    }
+
+    /// At the hotkey press, while the microphone opens.
+    public func prepare() {
+        lock.lock()
+        modelLoaded = true
+        lock.unlock()
+        loadModel()
     }
 
     public var isRecording: Bool {
@@ -102,8 +121,13 @@ public final class LivePreviewSession: @unchecked Sendable {
         let cancel = current
         current = nil
         let frozen = scheduler.stop()
+        let unload = modelLoaded
+        modelLoaded = false
         lock.unlock()
         cancel?.cancel()
+        // Queued behind the cancelled decode, so it never frees the model
+        // under a running one. Also when recording never started.
+        if unload { unloadModel() }
         if wasRecording { onSnapshot(frozen) }
         return frozen
     }

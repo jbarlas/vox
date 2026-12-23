@@ -36,6 +36,14 @@ enum VoxTheme {
         light: VoxColorSpec.secondaryTextLight.color, lightAlpha: VoxColorSpec.secondaryTextLight.alpha
     )
 
+    /// The pill bubble's card, and its live preview's volatile tail.
+    static let bubbleFill = dynamic("VoxBubbleFill", dark: VoxColorSpec.bubbleFillDark, light: VoxColorSpec.bubbleFillLight)
+    static let previewTailText = dynamic(
+        "VoxPreviewTailText",
+        dark: VoxColorSpec.previewTailTextDark.color, darkAlpha: VoxColorSpec.previewTailTextDark.alpha,
+        light: VoxColorSpec.previewTailTextLight.color, lightAlpha: VoxColorSpec.previewTailTextLight.alpha
+    )
+
     /// Destructive button text.
     static let destructiveText = dynamic("VoxDestructiveText", dark: VoxColorSpec.destructiveTextDark, light: VoxColorSpec.destructiveTextLight)
 

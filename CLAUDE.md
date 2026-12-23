@@ -135,6 +135,12 @@ tiny/base/small.en into it).
   preview text reach `RecordResult`, modes, history or recordings. Its
   model is never auto-downloaded: a missing one is just no preview.
 
+- **A new `InsightsSource` case is data loss for older builds.** They
+  drop a row whose `source` they can't decode, and their next compaction
+  rewrites `insights.jsonl` without it. `InsightsRow.source` therefore
+  stores `.pill` as `popover` + `via: "pill"`, and keeps an unknown source
+  string verbatim. Give any new start origin the same treatment.
+
 - **Dictated text on screen is out of screen captures by default.** The
   pill's text bubbles use `sharingType = .none` unless
   `feedback.show_text_in_screen_capture` is on. AppKit won't take a window

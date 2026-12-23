@@ -66,14 +66,17 @@ public final class LivePreviewRunner: @unchecked Sendable {
                 )
                 return result.text
             },
+            loadModel: { engine.preload(modelAt: modelPath) },
+            unloadModel: { engine.unloadModelWhenIdle() },
             onSnapshot: onSnapshot
         )
     }
 
     /// Loads the preview model now, while the microphone opens. Never delays
     /// recording: ticks simply wait in whisper's queue until it has loaded.
+    /// Unloaded again by the `stop()` that ends the dictation.
     public func preload() {
-        engine.preload(modelAt: modelPath)
+        session.prepare()
     }
 
     public func start(reader: @escaping SampleReader) {

@@ -268,6 +268,47 @@ final class InsightsStoreTests: XCTestCase {
         XCTAssertTrue(text.contains("\"bundle_id\":\"com.example.app\""))
     }
 
+    /// A pill start must survive a build from before the pill: such a build
+    /// drops any row it can't decode, and its next compaction rewrites the
+    /// file without it. So `.pill` is written as `popover` + `via`.
+    func testPillRowsStayReadableByBuildsWithoutThePill() throws {
+        let row = InsightsRow(startedAt: Date(timeIntervalSince1970: 1_800_000_000), words: 4, source: .pill)
+        try store.append(row)
+        let line = try String(contentsOf: paths.insightsFile, encoding: .utf8)
+        XCTAssertTrue(line.contains(#""source":"popover""#), line)
+        XCTAssertTrue(line.contains(#""via":"pill""#), line)
+        XCTAssertFalse(line.contains(#""source":"pill""#), line)
+
+        // Decoded as a pre-pill build would: its source enum has no `pill`,
+        // and it has no `via` field.
+        enum OldSource: String, Codable { case hotkey, popover, cli, backfill }
+        struct OldRow: Codable { var id: UUID; var startedAt: Date; var source: OldSource? }
+        let old = try InsightsStore.makeDecoder().decode(OldRow.self, from: Data(line.utf8))
+        XCTAssertEqual(old.source, .popover)
+
+        // This build reads it back as the pill, through a compaction too.
+        XCTAssertEqual(store.rows().first?.source, .pill)
+        try store.compact(retentionDays: nil)
+        XCTAssertEqual(store.rows(), [row])
+
+        var other = row
+        other.source = .hotkey
+        XCTAssertNil(other.via, "changing the source clears via")
+    }
+
+    /// A source from a later build still decodes (as nil here) and is
+    /// written back unchanged, rather than dropping the row.
+    func testAnUnknownSourceKeepsItsRowAndItsValue() throws {
+        let line = #"{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","started_at":1800000000,"words":5,"source":"watch"}"# + "\n"
+        try paths.createSupportDirectories()
+        try Data(line.utf8).write(to: paths.insightsFile)
+        XCTAssertEqual(store.rows().count, 1)
+        XCTAssertNil(store.rows().first?.source)
+        try store.compact(retentionDays: nil)
+        let text = try String(contentsOf: paths.insightsFile, encoding: .utf8)
+        XCTAssertTrue(text.contains(#""source":"watch""#), text)
+    }
+
     func testNewRowsUseEpochDatesAndOldISORowsStillRead() throws {
         let old = #"{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","started_at":"2026-12-01T10:00:00Z","words":5,"app":{"bundle_id":"com.a","name":"A"}}"# + "\n"
         try paths.createSupportDirectories()

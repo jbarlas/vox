@@ -20,7 +20,10 @@ public struct AppRef: Codable, Sendable, Equatable, Hashable {
 public enum InsightsSource: String, Codable, Sendable {
     case hotkey
     case popover
-    /// The on-screen Vox pill's Start button.
+    /// The on-screen Vox pill's Start button. Never written as is: a row
+    /// stores it as `"source":"popover","via":"pill"` (`InsightsRow.source`),
+    /// because builds before the pill can't decode an unknown source, drop
+    /// the row, and the next compaction rewrites the file without it.
     case pill
     case cli
     /// Recreated from `sessions.json` on first launch with Insights.
@@ -52,11 +55,43 @@ public struct InsightsRow: Codable, Sendable, Equatable, Identifiable {
     /// Filler words found in the raw transcript.
     public var fillers: Int?
     public var app: AppRef?
-    public var source: InsightsSource?
+    /// Where the dictation was started. Stored as a string (`storedSource`)
+    /// plus `via`, so that:
+    /// - a pill start is written as `popover` + `via: "pill"`, which builds
+    ///   from before the pill still decode (and keep through a compaction);
+    /// - a source this build doesn't know (written by a later one) still
+    ///   decodes, reads as `nil`, and is written back unchanged.
+    public var source: InsightsSource? {
+        get {
+            guard let storedSource else { return nil }
+            if storedSource == InsightsSource.popover.rawValue, via == Self.viaPill { return .pill }
+            return InsightsSource(rawValue: storedSource)
+        }
+        set {
+            if newValue == .pill {
+                storedSource = InsightsSource.popover.rawValue
+                via = Self.viaPill
+            } else {
+                storedSource = newValue?.rawValue
+                via = nil
+            }
+        }
+    }
+    /// The raw `source` value, kept verbatim even when unknown.
+    public private(set) var storedSource: String?
+    /// What a `popover`-recorded start actually came from: `"pill"`.
+    public private(set) var via: String?
+    static let viaPill = "pill"
     public var mode: String?
     public var modeKind: ModeDefinition.Kind?
     /// False when the mode failed and the raw transcript was delivered.
     public var success: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case v, id, startedAt, audioMs, stopReason, silenceTimeoutMs, words, rawWords, fillers, app
+        case storedSource = "source"
+        case via, mode, modeKind, success
+    }
 
     public init(
         id: UUID = UUID(),
