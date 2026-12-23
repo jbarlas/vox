@@ -84,6 +84,12 @@ final class InsightsModel: ObservableObject {
     @Published private(set) var recordingUsage = RecordingStore.Usage()
     /// Sessions with a kept recording.
     @Published private(set) var recordedSessions: Set<UUID> = []
+    /// Flagged dictations by session id (FR-6.1), with G when given.
+    @Published private(set) var issues: [UUID: FlaggedIssue] = [:]
+    /// The flagged clips on disk (Privacy & data).
+    @Published private(set) var flaggedClipUsage = IssueStore.Usage()
+    /// The session whose flag sheet is open.
+    @Published var flagging: InsightsSessionItem?
     /// `sessions.corrupt-*.json`: history files that couldn't be read and
     /// were set aside when a new history was started. They still hold
     /// transcripts, so Privacy & data lists them with a Delete button.
@@ -352,7 +358,11 @@ final class InsightsModel: ObservableObject {
             let models = Retranscriber.installedModels(paths: paths)
             let backups = SessionHistory(paths: paths, limit: nil).corruptBackups()
             let eraseFailures = PrivateDataEraser(paths: paths).persistentFailures()
+            let issues = FlaggedIssue.load(paths: paths)
+            let clipUsage = IssueStore(paths: paths).audioUsage()
             await MainActor.run {
+                if self.previewIssues == nil { self.issues = issues }
+                self.flaggedClipUsage = clipUsage
                 self.historyBackups = backups
                 self.eraseFailures = eraseFailures
                 self.recordedSessions = Set(recordings.map(\.id))
@@ -820,6 +830,80 @@ final class InsightsModel: ObservableObject {
                 self.recordingsDidChange()
             }
         }
+    }
+
+    // MARK: Flags (FR-6.1, 6.2)
+
+    /// Renders only: issues to show instead of the store's.
+    var previewIssues: [UUID: FlaggedIssue]?
+
+    func setPreviewIssues(_ issues: [UUID: FlaggedIssue]) {
+        previewIssues = issues
+        self.issues = issues
+    }
+
+    /// Flags a History row; `said` is the optional "What did you say?".
+    func flag(_ item: InsightsSessionItem, said: String) {
+        let paths = paths
+        let id = item.id
+        let app = item.row.app?.bundleID
+        Task.detached(priority: .userInitiated) {
+            let message: String?
+            do {
+                if let result = try IssueStore(paths: paths).flag(id, said: said, app: app) {
+                    message = result.issue.instant?.smoothSuspect == true
+                        ? "Flagged. Smooth may have dropped words; the issue lists them."
+                        : "Flagged."
+                } else {
+                    message = "Session history was cleared while flagging; nothing was saved."
+                }
+            } catch {
+                message = "Couldn't flag it: \(error)"
+            }
+            await MainActor.run {
+                self.statusMessage = message
+                self.recordingsDidChange()
+            }
+        }
+    }
+
+    func unflag(_ id: UUID) {
+        let paths = paths
+        Task.detached(priority: .userInitiated) {
+            let message: String?
+            do {
+                try IssueStore(paths: paths).unflag(id)
+                message = "Unflagged. Its kept clip was deleted."
+            } catch {
+                message = "Couldn't unflag it: \(error)"
+            }
+            await MainActor.run {
+                self.statusMessage = message
+                self.recordingsDidChange()
+            }
+        }
+    }
+
+    func deleteFlaggedClips() {
+        let paths = paths
+        Task.detached(priority: .userInitiated) {
+            let message: String
+            do {
+                let deleted = try IssueStore(paths: paths).deleteFlaggedClips()
+                message = "Deleted \(deleted) flagged clip\(deleted == 1 ? "" : "s"). The flags were kept."
+            } catch {
+                message = "Couldn't delete flagged clips: \(error.localizedDescription)"
+            }
+            await MainActor.run {
+                self.statusMessage = message
+                self.recordingsDidChange()
+            }
+        }
+    }
+
+    func revealIssuesFolder() {
+        let folder = paths.privateData.issuesDirectory
+        NSWorkspace.shared.activateFileViewerSelecting([FileManager.default.fileExists(atPath: folder.path) ? folder : paths.supportDirectory])
     }
 
     func recordingURL(_ id: UUID) -> URL? {

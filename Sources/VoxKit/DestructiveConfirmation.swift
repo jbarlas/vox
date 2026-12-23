@@ -76,6 +76,17 @@ public struct DestructiveConfirmation: Equatable, Sendable {
         )
     }
 
+    /// Privacy & data's "Delete flagged clips" and `vox issues delete-clips`.
+    public static func deleteFlaggedClips(count n: Int, bytes: Int64) -> DestructiveConfirmation {
+        let size = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+        return DestructiveConfirmation(
+            title: "Delete flagged clips?",
+            message: "This deletes the audio of \(count(n, "flagged dictation")) (\(size)) from this Mac. "
+                + "The flags and their text are kept. This can't be undone.",
+            confirmTitle: "Delete Clips"
+        )
+    }
+
     /// Privacy & data's "Delete all Insights data" and `vox stats forget --all`.
     public static let deleteInsightsData = DestructiveConfirmation(
         title: "Delete all Insights data?",

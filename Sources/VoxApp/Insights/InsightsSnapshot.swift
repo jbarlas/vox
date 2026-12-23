@@ -130,6 +130,8 @@ enum InsightsSnapshot {
             // A kept recording: Play and Re-transcribe with…, then a run in
             // progress, a finished one beside the text, and a failed one.
             case recording, retranscribing, retranscribed, retranscribeFailed = "retranscribe-failed"
+            // Flagged as wrong: a collapsed row, expanded with its issue, and the sheet.
+            case flagged, flaggedExpanded = "flagged-expanded", flagSheet = "flag-sheet"
         }
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             for state in State.allCases {
@@ -140,7 +142,27 @@ enum InsightsSnapshot {
                     model.refresh()
                     waitUntil(timeout: 5) { model.recent.contains { $0.text != nil } && !model.recordedSessions.isEmpty }
                     let items = model.recent.prefix(RecentSessionsCard.shown)
+                    var flaggedID: UUID?
+                    defer { if let flaggedID { try? IssueStore(paths: paths).unflag(flaggedID) } }
                     switch state {
+                    case .flagged, .flaggedExpanded:
+                        // Flagged through the real store, in the scratch VOX_HOME.
+                        let item = items.dropFirst().first { model.recordedSessions.contains($0.id) && $0.text?.showsSwitch == true }
+                        if let item, (try? IssueStore(paths: paths).flag(item.id, said: DemoTopics.flagSaid(item.text?.original ?? ""), app: item.row.app?.bundleID)) != nil {
+                            flaggedID = item.id
+                            model.recordingsDidChange()
+                            waitUntil(timeout: 5) { model.issues[item.id] != nil }
+                            if state == .flaggedExpanded { model.expandedSession = item.id }
+                        }
+                    case .flagSheet:
+                        guard let item = items.first(where: { model.recordedSessions.contains($0.id) && $0.text != nil }) else { continue }
+                        let name = "recent-flag-sheet-\(appearance == .darkAqua ? "dark" : "light").png"
+                        let sheet = FlagSheet(model: model, item: item)
+                        let probe = NSHostingView(rootView: sheet)
+                        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+                        render(sheet, size: CGSize(width: 460, height: probe.fittingSize.height), appearance: appearance, to: output.appendingPathComponent(name))
+                        print(output.appendingPathComponent(name).path)
+                        continue
                     case .rest:
                         break
                     case .hoverExpanded:
@@ -216,6 +238,12 @@ enum InsightsSnapshot {
         let state = AppState(paths: paths, tracksApps: false)
         state.insights.refresh()
         waitUntil(timeout: 5) { state.insights.recordingUsage.count > 0 }
+        // One dictation flagged as wrong, so Flagged clips shows.
+        if let id = state.insights.recent.first(where: { state.insights.recordedSessions.contains($0.id) })?.id {
+            _ = try? IssueStore(paths: paths).flag(id)
+            state.insights.recordingsDidChange()
+            waitUntil(timeout: 5) { state.insights.flaggedClipUsage.count > 0 }
+        }
         VoxTheme.offscreenRender = true
         defer { VoxTheme.offscreenRender = false }
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
@@ -869,6 +897,14 @@ enum DemoTopics {
     /// A stand-in "other model" output for an original transcript: the same
     /// words with a few plausible differences (fillers dropped, one word
     /// misheard, a compound split).
+    /// A stand-in "What did you say?" for a flag render: the original
+    /// transcript, fillers dropped, first letter capitalised.
+    static func flagSaid(_ original: String) -> String {
+        let words = original.split(separator: " ").map(String.init).filter { !["um", "uh", "so", "like"].contains($0.lowercased()) }
+        let text = words.joined(separator: " ")
+        return text.prefix(1).uppercased() + text.dropFirst()
+    }
+
     static func retranscribed(_ original: String) -> String {
         var words = original.split(separator: " ").map(String.init)
         words.removeAll { ["um", "uh"].contains($0.lowercased()) }

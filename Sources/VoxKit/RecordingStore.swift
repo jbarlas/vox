@@ -437,6 +437,8 @@ public final class RecordingStore: @unchecked Sendable {
         if !PrivateDataEraser(paths: paths).pendingMarkers().isEmpty {
             lastEraseError = PrivateDataEraser.reporting { try PrivateDataEraser(paths: paths).resumePending(now: now) }
         }
+        // Flagged clips with no issue any more (FR-6.2).
+        IssueStore(paths: paths).sweepOrphanAudio(now: now)
         restrictExisting()
         var result = SweepResult()
         guard let retention, retention.isKnown else {

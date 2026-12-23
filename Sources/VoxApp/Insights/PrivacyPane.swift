@@ -206,10 +206,15 @@ struct PrivacyPane: View {
 
     private var eraseFailureSubject: String {
         let triggers = Set(model.eraseFailures.map(\.trigger))
-        switch (triggers.contains(.historyCleared), triggers.contains(.recordingsDeleted)) {
-        case (true, true): return "session history and recordings"
-        case (false, true): return "recordings"
-        default: return "session history"
+        let subjects = [
+            triggers.contains(.historyCleared) ? "session history" : nil,
+            triggers.contains(.recordingsDeleted) ? "recordings" : nil,
+            triggers.contains(.flaggedClipsDeleted) ? "flagged clips" : nil,
+        ].compactMap { $0 }
+        switch subjects.count {
+        case 0: return "session history"
+        case 1: return subjects[0]
+        default: return subjects.dropLast().joined(separator: ", ") + " and " + subjects.last!
         }
     }
 
@@ -511,6 +516,33 @@ struct PrivacyPane: View {
             } label: {
                 RowLabel(title: "Kept recordings", detail: "A recording never outlives its session history entry.")
             }
+            if model.flaggedClipUsage.count > 0 || !model.issues.isEmpty {
+                LabeledContent {
+                    VStack(alignment: .trailing, spacing: 6) {
+                        Text(flaggedClipsLine).foregroundStyle(VoxTheme.secondaryText).monospacedDigit()
+                            .lineLimit(1)
+                            .fixedSize()
+                        HStack {
+                            Button("Show in Finder") { model.revealIssuesFolder() }
+                                .voxButton(.secondary, size: .small)
+                                .fixedSize()
+                            Button("Delete flagged clips…", role: .destructive) {
+                                DestructiveAlert.confirm(.deleteFlaggedClips(count: model.flaggedClipUsage.count, bytes: model.flaggedClipUsage.bytes)) {
+                                    model.deleteFlaggedClips()
+                                }
+                            }
+                                .voxButton(.destructive, size: .small)
+                                .fixedSize()
+                                .disabled(model.flaggedClipUsage.count == 0)
+                        }
+                    }
+                } label: {
+                    RowLabel(
+                        title: "Flagged clips",
+                        detail: "When you flag a dictation as wrong in History, its recording is copied and kept until you unflag it, even after the period above. Deleting all recordings, turning recordings off, or clearing session history deletes them too."
+                    )
+                }
+            }
         } footer: {
             Text(recordingsFooter)
         }
@@ -525,6 +557,14 @@ struct PrivacyPane: View {
         let usage = model.recordingUsage
         guard usage.count > 0 else { return "None" }
         return "\(recordingCount) · \(ByteCountFormatter.string(fromByteCount: usage.bytes, countStyle: .file))"
+    }
+
+    private var flaggedClipsLine: String {
+        let usage = model.flaggedClipUsage
+        let flags = model.issues.count
+        let flagged = "\(flags) flagged"
+        guard usage.count > 0 else { return flagged + " · no clips" }
+        return "\(flagged) · \(usage.count) clip\(usage.count == 1 ? "" : "s") · \(ByteCountFormatter.string(fromByteCount: usage.bytes, countStyle: .file))"
     }
 
     private var recordingsFooter: String {
