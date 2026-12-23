@@ -75,10 +75,14 @@ enum InsightsSnapshot {
                 )]
             }
         }
-        // Every endpoint unreachable, warming and idle analysis off, saved
-        // before anything reads the scratch config (AppState does).
+        // Every endpoint unreachable and warming off, in memory and in the
+        // scratch file before anything reads it (AppState does). The file
+        // gets only that: the in-memory flags (analysis on for --analysis
+        // and --recent) stay out of it, so the window's panes render the
+        // file's state as before.
         config = OffscreenRender.sandbox(config)
-        try? ConfigStore(paths: paths).save(config)
+        let store = ConfigStore(paths: paths)
+        try? store.save(OffscreenRender.sandbox((try? store.load()) ?? VoxConfig()))
         if arguments.contains("--privacy") {
             config.output.keepRecordings = .thirtyDays
             renderPrivacy(paths: paths, config: config, to: output)
