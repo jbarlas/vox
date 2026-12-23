@@ -213,6 +213,19 @@ private struct MicrophoneSection: View {
 
     var body: some View {
         SettingsCard("Microphone") {
+            if state.microphoneDenied {
+                HStack {
+                    Text("Vox can't record: Microphone access is off.")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                    Button("Open Settings…") { state.requestMicrophone() }
+                }
+                if state.grantRequested.contains(.microphone) {
+                    Text(PermissionSettingsPane.microphone.alreadyListedHint)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
             LabeledContent("Input") {
                 Picker("Input", selection: inputBinding) {
                     Text("System default (\(devices.defaultInputName ?? "none"))")
@@ -247,7 +260,10 @@ private struct MicrophoneSection: View {
             }
             .help("Based on the devices connected now. Checked again when each recording starts.")
         }
-        .onAppear { devices.update(recording: state.config.recording) }
+        .onAppear {
+            devices.update(recording: state.config.recording)
+            state.refreshPermissions()
+        }
         .onChange(of: state.config.recording) { devices.update(recording: $0) }
     }
 

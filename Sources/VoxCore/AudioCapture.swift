@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import CoreAudio
 import Foundation
@@ -37,6 +38,21 @@ public final class AudioCapture: NSObject {
     /// Whether access is already granted, without prompting.
     public static var hasPermission: Bool {
         AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+    }
+
+    /// Whether the user (or a profile) has refused access. `requestAccess`
+    /// never prompts again after that, so the only way back is System
+    /// Settings — see `openMicrophoneSettings()`.
+    public static var isDenied: Bool {
+        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .denied, .restricted: return true
+        default: return false
+        }
+    }
+
+    /// Opens System Settings at the Microphone pane.
+    public static func openMicrophoneSettings() {
+        NSWorkspace.shared.open(PermissionSettingsPane.microphone.settingsURL)
     }
 
     /// Asks for microphone access, prompting on first run.

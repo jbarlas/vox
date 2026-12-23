@@ -42,6 +42,15 @@ final class AppState: ObservableObject {
     @Published private(set) var lastExternalApp: AppRef?
     private var activationObserver: NSObjectProtocol?
 
+    /// `AXIsProcessTrusted()`, kept here so the warnings clear by themselves:
+    /// a view that called it in `body` never redrew when the grant changed.
+    @Published private(set) var accessibilityGranted = OutputRouter.hasAccessibilityPermission
+    /// Microphone access was refused; only System Settings can undo that.
+    @Published private(set) var microphoneDenied = AudioCapture.isDenied
+    /// Panes the user was sent to, so the "already listed" hint shows.
+    @Published private(set) var grantRequested: Set<PermissionSettingsPane> = []
+    private var permissionPoll: Task<Void, Never>?
+
     /// Called after a config save so the hotkey registration can follow.
     var onConfigChange: ((VoxConfig) -> Void)?
 
@@ -113,6 +122,8 @@ final class AppState: ObservableObject {
         activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
         ) { [weak self] note in
+            // Coming back from System Settings activates some other app.
+            MainActor.assumeIsolated { self?.refreshPermissions() }
             guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
                 let ref = Self.externalApp(app)
             else { return }
@@ -139,6 +150,67 @@ final class AppState: ObservableObject {
             app.activationPolicy == .regular, app.bundleIdentifier != nil
         else { return nil }
         return AppRef(bundleID: app.bundleIdentifier, name: app.localizedName)
+    }
+
+    // MARK: - Permissions
+
+    /// Re-reads both grants. Cheap; called on app switches, when the
+    /// popover or a pane appears, and by the poll after Grant.
+    func refreshPermissions() {
+        guard !permissionsPinnedForRender else { return }
+        let ax = OutputRouter.hasAccessibilityPermission
+        if ax != accessibilityGranted { accessibilityGranted = ax }
+        let micDenied = AudioCapture.isDenied
+        if micDenied != microphoneDenied { microphoneDenied = micDenied }
+        if ax { grantRequested.remove(.accessibility) }
+        if !micDenied { grantRequested.remove(.microphone) }
+    }
+
+    /// Offscreen renders only: show both warnings, hints included, whatever
+    /// this Mac has granted the render process (it inherits the terminal's
+    /// Accessibility grant, so the warning would otherwise never draw).
+    private var permissionsPinnedForRender = false
+    func pinMissingPermissionsForRender() {
+        permissionsPinnedForRender = true
+        accessibilityGranted = false
+        microphoneDenied = true
+        grantRequested = Set(PermissionSettingsPane.allCases)
+    }
+
+    /// Grant… for Accessibility: the system prompt (only shown when Vox has
+    /// no entry yet) plus the Settings pane, then a poll until it takes.
+    func requestAccessibility() {
+        OutputRouter.promptForAccessibilityPermission()
+        refreshPermissions()
+        guard !accessibilityGranted else { return }
+        grantRequested.insert(.accessibility)
+        pollPermissions()
+    }
+
+    /// Open Settings… for a refused microphone.
+    func requestMicrophone() {
+        AudioCapture.openMicrophoneSettings()
+        grantRequested.insert(.microphone)
+        pollPermissions()
+    }
+
+    /// Neither grant posts a change notification, so check every second
+    /// for up to two minutes (`PermissionPollPolicy`) while one is pending.
+    private func pollPermissions(policy: PermissionPollPolicy = PermissionPollPolicy()) {
+        permissionPoll?.cancel()
+        permissionPoll = Task { [weak self] in
+            let start = Date()
+            while !Task.isCancelled {
+                guard let self else { return }
+                self.refreshPermissions()
+                let pending =
+                    (self.grantRequested.contains(.accessibility) && !self.accessibilityGranted)
+                    || (self.grantRequested.contains(.microphone) && self.microphoneDenied)
+                guard policy.shouldPollAgain(elapsed: Date().timeIntervalSince(start), granted: !pending)
+                else { return }
+                try? await Task.sleep(nanoseconds: UInt64(policy.interval * 1_000_000_000))
+            }
+        }
     }
 
     // MARK: - App modes

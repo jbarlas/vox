@@ -23,14 +23,18 @@ struct OutputPane: View {
                 if state.config.output.destination == .autoPaste {
                     Toggle("Restore my previous clipboard after pasting", isOn: restoreClipboardBinding)
                 }
-                if state.config.output.destination == .autoPaste,
-                    !OutputRouter.hasAccessibilityPermission
-                {
+                if state.config.output.destination == .autoPaste, !state.accessibilityGranted {
                     HStack {
                         Text("Auto-paste needs Accessibility permission.")
                             .font(.caption)
                             .foregroundStyle(.orange)
-                        Button("Grant…") { OutputRouter.promptForAccessibilityPermission() }
+                        Button("Grant…") { state.requestAccessibility() }
+                    }
+                    if state.grantRequested.contains(.accessibility) {
+                        Text(PermissionSettingsPane.accessibility.alreadyListedHint)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
@@ -41,6 +45,7 @@ struct OutputPane: View {
                     .foregroundStyle(.secondary)
             }
         }
+        .onAppear { state.refreshPermissions() }
     }
 
     private var destinationBinding: Binding<OutputConfig.Destination> {
