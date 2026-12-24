@@ -39,7 +39,13 @@ final class MeetingsModel: ObservableObject {
 
     @Published private(set) var playingID: UUID?
     /// Where playback is, in ms, while a meeting plays (or was last left).
-    @Published private(set) var playheadMs: Int = 0
+    /// Not published: the ticker moves it five times a second, and a long
+    /// transcript re-rendered on every tick made playback (and scrolling
+    /// while playing) stutter. Views follow `playingSegmentIndex`, which
+    /// changes only when the highlighted line does.
+    private(set) var playheadMs: Int = 0
+    /// The highlighted line, observed by the transcript's rows alone.
+    let playhead = MeetingPlayhead()
 
     let paths: VoxPaths
     let store: MeetingStore
@@ -129,7 +135,7 @@ final class MeetingsModel: ObservableObject {
 
     func importFile(_ url: URL) {
         guard job == nil else {
-            errorMessage = "Vox is already transcribing a meeting. Wait for it to finish, or stop it."
+            errorMessage = Self.busyMessage
             return
         }
         guard !isDictating() else {
@@ -198,7 +204,13 @@ final class MeetingsModel: ObservableObject {
         task?.cancel()
     }
 
+    /// Said when a second recording arrives mid-import. It's about that
+    /// import, so it goes when the import ends; it stayed up before, and
+    /// read as if a finished meeting were still transcribing.
+    static let busyMessage = "Vox is already transcribing a meeting. Wait for it to finish, or stop it."
+
     private func finishJob() {
+        if errorMessage == Self.busyMessage { errorMessage = nil }
         job = nil
         task = nil
         cancelToken = nil
@@ -390,7 +402,7 @@ final class MeetingsModel: ObservableObject {
         }
         guard let player else { return }
         player.currentTime = TimeInterval(max(0, ms)) / 1000
-        playheadMs = ms
+        movePlayhead(to: ms)
         player.play()
         startTicker()
         objectWillChange.send()
@@ -410,7 +422,7 @@ final class MeetingsModel: ObservableObject {
         player = nil
         playerDelegate = nil
         playingID = nil
-        playheadMs = 0
+        movePlayhead(to: 0)
         ticker?.invalidate()
         ticker = nil
     }
@@ -420,15 +432,17 @@ final class MeetingsModel: ObservableObject {
         ticker = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self, let player = self.player else { return }
-                self.playheadMs = Int(player.currentTime * 1000)
+                self.movePlayhead(to: Int(player.currentTime * 1000))
             }
         }
     }
 
-    /// The segment being played in `record`, for the highlight.
-    func playingSegment(in record: MeetingRecord) -> Int? {
-        guard playingID == record.id else { return nil }
-        return record.transcript.segmentIndex(at: playheadMs)
+    /// Moves the playhead; publishes (to the rows) only when that changes
+    /// the line.
+    private func movePlayhead(to ms: Int) {
+        playheadMs = ms
+        let index = playingID.flatMap { id in meetings.first { $0.id == id } }?.transcript.segmentIndex(at: ms)
+        playhead.set(meeting: index == nil ? nil : playingID, segment: index)
     }
 
     // MARK: Speaker detection models
@@ -479,9 +493,39 @@ extension MeetingsModel {
         job = title.flatMap { title in progress.map { Job(id: UUID(), title: title, progress: $0) } }
     }
 
+    /// `--check-meetings-scroll`: one playback tick at `ms`, as the ticker
+    /// does it while `meeting` plays.
+    func advancePlayheadForCheck(meeting: UUID, ms: Int) {
+        if playingID != meeting { playingID = meeting }
+        movePlayhead(to: ms)
+    }
+
+    func highlightedSegmentForCheck(meeting: UUID) -> Int? {
+        playhead.meeting == meeting ? playhead.segment : -1
+    }
+
     func setPlayheadForRender(meeting: UUID, ms: Int) {
         playingID = meeting
-        playheadMs = ms
+        movePlayhead(to: ms)
+    }
+}
+
+/// Which meeting's line is playing, apart from `MeetingsModel`'s other
+/// state: only the transcript's rows observe it, so a new line redraws the
+/// rows on screen and nothing else (not the detail, and not the transcript
+/// card's hundreds of rows).
+@MainActor
+final class MeetingPlayhead: ObservableObject {
+    @Published private(set) var meeting: UUID?
+    @Published private(set) var segment: Int?
+
+    func set(meeting: UUID?, segment: Int?) {
+        if meeting != self.meeting { self.meeting = meeting }
+        if segment != self.segment { self.segment = segment }
+    }
+
+    func isPlaying(_ segment: Int, of meeting: UUID) -> Bool {
+        self.meeting == meeting && self.segment == segment
     }
 }
 

@@ -81,6 +81,9 @@ enum InsightsSnapshot {
         if let at = arguments.firstIndex(of: "--check-meetings-import"), arguments.count > at + 1 {
             exit(MeetingsSnapshot.checkImport(paths: paths, file: URL(fileURLWithPath: arguments[at + 1])) ? 0 : 1)
         }
+        if arguments.contains("--check-meetings-scroll") {
+            exit(MeetingsScrollCheck.run(paths: paths, to: output) ? 0 : 1)
+        }
         if arguments.contains("--meetings") {
             MeetingsSnapshot.render(paths: paths, to: output)
             exit(0)
@@ -783,7 +786,8 @@ enum InsightsSnapshot {
     }
 
     static func render<V: View>(
-        _ view: V, size: CGSize, appearance: NSAppearance.Name, to url: URL, hiddenTitleBar: Bool = false, desktop: Bool = false
+        _ view: V, size: CGSize, appearance: NSAppearance.Name, to url: URL, hiddenTitleBar: Bool = false, desktop: Bool = false,
+        prepare: ((NSView) -> Void)? = nil
     ) {
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
@@ -799,6 +803,11 @@ enum InsightsSnapshot {
         host.layoutSubtreeIfNeeded()
         RunLoop.main.run(until: Date().addingTimeInterval(0.5))
         host.layoutSubtreeIfNeeded()
+        if let prepare {
+            prepare(host)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+            host.layoutSubtreeIfNeeded()
+        }
         guard let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
         host.cacheDisplay(in: host.bounds, to: bitmap)
         // An opaque window background under the (partly translucent) views.

@@ -54,6 +54,10 @@ VOX_HOME="$SCRATCH/demo" "$BIN" --render-insights-snapshots "$OUT" --check-hover
 # Meetings: synthetic meetings (a sine tone as the recording), light and dark,
 # plus the speaker-detection download sheet (Details collapsed and open).
 VOX_HOME="$SCRATCH/meetings" "$BIN" --render-insights-snapshots "$OUT/meetings" --meetings
+# A synthetic 46-minute, five-speaker meeting (600 lines): times scrolling
+# and playback, checks the highlight follows playback, and renders the pane
+# scrolled partway (the top edge). Prints the timings; fails on a FAIL line.
+VOX_HOME="$SCRATCH/meetings" "$BIN" --render-insights-snapshots "$OUT/meetings" --check-meetings-scroll
 VOX_HOME="$SCRATCH/demo" "$BIN" --render-insights-snapshots "$OUT/window" --window
 # The confirmations before a permanent delete (Clear history, Delete all
 # recordings): Cancel is the default button.
