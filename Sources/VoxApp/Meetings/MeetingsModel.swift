@@ -41,8 +41,8 @@ final class MeetingsModel: ObservableObject {
     /// Where playback is, in ms, while a meeting plays (or was last left).
     /// Not published: the ticker moves it five times a second, and a long
     /// transcript re-rendered on every tick made playback (and scrolling
-    /// while playing) stutter. Views follow `playingSegmentIndex`, which
-    /// changes only when the highlighted line does.
+    /// while playing) stutter. The rows follow `playhead`, which changes
+    /// only when the highlighted line does.
     private(set) var playheadMs: Int = 0
     /// The highlighted line, observed by the transcript's rows alone.
     let playhead = MeetingPlayhead()
@@ -135,11 +135,14 @@ final class MeetingsModel: ObservableObject {
 
     func importFile(_ url: URL) {
         guard job == nil else {
-            errorMessage = Self.busyMessage
+            // A past fact about this file, so it stays true (and is never
+            // read as the finished meeting still transcribing) after the
+            // other import ends.
+            errorMessage = "\(url.lastPathComponent) wasn't imported: Vox was transcribing another meeting. Import it again."
             return
         }
         guard !isDictating() else {
-            errorMessage = "Finish dictating first."
+            errorMessage = "\(url.lastPathComponent) wasn't imported: you were dictating. Import it again."
             return
         }
         errorMessage = nil
@@ -204,13 +207,7 @@ final class MeetingsModel: ObservableObject {
         task?.cancel()
     }
 
-    /// Said when a second recording arrives mid-import. It's about that
-    /// import, so it goes when the import ends; it stayed up before, and
-    /// read as if a finished meeting were still transcribing.
-    static let busyMessage = "Vox is already transcribing a meeting. Wait for it to finish, or stop it."
-
     private func finishJob() {
-        if errorMessage == Self.busyMessage { errorMessage = nil }
         job = nil
         task = nil
         cancelToken = nil
@@ -379,6 +376,12 @@ final class MeetingsModel: ObservableObject {
     }
 
     /// Click-to-seek: plays `record` from `ms`.
+    /// Click-to-seek from the transcript: the meeting as it is now, by id.
+    func play(meeting id: UUID, fromMs ms: Int) {
+        guard let record = meetings.first(where: { $0.id == id }) else { return }
+        play(record, fromMs: ms)
+    }
+
     func play(_ record: MeetingRecord, fromMs ms: Int) {
         if playingID != record.id || player == nil {
             stopPlayback()
@@ -429,12 +432,16 @@ final class MeetingsModel: ObservableObject {
 
     private func startTicker() {
         ticker?.invalidate()
-        ticker = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self, let player = self.player else { return }
                 self.movePlayhead(to: Int(player.currentTime * 1000))
             }
         }
+        // Common modes: the highlight keeps moving while the user scrolls
+        // (a default-mode timer waits for the scroll to end).
+        RunLoop.main.add(timer, forMode: .common)
+        ticker = timer
     }
 
     /// Moves the playhead; publishes (to the rows) only when that changes
@@ -500,10 +507,6 @@ extension MeetingsModel {
         movePlayhead(to: ms)
     }
 
-    func highlightedSegmentForCheck(meeting: UUID) -> Int? {
-        playhead.meeting == meeting ? playhead.segment : -1
-    }
-
     func setPlayheadForRender(meeting: UUID, ms: Int) {
         playingID = meeting
         movePlayhead(to: ms)
@@ -511,21 +514,48 @@ extension MeetingsModel {
 }
 
 /// Which meeting's line is playing, apart from `MeetingsModel`'s other
-/// state: only the transcript's rows observe it, so a new line redraws the
-/// rows on screen and nothing else (not the detail, and not the transcript
-/// card's hundreds of rows).
+/// state, as one small flag per transcript row: each row observes only its
+/// own, so a new line redraws exactly two rows (the old line and the new)
+/// and nothing else: not the detail, not the transcript card, and not the
+/// other rows the list keeps built.
 @MainActor
-final class MeetingPlayhead: ObservableObject {
-    @Published private(set) var meeting: UUID?
-    @Published private(set) var segment: Int?
-
-    func set(meeting: UUID?, segment: Int?) {
-        if meeting != self.meeting { self.meeting = meeting }
-        if segment != self.segment { self.segment = segment }
+final class MeetingPlayhead {
+    @MainActor
+    final class Flag: ObservableObject {
+        @Published fileprivate(set) var isPlaying = false
     }
 
-    func isPlaying(_ segment: Int, of meeting: UUID) -> Bool {
-        self.meeting == meeting && self.segment == segment
+    private(set) var meeting: UUID?
+    private(set) var segment: Int?
+    private var flags: [Key: Flag] = [:]
+
+    private struct Key: Hashable {
+        var meeting: UUID
+        var segment: Int
+    }
+
+    func set(meeting: UUID?, segment: Int?) {
+        guard meeting != self.meeting || segment != self.segment else { return }
+        if let old = key(self.meeting, self.segment) { flags[old]?.isPlaying = false }
+        self.meeting = meeting
+        self.segment = segment
+        if let new = key(meeting, segment) { flags[new]?.isPlaying = true }
+    }
+
+    /// Row `segment` of `meeting`'s flag (made the first time it's asked
+    /// for, already set when that's the playing line).
+    func flag(meeting: UUID, segment: Int) -> Flag {
+        let key = Key(meeting: meeting, segment: segment)
+        if let flag = flags[key] { return flag }
+        let flag = Flag()
+        flag.isPlaying = self.meeting == meeting && self.segment == segment
+        flags[key] = flag
+        return flag
+    }
+
+    private func key(_ meeting: UUID?, _ segment: Int?) -> Key? {
+        guard let meeting, let segment else { return nil }
+        return Key(meeting: meeting, segment: segment)
     }
 }
 

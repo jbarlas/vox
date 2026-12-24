@@ -269,22 +269,6 @@ private struct MeetingsEmptyState: View {
 
 // MARK: - Detail
 
-/// Content scrolled up stops at the top of the pane, fading out over a few
-/// points, instead of running on under the window's transparent title bar
-/// to its very edge (the window hides the system scroll edge effect).
-private struct TopScrollFade: ViewModifier {
-    static let height: CGFloat = 14
-
-    func body(content: Content) -> some View {
-        content.mask {
-            VStack(spacing: 0) {
-                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
-                    .frame(height: Self.height)
-                Rectangle()
-            }
-        }
-    }
-}
 
 private struct MeetingDetail: View {
     @ObservedObject var model: MeetingsModel
@@ -310,7 +294,7 @@ private struct MeetingDetail: View {
                     transcript: record.transcript,
                     playhead: model.playhead,
                     canSeek: model.hasAudio(record),
-                    seek: { [model, record] ms in model.play(record, fromMs: ms) }
+                    seek: { [model, id = record.id] ms in model.play(meeting: id, fromMs: ms) }
                 )
                 .equatable()
             }
@@ -318,7 +302,14 @@ private struct MeetingDetail: View {
             .padding(.top, 14)
             .padding(.bottom, 24)
         }
-        .modifier(TopScrollFade())
+        // Content scrolled up stops at the top of the pane instead of running
+        // on under the window's transparent title bar to its very edge (the
+        // window hides the system scroll edge effect). A clip, not a mask:
+        // a mask would composite the whole pane offscreen every frame (and
+        // its glass with it), and leave rows hidden under the title bar
+        // still taking clicks; `contentShape` limits clicks to what shows.
+        .clipped()
+        .contentShape(Rectangle())
     }
 
     private var header: some View {
@@ -433,9 +424,9 @@ private struct SpeakersCard: View {
 }
 
 /// Plain values, not the model, and `Equatable`: anything the model
-/// publishes (an import's progress, a notes run, a rename's debounce)
+/// publishes (an import's progress, a notes run, playback starting)
 /// redraws the rest of the detail without laying out hundreds of rows
-/// again. The playing line isn't an input either: the rows on screen
+/// again; a rename changes `transcript`, so it does redraw them. The playing line isn't an input either: the rows on screen
 /// observe `MeetingPlayhead` themselves.
 private struct TranscriptCard: View, Equatable {
     let meetingID: UUID
@@ -472,8 +463,7 @@ private struct TranscriptCard: View, Equatable {
                         time: SpeakerTranscriptText.timestamp(segment.startMs),
                         text: segment.text,
                         index: index,
-                        meetingID: meetingID,
-                        playhead: playhead,
+                        playing: playhead.flag(meeting: meetingID, segment: index),
                         showsDivider: index > 0,
                         seek: canSeek ? { seek(segment.startMs) } : nil
                     )
@@ -483,9 +473,10 @@ private struct TranscriptCard: View, Equatable {
             .padding(.horizontal, 14)
             .padding(.vertical, 6)
             // An hour's transcript is tens of thousands of points tall:
-            // drawn, never glass, and no shadow (`voxCard(large:)`), so
-            // scrolling doesn't re-sample or re-shadow the whole card.
-            .voxCard(large: true)
+            // drawn, never glass, no shadow and no gradients (`large`,
+            // `solid`), so scrolling never re-samples, re-shadows or redraws
+            // one huge image of the whole card.
+            .voxCard(large: true, solid: true)
         }
     }
 }
@@ -496,23 +487,26 @@ private struct TranscriptRow: View, Equatable {
     let time: String
     let text: String
     let index: Int
-    let meetingID: UUID
-    @ObservedObject var playhead: MeetingPlayhead
+    /// This row's own "is the playing line" flag (`MeetingPlayhead`).
+    @ObservedObject var playing: MeetingPlayhead.Flag
     let showsDivider: Bool
     let seek: (() -> Void)?
 
-    private var current: Bool { playhead.isPlaying(index, of: meetingID) }
+    private var current: Bool { playing.isPlaying }
 
-    /// Everything drawn (the highlight comes from `playhead`); `seek` only
-    /// plays from this row's own start.
+    /// Everything drawn (the highlight comes from `playing`). `seek` is
+    /// left out: it plays this meeting (looked up by id when clicked) from
+    /// this row's start, so a kept older closure does the same thing.
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.index == rhs.index && lhs.meetingID == rhs.meetingID && lhs.playhead === rhs.playhead
+        lhs.index == rhs.index && lhs.playing === rhs.playing
             && lhs.text == rhs.text && lhs.label == rhs.label && lhs.time == rhs.time
             && lhs.color == rhs.color && lhs.showsDivider == rhs.showsDivider && (lhs.seek == nil) == (rhs.seek == nil)
     }
     @State private var hovering = false
 
     var body: some View {
+        // `--check-meetings-scroll` counts row redraws and sees the highlight.
+        let _ = VoxTheme.offscreenRender ? MeetingsScrollCheck.rowDrawn(index, current: current) : ()
         VStack(spacing: 0) {
             if showsDivider { Divider() }
             HStack(alignment: .firstTextBaseline, spacing: 12) {
