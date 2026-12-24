@@ -39,7 +39,13 @@ final class MeetingsModel: ObservableObject {
 
     @Published private(set) var playingID: UUID?
     /// Where playback is, in ms, while a meeting plays (or was last left).
-    @Published private(set) var playheadMs: Int = 0
+    /// Not published: the ticker moves it five times a second, and a long
+    /// transcript re-rendered on every tick made playback (and scrolling
+    /// while playing) stutter. The rows follow `playhead`, which changes
+    /// only when the highlighted line does.
+    private(set) var playheadMs: Int = 0
+    /// The highlighted line, observed by the transcript's rows alone.
+    let playhead = MeetingPlayhead()
 
     let paths: VoxPaths
     let store: MeetingStore
@@ -129,11 +135,14 @@ final class MeetingsModel: ObservableObject {
 
     func importFile(_ url: URL) {
         guard job == nil else {
-            errorMessage = "Vox is already transcribing a meeting. Wait for it to finish, or stop it."
+            // A past fact about this file, so it stays true (and is never
+            // read as the finished meeting still transcribing) after the
+            // other import ends.
+            errorMessage = "\(url.lastPathComponent) wasn't imported: Vox was transcribing another meeting. Import it again."
             return
         }
         guard !isDictating() else {
-            errorMessage = "Finish dictating first."
+            errorMessage = "\(url.lastPathComponent) wasn't imported: you were dictating. Import it again."
             return
         }
         errorMessage = nil
@@ -367,6 +376,12 @@ final class MeetingsModel: ObservableObject {
     }
 
     /// Click-to-seek: plays `record` from `ms`.
+    /// Click-to-seek from the transcript: the meeting as it is now, by id.
+    func play(meeting id: UUID, fromMs ms: Int) {
+        guard let record = meetings.first(where: { $0.id == id }) else { return }
+        play(record, fromMs: ms)
+    }
+
     func play(_ record: MeetingRecord, fromMs ms: Int) {
         if playingID != record.id || player == nil {
             stopPlayback()
@@ -390,7 +405,7 @@ final class MeetingsModel: ObservableObject {
         }
         guard let player else { return }
         player.currentTime = TimeInterval(max(0, ms)) / 1000
-        playheadMs = ms
+        movePlayhead(to: ms)
         player.play()
         startTicker()
         objectWillChange.send()
@@ -410,25 +425,31 @@ final class MeetingsModel: ObservableObject {
         player = nil
         playerDelegate = nil
         playingID = nil
-        playheadMs = 0
+        movePlayhead(to: 0)
         ticker?.invalidate()
         ticker = nil
     }
 
     private func startTicker() {
         ticker?.invalidate()
-        ticker = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self, let player = self.player else { return }
-                self.playheadMs = Int(player.currentTime * 1000)
+                self.movePlayhead(to: Int(player.currentTime * 1000))
             }
         }
+        // Common modes: the highlight keeps moving while the user scrolls
+        // (a default-mode timer waits for the scroll to end).
+        RunLoop.main.add(timer, forMode: .common)
+        ticker = timer
     }
 
-    /// The segment being played in `record`, for the highlight.
-    func playingSegment(in record: MeetingRecord) -> Int? {
-        guard playingID == record.id else { return nil }
-        return record.transcript.segmentIndex(at: playheadMs)
+    /// Moves the playhead; publishes (to the rows) only when that changes
+    /// the line.
+    private func movePlayhead(to ms: Int) {
+        playheadMs = ms
+        let index = playingID.flatMap { id in meetings.first { $0.id == id } }?.transcript.segmentIndex(at: ms)
+        playhead.set(meeting: index == nil ? nil : playingID, segment: index)
     }
 
     // MARK: Speaker detection models
@@ -479,9 +500,62 @@ extension MeetingsModel {
         job = title.flatMap { title in progress.map { Job(id: UUID(), title: title, progress: $0) } }
     }
 
+    /// `--check-meetings-scroll`: one playback tick at `ms`, as the ticker
+    /// does it while `meeting` plays.
+    func advancePlayheadForCheck(meeting: UUID, ms: Int) {
+        if playingID != meeting { playingID = meeting }
+        movePlayhead(to: ms)
+    }
+
     func setPlayheadForRender(meeting: UUID, ms: Int) {
         playingID = meeting
-        playheadMs = ms
+        movePlayhead(to: ms)
+    }
+}
+
+/// Which meeting's line is playing, apart from `MeetingsModel`'s other
+/// state, as one small flag per transcript row: each row observes only its
+/// own, so a new line redraws exactly two rows (the old line and the new)
+/// and nothing else: not the detail, not the transcript card, and not the
+/// other rows the list keeps built.
+@MainActor
+final class MeetingPlayhead {
+    @MainActor
+    final class Flag: ObservableObject {
+        @Published fileprivate(set) var isPlaying = false
+    }
+
+    private(set) var meeting: UUID?
+    private(set) var segment: Int?
+    private var flags: [Key: Flag] = [:]
+
+    private struct Key: Hashable {
+        var meeting: UUID
+        var segment: Int
+    }
+
+    func set(meeting: UUID?, segment: Int?) {
+        guard meeting != self.meeting || segment != self.segment else { return }
+        if let old = key(self.meeting, self.segment) { flags[old]?.isPlaying = false }
+        self.meeting = meeting
+        self.segment = segment
+        if let new = key(meeting, segment) { flags[new]?.isPlaying = true }
+    }
+
+    /// Row `segment` of `meeting`'s flag (made the first time it's asked
+    /// for, already set when that's the playing line).
+    func flag(meeting: UUID, segment: Int) -> Flag {
+        let key = Key(meeting: meeting, segment: segment)
+        if let flag = flags[key] { return flag }
+        let flag = Flag()
+        flag.isPlaying = self.meeting == meeting && self.segment == segment
+        flags[key] = flag
+        return flag
+    }
+
+    private func key(_ meeting: UUID?, _ segment: Int?) -> Key? {
+        guard let meeting, let segment else { return nil }
+        return Key(meeting: meeting, segment: segment)
     }
 }
 

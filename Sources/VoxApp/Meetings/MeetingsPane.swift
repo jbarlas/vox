@@ -269,6 +269,7 @@ private struct MeetingsEmptyState: View {
 
 // MARK: - Detail
 
+
 private struct MeetingDetail: View {
     @ObservedObject var model: MeetingsModel
     let record: MeetingRecord
@@ -288,12 +289,27 @@ private struct MeetingDetail: View {
                 }
                 SpeakersCard(model: model, record: record)
                 MeetingExtras.notes(model: model, record: record)
-                TranscriptCard(model: model, record: record)
+                TranscriptCard(
+                    meetingID: record.id,
+                    transcript: record.transcript,
+                    playhead: model.playhead,
+                    canSeek: model.hasAudio(record),
+                    seek: { [model, id = record.id] ms in model.play(meeting: id, fromMs: ms) }
+                )
+                .equatable()
             }
             .padding(.horizontal, 20)
             .padding(.top, 14)
             .padding(.bottom, 24)
         }
+        // Content scrolled up stops at the top of the pane instead of running
+        // on under the window's transparent title bar to its very edge (the
+        // window hides the system scroll edge effect). A clip, not a mask:
+        // a mask would composite the whole pane offscreen every frame (and
+        // its glass with it), and leave rows hidden under the title bar
+        // still taking clicks; `contentShape` limits clicks to what shows.
+        .clipped()
+        .contentShape(Rectangle())
     }
 
     private var header: some View {
@@ -407,14 +423,26 @@ private struct SpeakersCard: View {
     }
 }
 
-private struct TranscriptCard: View {
-    @ObservedObject var model: MeetingsModel
-    let record: MeetingRecord
+/// Plain values, not the model, and `Equatable`: anything the model
+/// publishes (an import's progress, a notes run, playback starting)
+/// redraws the rest of the detail without laying out hundreds of rows
+/// again; a rename changes `transcript`, so it does redraw them. The playing line isn't an input either: the rows on screen
+/// observe `MeetingPlayhead` themselves.
+private struct TranscriptCard: View, Equatable {
+    let meetingID: UUID
+    let transcript: SpeakerTranscript
+    let playhead: MeetingPlayhead
+    let canSeek: Bool
+    /// Plays the meeting from a time, in ms.
+    let seek: (Int) -> Void
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.meetingID == rhs.meetingID && lhs.playhead === rhs.playhead && lhs.canSeek == rhs.canSeek
+            && lhs.transcript == rhs.transcript
+    }
 
     var body: some View {
-        let playing = model.playingSegment(in: record)
-        let canSeek = model.hasAudio(record)
-        let speakerIndex = Dictionary(uniqueKeysWithValues: record.transcript.speakers.enumerated().map { ($1.id, $0) })
+        let speakerIndex = Dictionary(uniqueKeysWithValues: transcript.speakers.enumerated().map { ($1.id, $0) })
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("Transcript").font(VoxTheme.sectionFont).foregroundStyle(VoxTheme.headerText)
@@ -427,36 +455,58 @@ private struct TranscriptCard: View {
             }
             .padding(.horizontal, 4)
             LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(record.transcript.segments.enumerated()), id: \.offset) { index, segment in
+                ForEach(transcript.segments.indices, id: \.self) { index in
+                    let segment = transcript.segments[index]
                     TranscriptRow(
-                        label: record.transcript.label(for: segment),
+                        label: transcript.label(for: segment),
                         color: MeetingFormat.color(speakerIndex[segment.speaker] ?? 0),
                         time: SpeakerTranscriptText.timestamp(segment.startMs),
                         text: segment.text,
-                        current: index == playing,
+                        index: index,
+                        playing: playhead.flag(meeting: meetingID, segment: index),
                         showsDivider: index > 0,
-                        seek: canSeek ? { model.play(record, fromMs: segment.startMs) } : nil
+                        seek: canSeek ? { seek(segment.startMs) } : nil
                     )
+                    .equatable()
                 }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 6)
-            .voxCard()
+            // An hour's transcript is tens of thousands of points tall:
+            // drawn, never glass, no shadow and no gradients (`large`,
+            // `solid`), so scrolling never re-samples, re-shadows or redraws
+            // one huge image of the whole card.
+            .voxCard(large: true, solid: true)
         }
     }
 }
 
-private struct TranscriptRow: View {
+private struct TranscriptRow: View, Equatable {
     let label: String
     let color: Color
     let time: String
     let text: String
-    let current: Bool
+    let index: Int
+    /// This row's own "is the playing line" flag (`MeetingPlayhead`).
+    @ObservedObject var playing: MeetingPlayhead.Flag
     let showsDivider: Bool
     let seek: (() -> Void)?
+
+    private var current: Bool { playing.isPlaying }
+
+    /// Everything drawn (the highlight comes from `playing`). `seek` is
+    /// left out: it plays this meeting (looked up by id when clicked) from
+    /// this row's start, so a kept older closure does the same thing.
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.index == rhs.index && lhs.playing === rhs.playing
+            && lhs.text == rhs.text && lhs.label == rhs.label && lhs.time == rhs.time
+            && lhs.color == rhs.color && lhs.showsDivider == rhs.showsDivider && (lhs.seek == nil) == (rhs.seek == nil)
+    }
     @State private var hovering = false
 
     var body: some View {
+        // `--check-meetings-scroll` counts row redraws and sees the highlight.
+        let _ = VoxTheme.offscreenRender ? MeetingsScrollCheck.rowDrawn(index, current: current) : ()
         VStack(spacing: 0) {
             if showsDivider { Divider() }
             HStack(alignment: .firstTextBaseline, spacing: 12) {

@@ -261,10 +261,13 @@ struct VoxSheen: View {
 ///
 /// `large`: for a surface that can grow very tall (History's feed after a
 /// few "Show more"): drawn, never glass, and no shadow, so scrolling never
-/// re-blurs or re-samples a surface thousands of points high.
+/// re-blurs or re-samples a surface thousands of points high. `solid`
+/// as well: no gradients either, for one tens of thousands of points tall
+/// (a long meeting's transcript).
 struct VoxCardBackground: ViewModifier {
     var radius: CGFloat = VoxTheme.cornerRadius
     var large = false
+    var solid = false
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
 
@@ -276,6 +279,14 @@ struct VoxCardBackground: ViewModifier {
                 .background(VoxSheen(radius: radius))
                 .glassEffect(.regular.tint(VoxTheme.glassLift(scheme)), in: shape)
                 .overlay(VoxRim(radius: radius))
+        } else if large && solid {
+            // Solid colours only: a gradient (the fill, sheen and rim) over a
+            // surface tens of thousands of points tall is drawn as one huge
+            // image, where a solid fill and stroke stay cheap at any size.
+            content
+                .environment(\.voxOnSurface, true)
+                .background(shape.fill(Color.white.opacity(largeFill)))
+                .overlay(shape.inset(by: 0.5).stroke(largeRim, lineWidth: 1))
         } else {
             content
                 .environment(\.voxOnSurface, true)
@@ -291,6 +302,19 @@ struct VoxCardBackground: ViewModifier {
         }
     }
 
+    /// The drawn card's fill, top to bottom, averaged.
+    private var largeFill: Double {
+        let fill = scheme == .dark ? VoxColorSpec.cardFillDark
+            : contrast.voxIncreased ? VoxColorSpec.cardFillLightIncreased : VoxColorSpec.cardFillLight
+        return (fill.top + fill.bottom) / 2
+    }
+
+    /// `VoxRim`'s colours, as one: its middle stop.
+    private var largeRim: Color {
+        if contrast.voxIncreased { return Color.primary.opacity(0.6) }
+        return scheme == .dark ? Color.white.opacity(0.12) : Color.white.opacity(0.6)
+    }
+
     private var fill: LinearGradient {
         let increased = contrast.voxIncreased
         let fill = scheme == .dark ? VoxColorSpec.cardFillDark
@@ -301,8 +325,8 @@ struct VoxCardBackground: ViewModifier {
 }
 
 extension View {
-    func voxCard(radius: CGFloat = VoxTheme.cornerRadius, large: Bool = false) -> some View {
-        modifier(VoxCardBackground(radius: radius, large: large))
+    func voxCard(radius: CGFloat = VoxTheme.cornerRadius, large: Bool = false, solid: Bool = false) -> some View {
+        modifier(VoxCardBackground(radius: radius, large: large, solid: solid))
     }
 
     /// A quiet inset panel for content already sitting on glass (the
