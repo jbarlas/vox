@@ -20,8 +20,21 @@ final class MeetingsModel: ObservableObject {
         var progress: MeetingProgress
     }
 
-    @Published private(set) var meetings: [MeetingRecord] = []
-    @Published var selectedID: UUID?
+    @Published private(set) var meetings: [MeetingRecord] = [] {
+        didSet {
+            listSearch.update(meetings)
+            syncFind()
+        }
+    }
+    @Published var selectedID: UUID? {
+        didSet { if selectedID != oldValue { syncFind() } }
+    }
+    /// Folded transcripts for both searches, built once per transcript.
+    let foldCache: MeetingFoldCache
+    /// ⌘F in the open meeting.
+    let find: MeetingFind
+    /// The field above the list.
+    let listSearch: MeetingListSearch
     @Published private(set) var job: Job?
     /// A failed import or export, shown above the list until dismissed.
     @Published var errorMessage: String?
@@ -75,6 +88,10 @@ final class MeetingsModel: ObservableObject {
 
     init(paths: VoxPaths, loadConfig: @escaping () -> VoxConfig, isDictating: @escaping () -> Bool) {
         self.paths = paths
+        let foldCache = MeetingFoldCache()
+        self.foldCache = foldCache
+        find = MeetingFind(cache: foldCache)
+        listSearch = MeetingListSearch(cache: foldCache)
         store = MeetingStore(paths: paths)
         models = DiarizationModels(paths: paths)
         self.loadConfig = loadConfig
@@ -106,6 +123,27 @@ final class MeetingsModel: ObservableObject {
 
     var selected: MeetingRecord? {
         meetings.first { $0.id == selectedID }
+    }
+
+    /// Find follows the open meeting (and its edits).
+    private func syncFind() {
+        guard let record = selected else { return }
+        find.show(meeting: record.id, transcript: record.transcript, title: record.transcript.title ?? "Meeting")
+    }
+
+    /// A meeting in the list's search results, or a line under it: open
+    /// the meeting at that line, with Find showing the same query when the
+    /// line's text matches. A line found by its speaker's name is only
+    /// scrolled to (Find would show no matches); a title match just opens.
+    func openSearchResult(meeting id: UUID, snippet: MeetingSearch.Snippet?) {
+        selectedID = id
+        guard let snippet else { return }
+        if snippet.marks.isEmpty {
+            find.close()
+            find.reveal(segment: snippet.segment)
+        } else {
+            find.open(query: listSearch.query, at: snippet.segment)
+        }
     }
 
     // MARK: Import
@@ -266,6 +304,7 @@ final class MeetingsModel: ObservableObject {
     func delete(_ id: UUID) {
         if playingID == id { stopPlayback() }
         pendingSaves.removeValue(forKey: id)?.cancel()
+        foldCache.forget(id)
         do {
             try store.delete(id)
         } catch {

@@ -92,6 +92,48 @@ enum MeetingsSnapshot {
         state.meetings.unsupportedForRender = .model("Speaker detection needs macOS 15 or later", detail: "A Core ML bug in macOS 14 crashes it (FluidAudio issue #878).")
         shoot("macos14")
         state.meetings.unsupportedForRender = nil
+
+        // Search. Find (⌘F) in the meeting: every match marked, the current
+        // one stronger, "2 of 2"; at the minimum size too.
+        let find = state.meetings.find
+        state.meetings.selectedID = main
+        state.meetings.stopPlayback()
+        find.open(query: "quote", at: 6)
+        settle { find.countText == "2 of 2" }
+        shoot("find", size: CGSize(width: VoxWindow.defaultSize.width, height: 1300))
+        shoot("find-minimum", size: VoxWindow.minimumSize)
+        // Only Matching Lines, one speaker turned off: the hidden lines
+        // between matches fold to "··· N lines".
+        find.open(query: "the", at: 0)
+        find.onlyMatching = true
+        find.toggle(speaker: "S1", among: ["S1", "S2", "S3"])
+        settle { find.speakers == ["S2", "S3"] && !find.matches.isEmpty && find.matches.allSatisfy { $0.segment != 0 } }
+        shoot("find-only-matching", size: CGSize(width: VoxWindow.defaultSize.width, height: 1300))
+        find.close()
+
+        // The list's search field: titles, transcript lines and speaker
+        // names, with snippets.
+        state.meetings.listSearch.query = "quote"
+        settle { state.meetings.listSearch.hits?.isEmpty == false }
+        shoot("list-search")
+        state.meetings.listSearch.query = "sam"
+        settle { state.meetings.listSearch.hits?.first?.snippets.first?.labelMatched == true }
+        shoot("list-search-speaker")
+        state.meetings.listSearch.query = "zebra"
+        settle { state.meetings.listSearch.hits?.isEmpty == true }
+        shoot("list-search-none")
+        state.meetings.listSearch.query = ""
+    }
+
+    /// Lets the debounced, off-main search finish (up to 3 s) and the views
+    /// catch up.
+    private static func settle(_ done: () -> Bool) {
+        let deadline = Date().addingTimeInterval(3)
+        while !done() && Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        if !done() { FileHandle.standardError.write(Data("meetings render: search didn't settle\n".utf8)) }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
     }
 
     /// Three synthetic meetings; returns the one to show.
