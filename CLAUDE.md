@@ -41,10 +41,13 @@ Evaluation views (the whole pane, the window pinned to Evaluation at default
 and minimum size, and blind compare: a pair, revealed, caught up); add
 `--empty` for the pane before any ideal is saved.
 `--meetings` renders Meetings from synthetic meetings (a sine tone as the
-recording) and its speaker-detection download sheet; `--check-meetings-scroll`
+recording), its speaker-detection download sheet, and search (Find in a
+meeting, Only Matching Lines, the list's search with snippets); `--check-meetings-scroll`
 times scrolling and playback on a synthetic 600-line meeting (keep a long
 transcript off glass and shadows, and keep playback state out of the
-detail's inputs: both made it stutter); and `--check-meetings-import FILE` drives the real
+detail's inputs: both made it stutter), and Find on it: typing must not
+publish `MeetingsModel` (Find is its own `MeetingFind`, each row observes
+its own marks), and a jump must scroll the match into view; and `--check-meetings-import FILE` drives the real
 `MeetingsModel` import offscreen (needs a whisper model in that scratch
 `VOX_HOME`; see `docs/meetings.md`).
 `VOX_HOME=<scratch> VoxApp --render-app-modes <dir>` renders the window's

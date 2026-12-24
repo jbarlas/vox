@@ -133,6 +133,10 @@ public enum VoxColorSpec {
     /// added. Primary text on surface + fill is tested at 4.5:1.
     public static let highlightFillDark = (color: RGB(0.50, 0.36, 0.0), alpha: 0.50)
     public static let highlightFillLight = (color: RGB(1.0, 0.85, 0.2), alpha: 0.45)
+    /// Find's current match: a stronger fill than the other matches (and
+    /// underlined where it is drawn).
+    public static let currentMatchFillDark = (color: RGB(0.45, 0.27, 0.0), alpha: 0.90)
+    public static let currentMatchFillLight = (color: RGB(1.0, 0.65, 0.0), alpha: 0.70)
     public static let addedFillDark = (color: RGB(0.10, 0.45, 0.18), alpha: 0.35)
     public static let addedFillLight = (color: RGB(0.2, 0.7, 0.3), alpha: 0.25)
 

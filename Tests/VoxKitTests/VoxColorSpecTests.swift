@@ -81,7 +81,11 @@ final class VoxColorSpecTests: XCTestCase {
     func testTextOnHighlightFills() {
         let darkWells = Spec.darkSurfaces + [.grey(0.12)]
         let lightWells = Spec.lightSurfaces + [.white]
-        for (name, dark, light) in [("highlight", Spec.highlightFillDark, Spec.highlightFillLight), ("added", Spec.addedFillDark, Spec.addedFillLight)] {
+        for (name, dark, light) in [
+            ("highlight", Spec.highlightFillDark, Spec.highlightFillLight),
+            ("current match", Spec.currentMatchFillDark, Spec.currentMatchFillLight),
+            ("added", Spec.addedFillDark, Spec.addedFillLight),
+        ] {
             assertText(.white, on: layered(darkWells, [dark]), "dark \(name)")
             assertText(.black, on: layered(lightWells, [light]), "light \(name)")
             assertText(Spec.secondaryTextDark.color, alpha: Spec.secondaryTextDark.alpha, on: layered(darkWells, [dark]), "dark \(name), secondary")

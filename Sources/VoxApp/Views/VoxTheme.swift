@@ -58,6 +58,10 @@ enum VoxTheme {
     /// words a re-transcription added.
     static let highlightFill = dynamicFill("VoxHighlightFill", dark: VoxColorSpec.highlightFillDark, light: VoxColorSpec.highlightFillLight)
     static let addedFill = dynamicFill("VoxAddedFill", dark: VoxColorSpec.addedFillDark, light: VoxColorSpec.addedFillLight)
+    /// Find's current match.
+    static let currentMatchFill = dynamicFill(
+        "VoxCurrentMatchFill", dark: VoxColorSpec.currentMatchFillDark, light: VoxColorSpec.currentMatchFillLight
+    )
     /// A text well's background (the system text background).
     static let textWell = Color(nsColor: .textBackgroundColor)
 
@@ -552,18 +556,31 @@ struct VoxTextField: View {
     let title: String
     @Binding var text: String
     var prompt: String?
+    /// Focus for the field itself (a `.focused` on this wrapper wouldn't
+    /// reach the text field inside).
+    var focus: FocusState<Bool>.Binding?
 
     /// The plain field's text starts this far in from its leading edge.
     static let textInset: CGFloat = 0
 
-    init(_ title: String, text: Binding<String>, prompt: String? = nil) {
+    init(_ title: String, text: Binding<String>, prompt: String? = nil, focus: FocusState<Bool>.Binding? = nil) {
         self.title = title
         self._text = text
         self.prompt = prompt
+        self.focus = focus
+    }
+
+    @ViewBuilder
+    private var field: some View {
+        if let focus {
+            TextField(title, text: $text, prompt: Text("")).focused(focus)
+        } else {
+            TextField(title, text: $text, prompt: Text(""))
+        }
     }
 
     var body: some View {
-        TextField(title, text: $text, prompt: Text(""))
+        field
             .overlay(alignment: .leading) {
                 if text.isEmpty {
                     Text(prompt ?? title)
@@ -974,6 +991,7 @@ struct PillPicker<Value: Hashable>: View {
 struct SearchPill: View {
     let prompt: String
     @Binding var text: String
+    var focus: FocusState<Bool>.Binding?
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
 
@@ -981,7 +999,7 @@ struct SearchPill: View {
         let palette = VoxPalette(scheme: scheme, contrast: contrast)
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass").font(.system(size: 11.5)).foregroundStyle(VoxTheme.secondaryText)
-            VoxTextField(prompt, text: $text)
+            VoxTextField(prompt, text: $text, focus: focus)
                 .textFieldStyle(.plain)
                 .font(.system(size: 12.5))
             if !text.isEmpty {

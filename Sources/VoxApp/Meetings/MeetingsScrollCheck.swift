@@ -148,6 +148,70 @@ enum MeetingsScrollCheck {
         state.meetings.showJobForRender(title: nil, progress: nil)
         print("     another import's progress: 50 updates; per update \(summary(progressTimes))")
 
+        // Find (⌘F). Typing "vendor" a letter at a time, faster than the
+        // debounce: the model never publishes (the detail isn't redrawn),
+        // one search runs, and only rows on screen whose marks change redraw.
+        let find = state.meetings.find
+        find.open()
+        settle(host)
+        modelPublishes = 0
+        rowsDrawn = 0
+        var findPublishes = 0
+        let findWatcher = find.objectWillChange.sink { findPublishes += 1 }
+        let modelWatcher = state.meetings.objectWillChange.sink { modelPublishes += 1 }
+        let typingStart = Date()
+        var typed = typingStart
+        for prefix in ["v", "ve", "ven", "vend", "vendo", "vendor"] {
+            typed = Date()
+            find.query = prefix
+            RunLoop.main.run(until: Date().addingTimeInterval(0.03))
+            host.layoutSubtreeIfNeeded()
+        }
+        while find.matches.isEmpty && Date().timeIntervalSince(typed) < 3 {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.005))
+        }
+        let resultMs = Date().timeIntervalSince(typed) * 1000
+        host.layoutSubtreeIfNeeded()
+        let vendorLines = state.meetings.selected?.transcript.segments.filter { $0.text.contains("vendor") }.count ?? 0
+        print(String(format: "     find: typed 6 letters in %.0f ms; matches %.0f ms after the last (150 ms debounce); %d matches; %d row redraws, %d find publishes",
+                     typed.timeIntervalSince(typingStart) * 1000, resultMs, find.matches.count, rowsDrawn, findPublishes))
+        expect(find.matches.count == vendorLines && vendorLines > 0, "find: every \"vendor\" found (\(find.matches.count) of \(vendorLines))")
+        expect(modelPublishes == 0, "find: typing never redraws the detail (\(modelPublishes) model publishes)")
+        expect(rowsDrawn < 40, "find: only rows on screen redraw while typing (\(rowsDrawn))")
+        expect(resultMs < 1_000, String(format: "find: results within a second of the last letter (%.0f ms)", resultMs))
+
+        // A match far down: opening there scrolls to it.
+        let far = state.meetings.selected?.transcript.segments.indices.last { state.meetings.selected?.transcript.segments[$0].text.contains("vendor") == true } ?? 0
+        find.open(query: "vendor", at: far)
+        settle(host)
+        settle(host)
+        let visible = scroll.contentView.bounds
+        let target = rowTop(find.currentSegment ?? 0, in: scroll)
+        expect(find.currentSegment == far, "find: opening at line \(far) makes its match current (\(find.countText))")
+        expect(abs(visible.midY - target) < visible.height, "find: the current match is scrolled into view (row ~\(Int(target)) pt, view \(Int(visible.minY))–\(Int(visible.maxY)))")
+
+        // Previous match: the old current row and the new one redraw, plus
+        // rows the jump scrolls on screen (it's 5 lines up), never the rest.
+        settle(host)
+        rowsDrawn = 0
+        modelPublishes = 0
+        find.step(-1)
+        settle(host)
+        expect(rowsDrawn <= 10, "find: the previous match redraws only its rows and those scrolled in (\(rowsDrawn))")
+        expect(modelPublishes == 0, "find: stepping never redraws the detail (\(modelPublishes) model publishes)")
+
+        // Only Matching Lines folds the rest away.
+        find.onlyMatching = true
+        settle(host)
+        let folded = document.frame.height
+        expect(folded < contentHeight / 2, "find: only matching lines (\(Int(folded)) pt of \(Int(contentHeight)))")
+        find.close()
+        settle(host)
+        // Rows not built yet are estimated, so not to the point.
+        expect(document.frame.height > contentHeight * 0.8, "find: closing shows every line again (\(Int(document.frame.height)) pt)")
+        findWatcher.cancel()
+        modelWatcher.cancel()
+
         // The pane scrolled partway, light and dark: the top edge.
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             let url = output.appendingPathComponent("meetings-long-scrolled-\(appearance == .darkAqua ? "dark" : "light").png")
