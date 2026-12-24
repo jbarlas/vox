@@ -85,7 +85,7 @@ public enum MeetingSearch {
         var result: [TranscriptMatch] = []
         for (index, segment) in transcript.segments.enumerated() {
             if let speakers, !speakers.contains(segment.speaker) { continue }
-            if index < folded.lines.count, !folded.lines[index].contains(foldedNeedle) { continue }
+            if index < folded.lines.count, !contains(folded.lines[index], foldedNeedle) { continue }
             for mark in marks(of: needle, in: segment.text) {
                 result.append(TranscriptMatch(segment: index, mark: mark))
             }
@@ -154,17 +154,20 @@ public enum MeetingSearch {
         let foldedNeedle = FoldedTranscript.fold(needle)
         var hits: [MeetingHit] = []
         for meeting in meetings {
-            let titleMarks = meeting.folded.title.contains(foldedNeedle) ? marks(of: needle, in: meeting.title) : []
-            let matchedSpeakers = Set(meeting.folded.labels.filter { $0.value.contains(foldedNeedle) }.keys)
+            let titleMarks = contains(meeting.folded.title, foldedNeedle) ? marks(of: needle, in: meeting.title) : []
+            let matchedSpeakers = Set(meeting.folded.labels.filter { contains($0.value, foldedNeedle) }.keys)
             var lineCount = 0
             var snippets: [Snippet] = []
             for (index, segment) in meeting.transcript.segments.enumerated() {
-                let textHit = index < meeting.folded.lines.count ? meeting.folded.lines[index].contains(foldedNeedle) : false
+                let maybeText = index < meeting.folded.lines.count ? contains(meeting.folded.lines[index], foldedNeedle) : false
+                // The folded check only rules lines out; a text hit is one
+                // with a real match in the original (what Find will find).
+                let lineMarks = maybeText ? marks(of: needle, in: segment.text) : []
                 let labelHit = matchedSpeakers.contains(segment.speaker)
-                guard textHit || labelHit else { continue }
+                guard !lineMarks.isEmpty || labelHit else { continue }
                 lineCount += 1
                 guard snippets.count < snippetLimit else { continue }
-                let (text, textMarks) = shortened(segment.text, around: textHit ? marks(of: needle, in: segment.text) : [], length: snippetLength)
+                let (text, textMarks) = shortened(segment.text, around: lineMarks, length: snippetLength)
                 snippets.append(Snippet(
                     segment: index, startMs: segment.startMs, label: meeting.transcript.label(for: segment),
                     text: text, marks: textMarks, labelMatched: labelHit
@@ -177,13 +180,23 @@ public enum MeetingSearch {
         return hits
     }
 
+    /// The cheap check that rules a folded line out: UTF-16, like
+    /// `range(of:)`, so a partly typed syllable ("สว" in "สวัสดี") isn't
+    /// ruled out where `String.contains` (whole characters) would.
+    static func contains(_ folded: String, _ foldedNeedle: String) -> Bool {
+        folded.range(of: foldedNeedle, options: .literal) != nil
+    }
+
     /// `text` cut to about `length` characters around its first mark, with
-    /// "…" where it was cut, and the marks moved to match.
+    /// "…" where it was cut, and the marks moved to match (one running past
+    /// the cut is clipped to it).
     static func shortened(_ text: String, around marks: [TextMark], length: Int) -> (String, [TextMark]) {
         let count = text.count
         guard count > length else { return (text, marks) }
         let anchor = marks.first?.start ?? 0
-        var start = max(0, anchor - length / 3)
+        // A long match starts the window, so as much of it shows as fits.
+        let markLength = marks.first?.length ?? 0
+        var start = max(0, anchor - max(0, min(length / 3, length - markLength)))
         start = min(start, count - length)
         let end = start + length
         let characters = Array(text)
@@ -192,8 +205,9 @@ public enum MeetingSearch {
         let body = String(characters[start..<end])
         let shift = prefix.count - start
         let moved = marks.compactMap { mark -> TextMark? in
-            guard mark.start >= start, mark.start + mark.length <= end else { return nil }
-            return TextMark(start: mark.start + shift, length: mark.length)
+            let lower = max(mark.start, start), upper = min(mark.start + mark.length, end)
+            guard lower < upper else { return nil }
+            return TextMark(start: lower + shift, length: upper - lower)
         }
         return (prefix + body + suffix, moved)
     }

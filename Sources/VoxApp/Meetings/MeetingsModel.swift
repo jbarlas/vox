@@ -138,7 +138,7 @@ final class MeetingsModel: ObservableObject {
     func openSearchResult(meeting id: UUID, snippet: MeetingSearch.Snippet?) {
         selectedID = id
         guard let snippet else { return }
-        if snippet.marks.isEmpty {
+        if snippet.labelMatched && snippet.marks.isEmpty {
             find.close()
             find.reveal(segment: snippet.segment)
         } else {

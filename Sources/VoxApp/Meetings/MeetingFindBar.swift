@@ -36,7 +36,7 @@ private struct MeetingFindBar: View {
 
     /// Below this width (the window near its minimum) the bar stacks its
     /// controls instead of running past the pane.
-    private static let narrowWidth: CGFloat = 430
+    private static let narrowWidth: CGFloat = 380
     @State private var narrow = false
 
     var body: some View {
@@ -68,14 +68,18 @@ private struct MeetingFindBar: View {
                         }
                         .voxButton(size: .small)
                         .disabled(!hasMatches)
-                        .keyboardShortcut(.return, modifiers: .command)
+                        // Only from the find field: ⌘Return in a speaker
+                        // name or the notes isn't "play".
+                        .keyboardShortcut(fieldFocused ? KeyboardShortcut(.return, modifiers: .command) : nil)
                         .help("Play from this match (⌘Return)")
                         .accessibilityLabel("Play from this match")
                     }
                     Spacer(minLength: 0)
                     Button("Done") { find.close() }
                         .voxButton(size: .small)
-                        .keyboardShortcut(.cancelAction)
+                        // Esc closes Find from its own field only (the
+                        // field's exit command); not from other fields.
+                        .keyboardShortcut(fieldFocused ? .cancelAction : nil)
                 }
                 .fixedSize(horizontal: !narrow, vertical: false)
             }
@@ -150,8 +154,11 @@ private struct SpeakerChip: View {
     let color: Color
     let selected: Bool
     let toggle: () -> Void
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
+        let palette = VoxPalette(scheme: scheme, contrast: contrast)
         Button(action: toggle) {
             HStack(spacing: 5) {
                 Circle().fill(color).frame(width: 7, height: 7)
@@ -163,6 +170,8 @@ private struct SpeakerChip: View {
             .padding(.vertical, 3)
             .background(Capsule(style: .circular).fill(selected ? VoxTheme.accent.opacity(0.15) : Color.clear))
             .overlay(Capsule(style: .circular).strokeBorder(selected ? Color.clear : VoxTheme.secondaryText.opacity(0.35), lineWidth: 1))
+            // Increase Contrast: a solid edge, on or off, like other controls.
+            .voxEdge(Capsule(style: .circular), palette.increased ? (selected ? VoxTheme.accent : palette.controlEdge) : nil)
             .contentShape(Capsule(style: .circular))
         }
         .buttonStyle(.plain)

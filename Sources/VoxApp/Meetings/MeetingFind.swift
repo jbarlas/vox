@@ -130,6 +130,7 @@ final class MeetingFind: ObservableObject {
             shown = [:]
             shownCurrent = nil
             rows = rows.filter { $0.key.meeting == id }
+            startSegment = nil
             speakers = nil
         }
         meetingID = id
@@ -149,9 +150,12 @@ final class MeetingFind: ObservableObject {
 
     /// From a search result: this query, starting at that line. Not
     /// debounced: the user picked a result; they aren't typing.
+    /// Speakers turned off earlier are turned back on: the line asked for
+    /// must be among the matches (and not folded away).
     func open(query: String, at segment: Int) {
         isOpen = true
         startSegment = segment
+        speakers = nil
         self.query = query
         schedule(debounce: false)
     }
@@ -231,7 +235,9 @@ final class MeetingFind: ObservableObject {
         let moved = next.map { found[$0] } != previous
         if next != current { current = next }
         applyMarks()
-        if let next, moved { requestScroll(to: found[next].segment) }
+        // A line asked for is always scrolled to, even when its match was
+        // already current (the user may have scrolled away since).
+        if let next, moved || start != nil { requestScroll(to: found[next].segment) }
     }
 
     /// Scrolls the open meeting to a line, without searching.

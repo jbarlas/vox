@@ -154,3 +154,36 @@ final class TranscriptItemTests: XCTestCase {
         XCTAssertEqual(TranscriptItem.items(count: 3, visible: [1, 1, 9]), [.hidden(after: -1, count: 1), .line(1), .hidden(after: 1, count: 1)])
     }
 }
+
+final class MeetingSearchEdgeTests: XCTestCase {
+    private func transcript(_ texts: [String]) -> SpeakerTranscript {
+        SpeakerTranscript(
+            title: "Edge", durationMs: texts.count * 1000,
+            engine: .init(model: "small.en", diarizer: "fluidaudio"),
+            speakers: [.init(id: "S1")],
+            segments: texts.enumerated().map { .init(speaker: "S1", startMs: $0 * 1000, endMs: $0 * 1000 + 900, text: $1) }
+        )
+    }
+
+    func testAPartlyTypedSyllableIsNotRuledOut() {
+        let t = transcript(["สวัสดีครับ"])
+        XCTAssertFalse(MeetingSearch.matches(of: "สว", in: t, folded: FoldedTranscript(t)).isEmpty)
+    }
+
+    func testALongQueryStillMarksItsSnippet() {
+        let needle = String(repeating: "abcdefghij ", count: 7).trimmingCharacters(in: .whitespaces)
+        let text = String(repeating: "filler ", count: 20) + needle + String(repeating: " tail", count: 20)
+        let t = transcript([text])
+        let hit = MeetingSearch.search(needle, in: [MeetingSearch.Searchable(id: UUID(), title: "x", transcript: t, folded: FoldedTranscript(t))]).first
+        XCTAssertEqual(hit?.lineCount, 1)
+        XCTAssertFalse(hit?.snippets.first?.marks.isEmpty ?? true, "a text match is never shown as a name-only match")
+    }
+
+    func testAMarkRunningPastTheCutIsClipped() {
+        let text = String(repeating: "x", count: 100) + "vendor" + String(repeating: "y", count: 100)
+        let (short, marks) = MeetingSearch.shortened(text, around: [TextMark(start: 100, length: 6)], length: 4)
+        XCTAssertEqual(marks.count, 1)
+        let characters = Array(short)
+        XCTAssertEqual(String(characters[marks[0].start..<(marks[0].start + marks[0].length)]), "vend")
+    }
+}

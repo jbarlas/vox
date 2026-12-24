@@ -109,6 +109,10 @@ enum MeetingsSnapshot {
         find.toggle(speaker: "S1", among: ["S1", "S2", "S3"])
         settle { find.speakers == ["S2", "S3"] && !find.matches.isEmpty && find.matches.allSatisfy { $0.segment != 0 } }
         shoot("find-only-matching", size: CGSize(width: VoxWindow.defaultSize.width, height: 1300))
+        // Increase Contrast: the speaker chips (on and off) get solid edges.
+        VoxTheme.forceIncreasedContrast = true
+        shoot("find-only-matching-contrast")
+        VoxTheme.forceIncreasedContrast = false
         find.close()
 
         // The list's search field: titles, transcript lines and speaker
