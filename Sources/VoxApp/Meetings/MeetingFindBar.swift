@@ -68,6 +68,7 @@ private struct MeetingFindBar: View {
                         }
                         .voxButton(size: .small)
                         .disabled(!hasMatches)
+                        .keyboardShortcut(.return, modifiers: .command)
                         .help("Play from this match (⌘Return)")
                         .accessibilityLabel("Play from this match")
                     }
@@ -124,8 +125,9 @@ private struct MeetingFindBar: View {
         .accessibilityLabel(label)
     }
 
-    /// Return, Shift-Return or ⌘Return in the field (the field editor sends
-    /// all three as its action; the modifiers tell them apart).
+    /// Return or Shift-Return in the field (the field editor sends both as
+    /// its action; the modifiers tell them apart). ⌘Return is the play
+    /// button's shortcut, and reaches here only without one.
     private func submit() {
         let flags = NSApp.currentEvent?.modifierFlags ?? []
         if flags.contains(.command) {

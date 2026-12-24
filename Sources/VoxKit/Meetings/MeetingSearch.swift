@@ -198,3 +198,24 @@ public enum MeetingSearch {
         return (prefix + body + suffix, moved)
     }
 }
+
+/// A transcript row, or (with Only Matching Lines) the hidden lines between
+/// two matching ones. Also the rows' scroll ids.
+public enum TranscriptItem: Hashable, Sendable {
+    case line(Int)
+    case hidden(after: Int, count: Int)
+
+    /// Every line, or just `visible` with the hidden runs between them.
+    public static func items(count: Int, visible: [Int]?) -> [TranscriptItem] {
+        guard let visible else { return (0..<count).map { .line($0) } }
+        var items: [TranscriptItem] = []
+        var next = 0
+        for index in visible where index >= next && index < count {
+            if index > next { items.append(.hidden(after: next - 1, count: index - next)) }
+            items.append(.line(index))
+            next = index + 1
+        }
+        if count > next, !visible.isEmpty { items.append(.hidden(after: next - 1, count: count - next)) }
+        return items
+    }
+}

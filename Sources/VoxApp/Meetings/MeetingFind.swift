@@ -120,7 +120,18 @@ final class MeetingFind: ObservableObject {
     func show(meeting id: UUID, transcript: SpeakerTranscript, title: String) {
         let changed = id != meetingID
         guard changed || transcript != self.transcript || title != self.title else { return }
-        if changed { speakers = nil }
+        if changed {
+            // The old meeting's matches are line numbers in its transcript:
+            // gone now, before anything draws the new one with them.
+            generation += 1
+            pending?.cancel()
+            matches = []
+            current = nil
+            shown = [:]
+            shownCurrent = nil
+            rows = rows.filter { $0.key.meeting == id }
+            speakers = nil
+        }
         meetingID = id
         self.transcript = transcript
         self.title = title
@@ -248,11 +259,6 @@ final class MeetingFind: ObservableObject {
             let current = newCurrent?.segment == segment ? newCurrent?.mark : nil
             if row.marks != marks { row.marks = marks }
             if row.current != current { row.current = current }
-        }
-        // Another meeting's rows (still built after switching) lose theirs.
-        for (key, row) in rows where key.meeting != meetingID && (!row.marks.isEmpty || row.current != nil) {
-            row.marks = []
-            row.current = nil
         }
         shown = bySegment
         shownCurrent = newCurrent

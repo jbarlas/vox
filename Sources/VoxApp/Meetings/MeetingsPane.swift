@@ -594,27 +594,6 @@ private struct SpeakersCard: View {
 /// redraws the rest of the detail without laying out hundreds of rows
 /// again; a rename changes `transcript`, so it does redraw them. The playing line isn't an input either: the rows on screen
 /// observe `MeetingPlayhead` themselves.
-/// A transcript row, or (with Only Matching Lines) the hidden lines between
-/// two matching ones. Also the rows' scroll ids.
-enum TranscriptItem: Hashable {
-    case line(Int)
-    case hidden(after: Int, count: Int)
-
-    /// Every line, or just `visible` with the hidden runs between them.
-    static func items(count: Int, visible: [Int]?) -> [TranscriptItem] {
-        guard let visible else { return (0..<count).map { .line($0) } }
-        var items: [TranscriptItem] = []
-        var next = 0
-        for index in visible {
-            if index > next { items.append(.hidden(after: next - 1, count: index - next)) }
-            items.append(.line(index))
-            next = index + 1
-        }
-        if count > next, !visible.isEmpty { items.append(.hidden(after: next - 1, count: count - next)) }
-        return items
-    }
-}
-
 /// Feeds Only Matching Lines into the card: the one Find state the card
 /// itself depends on. This host redraws as Find changes; the card only
 /// when the lines it shows do.

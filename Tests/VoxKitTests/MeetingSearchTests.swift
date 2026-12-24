@@ -131,3 +131,26 @@ final class MeetingSearchTests: XCTestCase {
         }
     }
 }
+
+final class TranscriptItemTests: XCTestCase {
+    func testEveryLineWithoutAFilter() {
+        XCTAssertEqual(TranscriptItem.items(count: 3, visible: nil), [.line(0), .line(1), .line(2)])
+    }
+
+    func testHiddenRunsBetweenBeforeAndAfterTheMatchingLines() {
+        XCTAssertEqual(
+            TranscriptItem.items(count: 10, visible: [2, 3, 7]),
+            [.hidden(after: -1, count: 2), .line(2), .line(3), .hidden(after: 3, count: 3), .line(7), .hidden(after: 7, count: 2)]
+        )
+        XCTAssertEqual(TranscriptItem.items(count: 2, visible: [0, 1]), [.line(0), .line(1)])
+    }
+
+    func testNoMatchingLinesShowsNothing() {
+        XCTAssertEqual(TranscriptItem.items(count: 5, visible: []), [])
+    }
+
+    func testLinesPastTheTranscriptOrRepeatedAreIgnored() {
+        // Another meeting's line numbers must never index this transcript.
+        XCTAssertEqual(TranscriptItem.items(count: 3, visible: [1, 1, 9]), [.hidden(after: -1, count: 1), .line(1), .hidden(after: 1, count: 1)])
+    }
+}
