@@ -17,8 +17,11 @@ public struct FoldedTranscript: Sendable, Equatable {
         self.title = Self.fold(title ?? transcript.title ?? "")
     }
 
+    /// Folded and precomposed (NFC): a title from a file name is often
+    /// decomposed (Korean, Japanese voiced kana), a typed query isn't.
     public static func fold(_ text: String) -> String {
         text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+            .precomposedStringWithCanonicalMapping
     }
 }
 
@@ -180,11 +183,17 @@ public enum MeetingSearch {
         return hits
     }
 
-    /// The cheap check that rules a folded line out: UTF-16, like
-    /// `range(of:)`, so a partly typed syllable ("สว" in "สวัสดี") isn't
-    /// ruled out where `String.contains` (whole characters) would.
+    /// The cheap check that rules a folded line out. Never stricter than
+    /// `marks(of:in:)` on the original: `range(of:)` (UTF-16, so a partly
+    /// typed syllable like "สว" in "สวัสดี" passes) and diacritic-insensitive,
+    /// because folding keeps marks `range(of:)` ignores (Arabic harakat,
+    /// Hebrew niqqud).
+    /// A plain ASCII line (most English text) needs only the fast literal
+    /// check: folding has already done case and accents for it.
     static func contains(_ folded: String, _ foldedNeedle: String) -> Bool {
-        folded.range(of: foldedNeedle, options: .literal) != nil
+        if folded.range(of: foldedNeedle, options: .literal) != nil { return true }
+        if folded.utf8.allSatisfy({ $0 < 0x80 }) { return false }
+        return folded.range(of: foldedNeedle, options: .diacriticInsensitive) != nil
     }
 
     /// `text` cut to about `length` characters around its first mark, with

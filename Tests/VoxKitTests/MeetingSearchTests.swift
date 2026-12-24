@@ -187,3 +187,34 @@ final class MeetingSearchEdgeTests: XCTestCase {
         XCTAssertEqual(String(characters[marks[0].start..<(marks[0].start + marks[0].length)]), "vend")
     }
 }
+
+final class MeetingSearchScriptTests: XCTestCase {
+    private func transcript(_ text: String, title: String) -> SpeakerTranscript {
+        SpeakerTranscript(
+            title: title, durationMs: 1000, engine: .init(model: "small.en", diarizer: "fluidaudio"),
+            speakers: [.init(id: "S1")], segments: [.init(speaker: "S1", startMs: 0, endMs: 900, text: text)]
+        )
+    }
+
+    private func hit(_ query: String, text: String, title: String = "Meeting") -> MeetingSearch.MeetingHit? {
+        let t = transcript(text, title: title)
+        return MeetingSearch.search(query, in: [MeetingSearch.Searchable(id: UUID(), title: title, transcript: t, folded: FoldedTranscript(t, title: title))]).first
+    }
+
+    func testDecomposedTitlesAndTextMatchATypedQuery() {
+        // File names come back decomposed (NFD) on macOS; queries are typed NFC.
+        let title = "회의록 がぎ".decomposedStringWithCanonicalMapping
+        let text = "오늘 회의는 짧았다".decomposedStringWithCanonicalMapping
+        let found = hit("회의", text: text, title: title)
+        XCTAssertFalse(found?.titleMarks.isEmpty ?? true)
+        XCTAssertEqual(found?.lineCount, 1)
+        XCTAssertFalse(hit("が", text: "x", title: title)?.titleMarks.isEmpty ?? true)
+        let t = transcript(text, title: title)
+        XCTAssertEqual(MeetingSearch.matches(of: "회의", in: t, folded: FoldedTranscript(t)).count, 1)
+    }
+
+    func testArabicAndHebrewVowelMarksAreIgnored() {
+        XCTAssertEqual(hit("كتب", text: "كَتَبَ الرسالة")?.lineCount, 1)
+        XCTAssertEqual(hit("שלום", text: "שָׁלוֹם לכולם")?.lineCount, 1)
+    }
+}

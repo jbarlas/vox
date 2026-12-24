@@ -113,6 +113,9 @@ private struct MeetingFindBar: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .onGeometryChange(for: Bool.self) { $0.size.width < Self.narrowWidth } action: { narrow = $0 }
         .voxCard()
+        // Esc from any of the bar's own controls (a chip, the checkbox)
+        // closes it too; from other fields it doesn't.
+        .onExitCommand { find.close() }
         .onAppear { fieldFocused = true }
         .onChange(of: find.focusRequest) { _, _ in fieldFocused = true }
     }

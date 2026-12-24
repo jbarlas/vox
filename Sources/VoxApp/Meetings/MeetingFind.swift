@@ -154,9 +154,12 @@ final class MeetingFind: ObservableObject {
     /// must be among the matches (and not folded away).
     func open(query: String, at segment: Int) {
         isOpen = true
-        startSegment = segment
+        // Each of these may search at once (with whatever query is there):
+        // set the start line only after them, so none of those results
+        // uses it up.
         speakers = nil
         self.query = query
+        startSegment = segment
         schedule(debounce: false)
     }
 
